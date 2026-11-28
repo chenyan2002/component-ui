@@ -3,9 +3,10 @@
 [proxy-component](https://github.com/chenyan2002/proxy-component) instruments a component to
 record, replay, fuzz or mock its imports. Its dialog mode does what component-ui does in the
 browser. Ideally a call log from one tool could be replayed by the other. That isn't possible
-yet; this file lists what stands in the way. It was written against proxy-component `65e8d8d`
-and the wasm-wave fork it depends on (`chenyan2002/wasm-tools`, branch `extend-wave`, commit
-`efecaa18`, crate version 0.239.0).
+yet; this file lists what stands in the way. It was written against proxy-component `65e8d8d`.
+Both tools now depend on the same wasm-wave fork (`chenyan2002/wasm-tools`, branch
+`extend-wave-2`, commit `3e1cf0fd`, crate version 0.263.0), as of proxy-component `aa6ed46`, so
+the value encoding below is checked against that.
 
 ## proxy-component's trace format
 
@@ -43,20 +44,15 @@ need to be valid WAVE.
 
 Both tools read and write [WAVE](https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-wave)
 with the same writer and parser: component-ui calls the fork's wasm-wave from
-[`crates/bindgen`](../crates/bindgen) ([`src/wave.ts`](../src/wave.ts)). Escaping, floats, and
+[`crates/bindgen`](../crates/bindgen) ([`src/wave.ts`](../src/wave.ts)). Escaping, floats, bytes, and
 the omission of `none` record fields therefore match, e.g. `"it\'s"`, `1000000000000000000000`,
-`{a: 1}` for `{a: 1, b: none}`.
+`b"hi"` for `[104, 105]`, `{a: 1}` for `{a: 1, b: none}`. Both reject record fields the type
+doesn't have, so a misspelled field, e.g. `{x: 1, lable: some("a")}`, is an error rather than a
+`none`.
 
-### Unknown record fields are ignored
-
-wasm-wave reads a record without checking for fields the record type doesn't have: as a
-`record { x: s32, label: option<string> }`, `{x: 1, y: 2}` reads as `{x: 1}`, and
-`{x: 1, lable: some("a")}` as `{x: 1}`, with `label` none. This comes from upstream wasm-wave
-(`to_wasm_record` in `crates/wasm-wave/src/ast.rs`), not the fork, so both tools behave alike.
-A misspelled field is dropped silently instead of rejected, and for an optional field the value
-quietly becomes `none`, so hand-written WAVE, e.g. an agent's answers or a hand-edited trace,
-may not mean what it says. [`tests/node/wave.test.ts`](../tests/node/wave.test.ts) asserts the
-current behavior under a `FIXME`, so a fix in wasm-wave shows up there as a failing test.
+A `list<u8>` is written `b"…"` when at least 90% of its bytes are printable ASCII, tabs, newlines
+or carriage returns, with `\xNN` for any other byte, e.g. `b"temperature: 18.5 \xc2\xb0"`;
+otherwise as the list, e.g. `[77, 73, 83, 83, 0]` for `b"MISS\x00"`. Both read either form.
 
 ### Handle labels
 
@@ -83,14 +79,6 @@ component-ui's answers files write a new mock as `#mock-<id>`, e.g. `#mock-y-2` 
 that is to get the id `y-2`, and read it as a new mock, checking it gets that id, in an answer or
 in a call's arguments. Like `#mock`, it's an extension of WAVE's handle labels, which
 proxy-component doesn't read.
-
-### `b"…"` for bytes
-
-component-ui shows a `list<u8>` of text as `b"…"`, e.g. `b"MISS\u{0}"` for `[77, 73, 83, 83, 0]`,
-in the console, the CLI and the arguments of call records, and reads it back. That isn't WAVE:
-proxy-component, like wasm-wave, writes and reads only the list. Text here is valid UTF-8 without
-control characters other than tabs, newlines and NULs. A trace for proxy-component would have to
-write the list.
 
 ## Function names
 
@@ -133,7 +121,7 @@ an answer line for an `ImportArgs` and its `ImportRet`. The differences:
   which a replay doesn't read; proxy-component has an `ImportRet` for each.
 - It doesn't record export results (`ExportRet`), but writes them as comments.
 - Its calls are written as proxy-component names them, with their arguments. Its handles and
-  values differ as above: `#mock` and `#mock-<id>`, `b"…"`, and comments, e.g. where instances
+  values differ as above: `#mock` and `#mock-<id>`, and comments, e.g. where instances
   came from.
 
 ## What closing the gap would take

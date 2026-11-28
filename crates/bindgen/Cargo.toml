@@ -31,4 +31,4 @@ wit-parser = { version = "0.262.0", default-features = false }
 # Demangles the guest's function names in the stacks of traps: Rust's, and C++'s.
 rustc-demangle = "0.1.24"
 cpp_demangle = "0.5.1"
-wasm-wave = { git = "https://github.com/chenyan2002/wasm-tools.git", rev = "efecaa186fc3c3abe637bcad6234403b28d09322", default-features = false }
+wasm-wave = { git = "https://github.com/chenyan2002/wasm-tools.git", branch = "extend-wave-2", version = "0.263.0", default-features = false }

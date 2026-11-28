@@ -90,11 +90,12 @@ test('WAVE that only reads, e.g. with exponents or without the none fields', () 
   assert.equal(parse(WIT.F64, '1.5e3'), 1500);
   assert.equal(parse(WIT.F64, 'inf'), Infinity);
   assert.equal(parse(WIT.String, '"\\u{1F44B}"'), '\u{1F44B}');
-  // FIXME: wasm-wave ignores fields the record doesn't have, rather than reject them; see
-  // docs/proxy-component-gap.md. These should throw once it doesn't.
-  assert.deepEqual(parse(point, '{x: 1, y: 2}'), { x: 1, label: null });
-  // FIXME: so a misspelled optional field reads as `none`.
-  assert.deepEqual(parse(point, '{x: 1, lable: some("a")}'), { x: 1, label: null });
+});
+
+test('fields the record doesn\'t have are rejected', () => {
+  assert.throws(() => parseWave(point, '{x: 1, y: 2}'));
+  // So a misspelled optional field doesn't quietly read as `none`.
+  assert.throws(() => parseWave(point, '{x: 1, lable: some("a")}'));
 });
 
 test('text that isn\'t WAVE of the type is rejected', () => {
@@ -162,19 +163,24 @@ test('#mock-y-2 is a new mock, which is to get the id y-2', () => {
 test('a list<u8> of text shows as b"…", and reads back', () => {
   const bytes = WIT.Vec(WIT.U8);
   const encode = (text: string) => new TextEncoder().encode(text);
-  // Text, with tabs, newlines and NULs, which strings in WAVE escape.
-  assert.equal(format(bytes, encode('MISS\0')), String.raw`b"MISS\u{0}"`);
+  // At least 90% text: printable ASCII, tabs, newlines and carriage returns. Other bytes are `\xNN`.
   assert.equal(format(bytes, encode('say "hi"\n')), String.raw`b"say \"hi\"\n"`);
+  assert.equal(format(bytes, encode('cache MISS\0')), String.raw`b"cache MISS\x00"`);
+  assert.equal(format(bytes, encode('temperature: 18.5 °')), String.raw`b"temperature: 18.5 \xc2\xb0"`);
   assert.equal(format(WIT.Tuple([bytes, WIT.Opt(WIT.U32)]), [encode('a'), null]), '(b"a", none)');
-  // Anything else is a list: other control characters, bytes that aren't UTF-8, and no bytes.
-  assert.equal(format(bytes, new Uint8Array([27, 91])), '[27, 91]');
+  // Anything else is a list: less text than that, and no bytes.
+  assert.equal(format(bytes, encode('MISS\0')), '[77, 73, 83, 83, 0]');
   assert.equal(format(bytes, new Uint8Array([0xff, 0x41])), '[255, 65]');
   assert.equal(format(bytes, new Uint8Array([])), '[]');
+  assert.deepEqual(parse(bytes, String.raw`b"MISS\x00"`), encode('MISS\0'));
   assert.deepEqual(parse(bytes, String.raw`b"MISS\u{0}"`), encode('MISS\0'));
-  assert.deepEqual(parse(bytes, 'b"é"'), encode('é'));
-  // `b"…"` is only bytes outside strings, and where a value starts.
+  assert.deepEqual(parse(bytes, String.raw`b"\xc3\xa9"`), encode('é'));
+  // Only ASCII: other characters are written as their bytes.
+  assert.throws(() => parseWave(bytes, 'b"é"'));
+  // `b"…"` is only bytes outside strings, and only for a list<u8>.
   assert.equal(parse(WIT.String, '"b\\"x"'), 'b"x');
   assert.deepEqual(parse(WIT.Tuple([bytes, WIT.String]), '(b"(", "b\\"")'), [encode('('), 'b"']);
   assert.throws(() => parseWave(WIT.String, 'b"x"'));
-  assert.equal(canonicalWave(bytes, 'b"hi"'), '[104, 105]');
+  assert.throws(() => parseWave(WIT.Vec(WIT.U16), 'b"x"'));
+  assert.equal(canonicalWave(bytes, '[104, 105]'), 'b"hi"');
 });

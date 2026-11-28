@@ -405,8 +405,11 @@ test('the HTTP response a handler sets on a mock outparam shows, once it is read
 
 test('a list<u8> of text shows as b"…", and answers may use it', () => {
   const { out } = cli('call', 'tests/fixtures/kv-store.wasm', 'fastly:compute/http-req/request@0.1.0.new()',
-    'fastly:compute/http-req/request@0.1.0.insert-header(#borrow-request-1, "x", b"MISS\\u{0}")');
-  assert.match(out, /insert-header\(#borrow-request-1, "x", b"MISS\\u\{0\}"\)/);
+    'fastly:compute/http-req/request@0.1.0.insert-header(#borrow-request-1, "x", b"cache MISS\\x00")',
+    'fastly:compute/http-req/request@0.1.0.insert-header(#borrow-request-1, "y", b"MISS\\x00")');
+  assert.match(out, /insert-header\(#borrow-request-1, "x", b"cache MISS\\x00"\)/);
+  // Less than 90% text shows as the list.
+  assert.match(out, /insert-header\(#borrow-request-1, "y", \[77, 73, 83, 83, 0\]\)/);
 });
 
 test('calls that the component doesn\'t have, or with invalid arguments, fail', () => {

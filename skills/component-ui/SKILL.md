@@ -135,7 +135,7 @@ Values are [WAVE](https://github.com/bytecodealliance/wasm-tools/tree/main/crate
 |---|---|
 | bool, numbers, char | `true`, `-3`, `1.5`, `nan`, `inf`, `'x'` |
 | string | `"a \"q\"\n\u{1F44B}"` |
-| `list<u8>` of text | `b"MISS\u{0}"` (component-ui's own; otherwise `[77, 73, 83, 83, 0]`) |
+| `list<u8>` | `[77, 73, 83, 83, 0]`, or `b"MISS\x00"`: ASCII, `\xNN` for other bytes; shown so when at least 90% is text |
 | list, tuple | `[1, 2]`, `(1, "a")` |
 | record | `{x: 1, label: some("a")}`; fields that are `none` may be left out |
 | option | `some(1)`, `none` |

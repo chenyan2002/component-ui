@@ -62,7 +62,8 @@ Options:
                           '// wasi', in place of the shim's, and the shim answers past them.
                           Also for inspect and template
 In values, '#mock' is a new mock of a host resource, and '#mock-x-2' a new mock that is to get the
-id 'x-2', as --save writes them; a list<u8> of text may be written b"…".
+id 'x-2', as --save writes them; a list<u8> may be written b"…": ASCII,
+with \\xNN for other bytes, e.g. b"cache MISS\\x00".
 Exits with 0 when all calls ran, 2 when an import needs an answer, 3 when a call failed, e.g.
 trapped, and 1 on errors.`;
 
