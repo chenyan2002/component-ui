@@ -13,13 +13,15 @@ export type DefaultsLevel = 'none' | 'careful' | 'eager';
 export const DEFAULTS_LEVELS: DefaultsLevel[] = ['none', 'careful', 'eager'];
 
 // An answer to an import other than the user's: a value in WAVE, or none to trap the guest, or a
-// hole, to answer later, which stops the run. `source` is where it came from, e.g.
+// hole, to answer later, which stops the run; or for a function without a result, `none`, as it
+// returns nothing. `source` is where it came from, e.g.
 // `answers.txt:3` or `default`, and `note` says more, e.g. which instances the happy path passed
 // over for a mock. The log keeps it with the import it answered.
 export interface Answer {
   source: string;
   value?: string;
   hole?: boolean;
+  none?: boolean;
   note?: string;
   // What the answers file wrote along with it: the comments before it and after it, and whether
   // it gave the arguments.
@@ -60,6 +62,9 @@ export interface AnswerSource {
   // For a call the host's own code answers, the WASI shim or the user's JavaScript, which returns a
   // value: the answer recorded of it, if any, as a replay. Throws where the run differs.
   recorded?(record: CallRecord, func: WIT.FuncClass, code: HostCode): Answer | undefined;
+  // The guest dropped its handle on a host object, of the host's own code if `code` is given,
+  // else a mock: the line recorded of it, if any. Throws where the run differs.
+  dropped?(record: CallRecord, code?: HostCode): Answer | undefined;
 }
 
 // What the happy path can know of the resources an answer could return.
@@ -130,7 +135,9 @@ export function defaultAnswer(t: WIT.Type, context: AnswerContext, level: Defaul
 // Answers by the happy path alone, at the level `level` gives when the import is called, e.g. the one
 // chosen in the console's settings.
 export function defaultsSource(level: () => DefaultsLevel): AnswerSource {
-  return { answer: (_record, func, context, type) => defaultAnswer(type ?? func._ret[0], context, level()) };
+  return {
+    answer: (_record, func, context, type = func._ret[0]) => (type === undefined ? { source: 'default', none: true } : defaultAnswer(type, context, level())),
+  };
 }
 
 // Answers a prompt, or traps the guest, as the answer says; why it couldn't, if the answer isn't a

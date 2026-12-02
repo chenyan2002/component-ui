@@ -180,9 +180,12 @@ settings): it is the same format, so continue it with `--answers` as your own.
 - `new imports/y(10) = #y-1` answers the guest constructing a mock: the label the new mock takes.
   It is required, in order, like any other answer; `--save` writes it, and the happy path picks a
   fresh label past the end of the file.
-- `//! import(args)` lines are the imports that needed no answer, e.g.
-  `//! imports/y.set-a(#borrow-y-1, 20)`, and the guest's drops of host instances, e.g.
-  `//! drop #y-2`, so that the file shows all the guest did with the host.
+- `import(args)` with no `= …` is a call of an import that returns nothing, e.g.
+  `imports/y.set-a(#borrow-y-1, 20)`. It needs no answer, but it is a line like any other: the
+  guest must make that call there. Giving it a value is an error.
+- `drop #y-2` is the guest dropping a host instance; `> drop #x-1` is your drop. A rerun checks
+  the guest's drops in order too, so the file is everything the guest did with the host, and a
+  guest that drops something else, or earlier or later, stops there.
 - `= ?` is an answer still to give.
 - `import(args) = value  // javascript` and `// wasi` are answers recorded from the code that
   gave them: your `--imports` JavaScript, or the WASI shim.
@@ -201,8 +204,9 @@ settings): it is the same format, so continue it with `--answers` as your own.
   them all from the file, so later lines that use a label still refer to the same instance.
   Labels are names: rename one everywhere, e.g. `#x-1` to `#first`, and the replay uses it.
   Changing an answer's label changes theirs.
-- All `//!` lines are written anew by each `--save`, as notes for the reader: those imports, the
-  header, and where instances came from that no other line shows. The run doesn't read them.
+- All `//!` lines are written anew by each `--save`, as notes for the reader: the header, and
+  where instances came from that no other line shows. The run doesn't read them; every other
+  line is checked.
   Your own `//` comments are kept.
 
 ## Options worth knowing

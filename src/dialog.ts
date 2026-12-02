@@ -3,7 +3,7 @@ import { CallRecord, Callee, describeCall, unversioned } from './call-record';
 import type { Answer } from './answering';
 import { ImportLog } from './log';
 import { initDraft, INVALID, MockFactory, parseDraft, randomize } from './draft';
-import { byImportName, ImportObserver, isMocked, markMocked, ownFunc } from './import-observer';
+import { byImportName, ImportObserver, isMocked, markMocked, MOCK, ownFunc } from './import-observer';
 import { stubMissingImports } from './loader';
 import { argHandles, dispose, involvesResources, ResourceRegistry, thrownType } from './resources';
 import { formatHandle, formatValue } from './wave';
@@ -13,8 +13,7 @@ import { sentResponse } from './wasi-http';
 // it, if any; by trapping the guest, as the answer says; or not at all, as the run stopped.
 export type Constructed = { label: string; by?: Answer } | { trap: Answer } | { stop: string };
 
-// Marks mock instances, which have no host implementation behind them.
-export const MOCK = Symbol('mock');
+export { MOCK };
 
 // The base of the mock classes standing in for resources the user's stubs don't implement.
 // Each resource type gets its own subclass, so jco's `instanceof` checks tell them apart.
@@ -49,6 +48,10 @@ export class ImportDialogs implements MockFactory {
   private readonly effects = new Set<Promise<void>>();
   // Answers the guest constructing a mock; without, the mock takes a fresh label.
   public constructs?: (record: CallRecord, func: WIT.FuncClass, resource: WIT.ResourceClass) => Constructed;
+  // Checks a mocked call of a function without a result, which needs no answer, e.g. against an
+  // answers file's line for it: the answer, if any, which may trap the guest; `stop` where the
+  // run differs.
+  public unanswered?: (record: CallRecord, func: WIT.FuncClass) => Answer | 'stop' | undefined;
 
   constructor(
     private readonly registry: ResourceRegistry,
@@ -233,6 +236,19 @@ export class ImportDialogs implements MockFactory {
     }
     const [type] = func._ret;
     if (!type) {
+      const answer = this.unanswered?.(call, func);
+      if (answer === 'stop') {
+        // Where the run differs from the answers, the guest waits, as for an answer.
+        return new Promise(() => {});
+      }
+      if (answer && !answer.none && answer.value === undefined) {
+        const err = new WebAssembly.RuntimeError(`Trapped at ${call.label}`);
+        line.answered(true, answer);
+        line.error(err);
+        throw err;
+      }
+      // There is no other answer, so the happy path's isn't marked as a default.
+      line.answered(false, answer?.source === 'default' ? undefined : answer);
       if (effect) {
         // Not the guest's calls: the host reads what the guest gave it, e.g. a response's headers.
         const shown = this.host.internally(effect).then((text) => line.detail(text), (err) => line.error(err));

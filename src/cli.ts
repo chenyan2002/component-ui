@@ -44,7 +44,9 @@ Options:
   --answers <file>        The answers file: '> call = <result>' lines, whose results a replay
                           checks, and answers to imports in the order the guest calls them,
                           'iface.func(args) = <wave>', including a mock's constructor's,
-                          'new iface/res(args) = #label'; repeatable
+                          'new iface/res(args) = #label'. A call that returns nothing,
+                          'iface.func(args)', and the guest's drops, 'drop #label', are lines
+                          too, which a replay checks in order; repeatable
   --answer <answer>       One answer, after those of --answers; repeatable
   --save <file>           Writes the run as an answers file, which reproduces it; it may be the
                           --answers file. Where the run stopped, it writes the answer as '?'
@@ -165,7 +167,7 @@ function endingLines(entry: CallEntry | ImportEntry, by: Answer | undefined, sho
   }
   const marked = (line: string) => (by ? `${line}  (${[by.source, by.note].filter(Boolean).join('; ')})` : line);
   if (entry.status === 'ok') {
-    return [marked(`= ${shown ?? (entry.output === '' ? '()' : entry.output)}`)];
+    return [marked(`= ${(shown ?? entry.output) || '()'}`)];
   }
   return [marked(`! ${entry.output}`), ...collapsedFrames(entry.frames).map((frame) => `  at ${frame}`)];
 }
@@ -254,7 +256,7 @@ function printRun(lines: RunLine[], print: (line: string) => void, from?: string
 // The hint at a stop: the type the answer must have, the named types it uses, and the instances
 // it could use, e.g. `instances of backend: #backend-4 (from …)`.
 function stopHint(driver: Driver, stopped: Stopped, hole: string | undefined): string[] {
-  const [type] = stopped.func._ret;
+  const [type] = stopped.func!._ret;
   const types = new Map<string, WIT.Type>();
   namedTypes(type, types);
   // Where the instances the call takes came from, e.g. the backend whose name it wants.

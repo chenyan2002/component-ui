@@ -18,10 +18,11 @@ import { canonicalWave, formatValue, labelsOf, parseWave } from './wave';
 // `AnswerSource`; without an answer, they wait, for the user in the UI, while the CLI stops.
 
 // Why a mocked import was left waiting, at the import `record`: the source had no answer, or
-// one that failed, e.g. for another import.
+// one that failed, e.g. for another import; or why the guest's drop, which has no `func`,
+// differs from the source's.
 export interface Stopped {
   record: CallRecord;
-  func: WIT.FuncClass;
+  func?: WIT.FuncClass;
   unanswered: boolean;
   reason: string;
 }
@@ -62,6 +63,8 @@ export class ComponentInstance {
     this.host.replay = (record, func, code, type) => this.replay(record, func, code, type);
     this.dialogs = new ImportDialogs(this.registry, this.host, component.imports, (record) => this.logImport(record));
     this.dialogs.constructs = (record, func, resource) => this.constructs(record, func, resource);
+    this.dialogs.unanswered = (record, func) => this.unanswered(record, func);
+    this.host.dropped = (record, code) => this.dropped(record, code);
   }
 
   public static async create(platform: Platform, component: LoadedComponent, log: CallLog, options: InstanceOptions): Promise<ComponentInstance> {
@@ -168,6 +171,10 @@ export class ComponentInstance {
     if (!answer) {
       return undefined;
     }
+    if (answer.none) {
+      // The code ran for what it does; the call returns nothing.
+      return { by: answer };
+    }
     if (code === 'javascript') {
       return { by: answer, labels: answer.value === undefined ? [] : labelsOf(answer.value) };
     }
@@ -244,6 +251,38 @@ export class ComponentInstance {
     }
     // The happy path's answer is the only one there is, so it isn't marked as a default.
     return { label, by: answer.source === 'default' ? undefined : answer };
+  }
+
+  // Checks a mocked call of a function without a result against the source, e.g. the answers
+  // file's line for it: the answer, if any, or `stop` where the run differs.
+  private unanswered(record: CallRecord, func: WIT.FuncClass): Answer | 'stop' | undefined {
+    const stop = (reason: string) => {
+      this.options.stopped?.({ record, func, unanswered: false, reason });
+      return 'stop' as const;
+    };
+    const context = { canMock: () => true, fresh: (r: WIT.ResourceClass) => this.registry.fresh(r) };
+    let answer: Answer | undefined;
+    try {
+      answer = this.options.answers.answer(record, func, context);
+    } catch (err) {
+      return stop(errorText(err));
+    }
+    if (answer?.hole) {
+      return stop(`${answer.source}: ${record.callee} returns nothing; write the line without = ?`);
+    }
+    return answer;
+  }
+
+  // Checks the guest's drop of a host object against the source, e.g. the answers file's
+  // `drop #y-3`: the line, if any. Where the run differs, it stops, and the guest traps, as it
+  // can't wait in a drop.
+  private dropped(record: CallRecord, code?: HostCode): Answer | undefined {
+    try {
+      return this.options.answers.dropped?.(record, code);
+    } catch (err) {
+      this.options.stopped?.({ record, unanswered: false, reason: errorText(err) });
+      throw new WebAssembly.RuntimeError(errorText(err));
+    }
   }
 
   // Answers a mocked import, or leaves the guest waiting.

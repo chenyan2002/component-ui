@@ -42,6 +42,9 @@ function errorPayload(err: any): any {
   return err instanceof Error ? undefined : err;
 }
 
+// Marks mock instances, which have no host implementation behind them.
+export const MOCK = Symbol('mock');
+
 // The mocked functions, which prompt for their results, e.g. those standing in for the ones the
 // user didn't write, and log their calls themselves.
 const mocked = new WeakSet<Function>();
@@ -111,9 +114,13 @@ export class ImportObserver {
   // handles on them, which the component model does without calling an import.
   public log?: (record: CallRecord) => ImportLog;
   // Replays the shim's calls that return a value, from what a run recorded of them.
-  // Replays the calls of the host's own code that return a value, from what a run recorded of
-  // them. `type` is what the call returns, if not the function's result, e.g. a constructor's.
+  // Replays the calls of the host's own code from what a run recorded of them. `type` is what the
+  // call returns, if not the function's result, e.g. a constructor's.
   public replay?: (record: CallRecord, func: WIT.FuncClass, code: HostCode, type?: WIT.Type) => Replayed | undefined;
+  // Checks the guest's drop of a host object against what a run recorded of it, of the host's
+  // own code if `code` is given, else a mock: the line recorded of it, if any. Throws where the
+  // run differs, which traps the guest: it can't wait in a drop.
+  public dropped?: (record: CallRecord, code?: HostCode) => Answer | undefined;
 
   constructor(private readonly registry: ResourceRegistry, interfaces: WIT.InterfaceClass[]) {
     // jco may key imports without their version.
@@ -239,7 +246,7 @@ export class ImportObserver {
       const host = observers.get(obj);
       const dropped = host?.registry.guestDropped(obj);
       if (host && dropped) {
-        host.log?.(describeDrop(dropped, 'import')).result('');
+        host.logDrop(dropped);
       }
       return typeof destructor === 'function' ? destructor.call(this) : undefined;
     });
@@ -262,6 +269,22 @@ export class ImportObserver {
         return involvesResources(func) ? host.observe(func, args, call, () => host.label(callee, func, name, args)) : call();
       });
     }
+  }
+
+  // Logs the guest's drop of a host object, checked against the replay, if any.
+  private logDrop(instance: Instance) {
+    const record = describeDrop(instance, 'import');
+    const line = this.log?.(record);
+    const code = MOCK in instance.obj ? undefined : this.code.get(instance.resource) ?? 'javascript';
+    let by: Answer | undefined;
+    try {
+      by = this.dropped?.(record, code);
+    } catch (err) {
+      line?.error(err);
+      throw err;
+    }
+    line?.answered(false, by);
+    line?.result('');
   }
 
   // Calls an import for the guest. Owned arguments move from the guest to the host; owned
@@ -311,7 +334,7 @@ export class ImportObserver {
     }
     const record = describeCall(this.registry, 'import', callee, func, key, args);
     const line = this.log(record);
-    const replayed = func._ret.length > 0 ? this.replay?.(record, func, code) : undefined;
+    const replayed = this.replay?.(record, func, code);
     if (replayed === 'stop') {
       // Where the run differs from the replay, the guest waits, as for an answer.
       return new Promise(() => {});
@@ -326,6 +349,7 @@ export class ImportObserver {
     // The result after the host wrapper relates the handles it returns, so that they show by label.
     const returned = (value: any) => {
       if (func._ret.length === 0) {
+        line.answered(false, by);
         line.result('');
         return;
       }

@@ -204,7 +204,7 @@ test('Save writes the console as an answers file the CLI replays', async ({ page
     '> exports.test-imports()',
     'new imports/y(10) = #y-1',
     'imports/y.get-a(#borrow-y-1) = 10',
-    '//! imports/y.set-a(#borrow-y-1, 20)',
+    'imports/y.set-a(#borrow-y-1, 20)',
     'imports/y.get-a(#borrow-y-1) = 20',
     'imports/y.add(#y-1, 10) = #y-2',
     'imports/y.get-a(#borrow-y-2) = ?  // expects s32',
@@ -241,7 +241,7 @@ test('Save records the answers of imports implemented in JavaScript, so the CLI 
     '> exports.test-imports() = ok',
     'new imports/y(10) = #y-1  // javascript',
     'imports/y.get-a(#borrow-y-1) = 10  // javascript',
-    '//! imports/y.set-a(#borrow-y-1, 20)',
+    'imports/y.set-a(#borrow-y-1, 20)  // javascript',
     'imports/y.get-a(#borrow-y-1) = 20  // javascript',
     'imports/y.add(#y-1, 10) = #y-2  // javascript',
   ]);
