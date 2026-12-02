@@ -72,3 +72,9 @@ test('lent bindings end with the export call, and contexts are independent', () 
   assert.equal(other.relate(counter, 1, false, 'host', undefined), 'counter-1');
   assert.deepEqual(g.bindings(), []);
 });
+
+test('binding a label of the fresh form advances the counter, as a replay binds a recording\'s', () => {
+  const g = new gamma.Context();
+  g.bind('counter-3', counter, 1, false);
+  assert.deepEqual(g.choices(counter, false, []), ['counter-4']);
+});

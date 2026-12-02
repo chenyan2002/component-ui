@@ -46,16 +46,15 @@ export class ComponentInstance {
   public ctx!: ExportsContext;
   private readonly host: ImportObserver;
   private readonly dialogs: ImportDialogs;
-  // The answers whose `#mock-x-2` say which ids their new mocks are to get, to check once the
-  // imports return, with the type of value they return.
-  private readonly expected = new Map<CallRecord, { answer: Answer; type: WIT.Type; func: WIT.FuncClass }>();
+  // The recorded answers with handles that the shim's own objects stand for, e.g.
+  // `#output-stream-1`, to check the guest got them once the imports return.
+  private readonly recorded = new Map<CallRecord, { answer: Answer; type: WIT.Type; func: WIT.FuncClass }>();
 
   // Starts the log's part of the instance, which tells an answer's new mocks, and where instances
   // came from.
   private constructor(public readonly component: LoadedComponent, public readonly log: CallLog, private readonly options: InstanceOptions) {
     this.registry = new ResourceRegistry(component.imports);
     log.begin();
-    log.ids = () => this.registry.ids();
     this.registry.onInstance = (instance) => log.instance(instance);
     this.host = new ImportObserver(this.registry, component.imports);
     this.host.log = (record) => this.logImport(record);
@@ -101,7 +100,7 @@ export class ComponentInstance {
   public instancesFor(types: WIT.Type[], giver: Giver): string[] {
     return resourcesOf(types).flatMap((resource) => {
       const choices = this.choices(resource, giver);
-      return choices.length === 0 ? [] : [listInstances(resource, choices, giver === 'host' && this.canMock(resource))];
+      return choices.length === 0 ? [] : [listInstances(resource, choices, this.canMock(resource))];
     });
   }
 
@@ -113,7 +112,7 @@ export class ComponentInstance {
       ...entry,
       result: (text) => {
         entry.result(text);
-        this.checkMocks(record, text);
+        this.checkRecorded(record, text);
       },
       prompt: (prompt) => {
         entry.prompt(prompt);
@@ -123,16 +122,16 @@ export class ComponentInstance {
     };
   }
 
-  // Leaves the guest waiting if the new mocks of an answer, e.g. `#mock-x-2`, didn't get the ids
-  // it says.
-  private checkMocks(record: CallRecord, result: string) {
-    const expected = this.expected.get(record);
+  // Leaves the guest waiting if the shim's value differs from the one recorded, e.g. its stream
+  // isn't the `#output-stream-1` the answer says.
+  private checkRecorded(record: CallRecord, result: string) {
+    const expected = this.recorded.get(record);
     if (!expected) {
       return;
     }
-    this.expected.delete(record);
+    this.recorded.delete(record);
     const { answer, type } = expected;
-    const value = answer.value!.replace(/#mock-/g, '#');
+    const value = answer.value!;
     let same: boolean;
     try {
       same = canonicalWave(type, value) === canonicalWave(type, result);
@@ -142,14 +141,14 @@ export class ComponentInstance {
     if (!same) {
       this.options.stopped?.({
         record, func: expected.func, unanswered: false,
-        reason: `${answer.source}: the guest got ${result}, not ${value}, as the new mocks got other ids. ${RESTART}.`,
+        reason: `${answer.source}: the guest got ${result}, not ${value}. ${RESTART}.`,
       });
     }
   }
 
   // Replays a call the WASI shim answers from the answer recorded of it, if the source has one:
   // the guest gets the recorded value, or for a value with handles, the shim's own objects, which
-  // are to get the ids the answer says, e.g. `#mock-output-stream-1`. Where the run differs, it
+  // Γ binds to the labels the answer says, e.g. `#output-stream-1`. Where the run differs, it
   // stops, and the guest waits.
   private replay(record: CallRecord, func: WIT.FuncClass): Replayed | undefined {
     const stop = (reason: string): Replayed => {
@@ -169,18 +168,16 @@ export class ComponentInstance {
     if (answer.value === undefined) {
       return { by: answer, returns: () => { throw new WebAssembly.RuntimeError(`Trapped at ${record.label}`); } };
     }
-    // A value with handles, e.g. `ok(#mock-output-stream-1)`, takes the shim's own objects; others,
+    // A value with handles, e.g. `ok(#output-stream-1)`, takes the shim's own objects; others,
     // e.g. the `ok(4096)` of a `result` whose `err` could hold one, are given as recorded.
-    let handles = false;
+    const labels: string[] = [];
     mapHandles(answer.value, (label) => {
-      handles = true;
+      labels.push(label);
       return label;
     });
-    if (handles) {
-      if (/#mock-/.test(answer.value)) {
-        this.expected.set(record, { answer, type, func });
-      }
-      return { by: answer };
+    if (labels.length > 0) {
+      this.recorded.set(record, { answer, type, func });
+      return { by: answer, labels };
     }
     let value: any = INVALID;
     let errors: string[] = [];
@@ -226,9 +223,6 @@ export class ComponentInstance {
     if (answer.hole) {
       stop(true, `${answer.source} is still to be answered`);
       return;
-    }
-    if (answer.value !== undefined && /#mock-/.test(answer.value)) {
-      this.expected.set(record, { answer, type: prompt.type, func: prompt.func });
     }
     const failed = answerPrompt(prompt, answer);
     if (failed) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as WIT from '../../src/wit';
-import { INVALID, NEW_MOCK, parseDraft, TextDraft } from '../../src/draft';
+import { Giver, INVALID, MockFactory, parseArgs, parseDraft, TextDraft } from '../../src/draft';
 import { ResourceRegistry } from '../../src/resources';
 import { canonicalWave, formatValue, parseWave } from '../../src/wave';
 
@@ -104,63 +104,49 @@ test('text that isn\'t WAVE of the type is rejected', () => {
   assert.throws(() => parseWave(WIT.Enum(['a']), 'b'));
 });
 
-test('handles select instances by id', () => {
+test('handles select instances by label, and a free label makes a new mock', () => {
   const rec = WIT.Rec();
   const y = WIT.Resource('Y', {}, 'imports');
   rec.fill(y);
   // A host object the UI holds gets a label of its own.
   const registry = new ResourceRegistry([WIT.Interface('imports', {}, { Y: rec })]);
+  const mock: MockFactory = { canMock: () => true, create: () => ({}) };
   const format = (t: WIT.Type, value: any) => formatValue(registry, t, value);
-  const parse = (t: WIT.Type, text: string) => parseDraft(t, parseWave(t, text), registry);
+  const parse = (t: WIT.Type, text: string, giver: Giver = 'ui') => parseDraft(t, parseWave(t, text), registry, mock, giver);
   const instance = registry.hold(y, {}, 'test');
   assert.equal(instance.id, 'y-1');
   assert.equal(format(WIT.Owned(rec), instance.obj), '#y-1');
   assert.equal(format(WIT.Borrow(rec), instance.obj), '#borrow-y-1');
   assert.equal(format(WIT.Owned(rec), {}), '#<y>');
+  // The UI passes the host objects it holds.
   assert.equal(parse(WIT.Owned(rec), '#y-1'), instance.obj);
   assert.equal(parse(WIT.Borrow(rec), '#borrow-y-1'), instance.obj);
-  // As in proxy-component, only a borrow has the prefix, and the label names the resource.
-  for (const [t, text] of [
-    [WIT.Borrow(rec), '#y-1'], [WIT.Owned(rec), '#borrow-y-1'], [WIT.Borrow(rec), '#borrowed-y-1'],
-    [WIT.Owned(rec), '#z-1'], [WIT.Borrow(rec), '#borrow-z-1'], [WIT.Owned(rec), '#y'], [WIT.Owned(rec), '#y-x'],
-  ] as const) {
+  // As in proxy-component, only a borrow has the prefix.
+  for (const [t, text] of [[WIT.Borrow(rec), '#y-1'], [WIT.Owned(rec), '#borrow-y-1'], [WIT.Borrow(rec), '#borrowed-y-1']] as const) {
     assert.throws(() => parseWave(t, text), /Expected a handle like #(borrow-)?y-1/, text);
   }
-  // `#mock` stands for a new mock, which only resources the host implements can have.
-  assert.equal((parseWave(WIT.Owned(rec), '#mock') as TextDraft).text, NEW_MOCK);
-  assert.equal(parseDraft(WIT.Owned(rec), parseWave(WIT.Owned(rec), '#y-2'), registry), INVALID);
+  // Labels are opaque: any other is a new mock under it, which Γ binds as it crosses.
+  for (const label of ['y-7', 'z-1', 'y', 'mock']) {
+    assert.equal((parseWave(WIT.Owned(rec), `#${label}`) as TextDraft).text, label);
+  }
+  const made = parse(WIT.Owned(rec), '#y-7');
+  assert.notEqual(made, instance.obj);
+  assert.equal(registry.hold(y, made, 'test').id, 'y-7');
+  // Not under a live instance's label, nor one the host can't mock, nor one label twice.
+  assert.equal(parse(WIT.Owned(rec), '#y-1', 'host'), INVALID);
+  assert.equal(parseDraft(WIT.Owned(rec), parseWave(WIT.Owned(rec), '#y-8'), registry), INVALID);
+  assert.equal(parseArgs([WIT.Owned(rec), WIT.Owned(rec)], [parseWave(WIT.Owned(rec), '#a'), parseWave(WIT.Owned(rec), '#a')], registry, mock), undefined);
 });
 
 test('labels of resources whose names look like prefixes', () => {
-  // A resource named `borrow` has ids like `borrow-1`, and one named `host-y` ids like
-  // `host-y-1`, which no instance of a `y` has.
   const borrow = WIT.Rec();
   borrow.fill(WIT.Resource('Borrow', {}, 'imports'));
   const hostY = WIT.Rec();
   hostY.fill(WIT.Resource('HostY', {}, 'imports'));
-  const y = WIT.Rec();
-  y.fill(WIT.Resource('Y', {}, 'imports'));
   const id = (t: WIT.Type, text: string) => (parseWave(t, text) as TextDraft).text;
-  assert.equal(id(WIT.Owned(borrow), '#borrow-1'), 'borrow-1');
   assert.equal(id(WIT.Borrow(borrow), '#borrow-borrow-1'), 'borrow-1');
-  assert.throws(() => parseWave(WIT.Borrow(borrow), '#borrow-1'));
+  assert.throws(() => parseWave(WIT.Borrow(borrow), '#borrow'));
   assert.equal(id(WIT.Owned(hostY), '#host-y-1'), 'host-y-1');
-  assert.throws(() => parseWave(WIT.Owned(y), '#host-y-1'));
-});
-
-test('#mock-y-2 is a new mock, which is to get the id y-2', () => {
-  const y = WIT.Rec();
-  y.fill(WIT.Resource('Y', {}, 'imports'));
-  const mockX = WIT.Rec();
-  mockX.fill(WIT.Resource('MockX', {}, 'imports'));
-  const id = (t: WIT.Type, text: string) => (parseWave(t, text) as TextDraft).text;
-  assert.equal(id(WIT.Owned(y), '#mock-y-2'), NEW_MOCK);
-  assert.equal(id(WIT.Owned(y), '#mock'), NEW_MOCK);
-  // Of a resource named `mock-x`, `#mock-x-1` is an instance, and `#mock-mock-x-1` a new mock.
-  assert.equal(id(WIT.Owned(mockX), '#mock-x-1'), 'mock-x-1');
-  assert.equal(id(WIT.Owned(mockX), '#mock-mock-x-1'), NEW_MOCK);
-  // The id must be one of the resource's.
-  assert.throws(() => parseWave(WIT.Owned(y), '#mock-x-1'), /Expected a handle like #y-1/);
 });
 
 test('a list<u8> of text shows as b"…", and reads back', () => {

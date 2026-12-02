@@ -74,7 +74,6 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "gamma"
 version = "0.1.0"
-source = "git+https://github.com/chenyan2002/proxy-component.git#2bf17ad7d5e131a3ac0073f531a57fc62585c792"
 
 [[package]]
 name = "hashbrown"

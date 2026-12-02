@@ -2,23 +2,20 @@ import { html, LitElement, nothing, PropertyValues, TemplateResult } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
 import { writeScript } from './answers';
-import { DEFAULTS_LEVELS, DefaultsLevel } from './answering';
+import { DefaultsLevel } from './answering';
 import { CallLog, ImportEntry, isOwnCall, LogItem, StreamEntry } from './call-log';
 import { FormContext, renderField, typeName } from './form';
 import { collapsedFrames } from './frames';
 import { ImportPrompt, LogEntry } from './log';
 
-// The choices of how imports are answered, as the CLI's `--defaults` levels.
+// The choices of how imports are answered, as the CLI's `--defaults` levels. Not `eager`, which
+// answers as `careful` does: they differ only in what answers files the CLI reads.
 const LEVELS: Array<{ level: DefaultsLevel; label: string; description: TemplateResult }> = [
   { level: 'none', label: 'Answer every result', description: html`Every mocked import with a result shows a form for it.` },
   {
     level: 'careful', label: 'Fill in obvious results',
     description: html`An import returning a <code>result</code> gets <code>ok</code>, and one returning a resource a new
-      mock where nothing else could be returned; the others show a form.`,
-  },
-  {
-    level: 'eager', label: 'Fill in, preferring new mocks',
-    description: html`As above, and a new mock also where existing instances could be returned.`,
+      mock; the others show a form.`,
   },
 ];
 
@@ -27,7 +24,9 @@ const DEFAULTS_KEY = 'component-ui.defaults';
 
 function storedDefaults(): DefaultsLevel {
   const level = localStorage.getItem(DEFAULTS_KEY) as DefaultsLevel | null;
-  return level && DEFAULTS_LEVELS.includes(level) ? level : 'none';
+  // `eager`, which the console offered before, answers as `careful` does.
+  const offered = level === 'eager' ? 'careful' : level;
+  return LEVELS.find((l) => l.level === offered)?.level ?? 'none';
 }
 
 // Marks an import that the happy path answered, or the host's own code, e.g. the user's

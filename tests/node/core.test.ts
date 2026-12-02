@@ -101,7 +101,7 @@ test('calls on resources are recorded with their resource and instance', async (
   const iface = s.component.interfaces.find((i) => i._name === 'exports')!;
   const x = iface.get_resources().find((r) => r.witName === 'x')!;
   await call(s.ctx, { type: 'constructor', iface, resource: x }, 'constructor', ownFunc(x._fields, 'constructor')!, [5]);
-  const [instance] = s.ctx.registry.uiOwned(x);
+  const [instance] = s.ctx.registry.bound(x, false);
   await call(s.ctx, { type: 'method', resource: x }, 'getA', x._fields.getA, [instance.obj]);
   drop(s.ctx, instance.id);
   assert.equal(instance.id, 'x-1');

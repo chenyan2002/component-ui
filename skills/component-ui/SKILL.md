@@ -80,20 +80,17 @@ npm install && npm run build:cli && npm link
    instead of answering each call (see [Options worth knowing](#options-worth-knowing)).
 
 4. **Review the defaults.** Imports past your last answer get the happy path where there is one:
-   `ok` for results, and records and tuples of those; a new mock for a handle, or the only
-   instance of a resource that can't be mocked. Other values, e.g. numbers, strings, options and
-   lists, stop the run for you to answer. `--save` marks these `// default`. Look at each one before relying
-   on the run, especially those that list other instances:
+   `ok` for results, and records and tuples of those; a new mock for a handle, under a fresh
+   label. Other values, e.g. numbers, strings, options and lists, stop the run for you to answer.
+   `--save` marks these `// default`. Look at each one before relying on the run:
 
    ```
-   imports/y.add(#y-1, 10) = #mock-y-2  // default; instances of y: #y-1 (from new imports/y(10))
+   imports/y.add(#y-1, 10) = #y-2  // default
    ```
 
-   Here the host could have returned the `#y-1` it was given. Ask whether the guest expects one of
-   the listed instances, e.g. when an import returns something it was given, or looks up an
-   existing object. If so, change the value, e.g. to `#y-1`, and run again. A mock the guest then
-   uses stops for its methods' results, so a wrong mock usually shows at the next stop; one the
-   guest only passes back to the host or compares doesn't, so the note is the only sign.
+   An import's result is always a new resource: the host never hands the guest back an object
+   the guest gave it, as the guest gets a new handle anyway. A mock the guest
+   uses stops for its methods' results, so a wrong answer usually shows at the next stop.
 
 5. **Change answers to explore.** Edit any answer, e.g. to `err(…)` or `!trap` to test the
    guest's error handling, and run again. If the guest then makes different calls, the run stops
@@ -142,7 +139,7 @@ Values are [WAVE](https://github.com/bytecodealliance/wasm-tools/tree/main/crate
 | result | `ok`, `ok(1)`, `err("x")` |
 | variant, enum | `case`, `case(payload)`; a case named like a keyword takes `%`, e.g. `%none` |
 | flags | `{read, write}`, `{}` |
-| handle | `#x-1` an instance you own, `#borrow-x-1` borrowed, `#mock` a new mock, `#mock-x-2` a new mock to get the id `x-2` |
+| handle | `#x-1` an instance you own, `#borrow-x-1` borrowed; where the host passes a new host resource, a label no live instance has, e.g. `#y-5` or `#req`, is a new mock |
 
 **Misspelled record field names are ignored, not rejected**: `{x: 1, lable: some("a")}` reads as
 `{x: 1}`, with `label` none. Check field names against `inspect`.
@@ -157,11 +154,13 @@ Calls are written as the output shows them, with the interface's version:
 | method | `exports/x.get-a(#borrow-x-1)`: the instance comes first |
 | drop | `drop #x-1`, which runs the resource's destructor |
 
-Instances are numbered as they're created: `#x-1`, `#x-2`, …. An owned handle moves the instance
+Instances are labelled with the resource's name and a number counted across all resources and
+never reused, e.g. `#x-1`, then `#y-2`. An owned handle moves the instance
 into the call, after which it's gone; pass `#borrow-…` where the function borrows. To pass an
-export a host resource, e.g. an incoming request to an HTTP handler, write `#mock` for a new mock,
-or create one first with the resource's constructor or static functions, which `inspect` lists
-under host resources, e.g. `fastly:compute/http-req/request@0.1.0.new()`.
+export a host resource, e.g. an incoming request to an HTTP handler, write a label of your own for
+a new mock, e.g. `#req`, or create one first with the resource's constructor or static functions,
+which `inspect` lists under host resources, e.g. `fastly:compute/http-req/request@0.1.0.new()`.
+Each label is one resource: `handle(#req, #req)` is an error.
 
 ## The answers file
 
@@ -183,22 +182,22 @@ settings): it is the same format, so continue it with `--answers` as your own.
     replay skips its lines, and the JavaScript answers again.
   - A `// wasi` line is the shim's answer to a call. A replay runs the shim, and gives the guest
     the recorded answer in place of the shim's, so the run repeats exactly, e.g. the same random
-    seed. A value with handles, e.g. `ok(#mock-output-stream-9)`, is the shim's own object, which
-    is to get the id the line says. Edit a value, e.g. a clock reading, to see how the guest
+    seed. A value with handles, e.g. `ok(#output-stream-9)`, is the shim's own object, which
+    takes the label the line says. Edit a value, e.g. a clock reading, to see how the guest
     reacts. A guest whose WASI calls change, e.g. writing other text, stops at the first line
     that no longer matches, as for any other answer.
   - Remove the marker to make a line an answer of your own.
-- `--save` writes each new mock as `#mock-<id>`, so that later uses of the id point back to where
-  it was created; a replay checks the mock gets that id.
+- `--save` writes each new mock under the label the run gave it, which a replay gives it too, so
+  later lines that use the label still refer to it. Changing an answer's label changes theirs.
 - All `//!` lines are written anew by each `--save`, as notes for the reader: those imports, the
   header, and where instances came from that no other line shows. The run doesn't read them.
   Your own `//` comments are kept.
 
 ## Options worth knowing
 
-- `--defaults careful` stops wherever an answer could return one of several instances, rather
-  than taking a mock; `--defaults none` stops at every mocked import that needs an answer. Both need every answer to
-  give its arguments. Use them when a run behaves oddly around resources.
+- `--defaults careful` answers as the default does, but needs every answer to give its arguments;
+  `--defaults none` stops at every mocked import that needs an answer, and needs the arguments
+  too. Use them when a run behaves oddly.
 - `--imports <pkg>=<file.js>` implements an imported package in JavaScript, e.g. a calculator's
   `docs:adder/add`, when answering by hand gets tedious. `component-ui template app.wasm <pkg>`
   prints a module to start from. Functions and methods are named in camelCase, e.g. `getA` for

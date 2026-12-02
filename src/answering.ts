@@ -1,6 +1,6 @@
 import * as WIT from './wit';
 import type { CallRecord } from './call-record';
-import { draftErrors, instanceChoices } from './draft';
+import { draftErrors } from './draft';
 import { errorText, ImportPrompt } from './log';
 import { describeInstance, Instance } from './resources';
 import { parseWave } from './wave';
@@ -30,19 +30,19 @@ export interface Answer {
 // What a divergence error asks the user to do.
 export const RESTART = 'The guest\'s calls changed here, e.g. after an earlier answer was edited: remove this line and the ones after it, and run again';
 
-// The instances of a resource, e.g. `instances of x: #x-1 (from new exports/x(5)), or #mock`, up to
-// `max` of them, each described as in the UI's instance picker.
+// The instances of a resource, e.g. `instances of x: #x-1 (from new exports/x(5))`, up to `max` of
+// them, each described as in the UI's instance picker; `mock` when a new label is a new mock.
 export function listInstances(resource: WIT.ResourceClass, instances: Instance[], mock: boolean, max = Infinity): string {
   const listed = instances.slice(0, max).map(describeInstance);
   const more = instances.length > max ? [`and ${instances.length - max} more`] : [];
-  return `instances of ${resource.witName}: ${[...listed, ...more].join(', ')}${mock ? ', or #mock' : ''}`;
+  return `instances of ${resource.witName}: ${[...listed, ...more].join(', ')}${mock ? ', or a new label for a new mock' : ''}`;
 }
 
-// What an answer source can ask about the instances an answer could return.
+// What an answer source can ask about the resources an answer could return: whether a new mock
+// can be, and a label for it, which Γ has never given.
 export interface AnswerContext {
-  // The instances the host could return, as the UI's instance picker offers them.
-  choices(resource: WIT.ResourceClass): Instance[];
   canMock(resource: WIT.ResourceClass): boolean;
+  fresh(resource: WIT.ResourceClass): string;
 }
 
 // Answers the mocked imports, in the order the guest calls them, with a value of the type
@@ -55,12 +55,11 @@ export interface AnswerSource {
   recorded?(record: CallRecord, func: WIT.FuncClass): Answer | undefined;
 }
 
-// What the happy path and messages can know of the instances an answer could return: those of
-// the UI's instance picker, for the host returning them, and whether a new mock can be.
+// What the happy path can know of the resources an answer could return.
 export function promptContext(prompt: ImportPrompt): AnswerContext {
   return {
-    choices: (resource) => instanceChoices(resource, prompt.registry, 'host'),
     canMock: (resource) => prompt.mock.canMock(resource),
+    fresh: (resource) => prompt.registry.fresh(resource),
   };
 }
 
@@ -68,15 +67,16 @@ function payloadType(t: WIT.Type): WIT.Type | undefined {
   return t instanceof WIT.NullClass ? undefined : t;
 }
 
-// The happy path's answer of the type, with notes on the instances it passed over, if there is an
-// obvious answer at the level:
+// The happy path's answer of the type, if there is an obvious one at the level:
 // - `ok` for a `result`, with the happy path of its payload, and tuples and records of those;
-// - a new mock for a handle when the UI's instance picker would offer no other instance, or the
-//   only instance if there is one and the resource can't be mocked;
-// - at `eager`, also a new mock when the picker would offer instances, which the notes list.
-// Other values, e.g. numbers, options and lists, are for the user to choose.
-export function happyValue(t: WIT.Type, context: AnswerContext, level: DefaultsLevel): { value: string; notes: string[] } | undefined {
-  const notes = new Map<WIT.ResourceClass, string>();
+// - a new mock for a handle, which the host returns to the guest, under a fresh label.
+// Other values, e.g. numbers, options and lists, are for the user to choose. The levels other
+// than `none` give the same answers: an import's result can't send back an instance, so there
+// is no instance to pass over for a mock.
+export function happyValue(t: WIT.Type, context: AnswerContext, level: DefaultsLevel): string | undefined {
+  // The resources of the new mocks, in order, whose labels are taken once the value is known, so
+  // that a value given up on takes none (see `fresh`).
+  const mocks: WIT.ResourceClass[] = [];
   const happy = (t: WIT.Type): string | undefined => {
     const all = (types: WIT.Type[]) => {
       const values = types.map(happy);
@@ -100,33 +100,24 @@ export function happyValue(t: WIT.Type, context: AnswerContext, level: DefaultsL
       return values && `{${fields.map(([name], i) => `${name}: ${values[i]}`).join(', ')}}`;
     }
     const resource = t instanceof WIT.OwnedClass ? t.resource : t instanceof WIT.ResourceClass ? t : undefined;
-    if (!resource) {
+    if (!resource || !context.canMock(resource)) {
       return undefined;
     }
-    const choices = context.choices(resource);
-    const mockable = context.canMock(resource);
-    if (choices.length === 0) {
-      return mockable ? '#mock' : undefined;
-    }
-    if (choices.length === 1 && !mockable) {
-      notes.set(resource, `the only instance of ${resource.witName}`);
-      return `#${choices[0].id}`;
-    }
-    if (mockable && level === 'eager') {
-      notes.set(resource, listInstances(resource, choices, false, 5));
-      return '#mock';
-    }
-    return undefined;
+    mocks.push(resource);
+    return MOCK_HOLE;
   };
   const value = level === 'none' ? undefined : happy(t);
-  return value === undefined ? undefined : { value, notes: [...notes.values()] };
+  let n = 0;
+  return value?.split(MOCK_HOLE).reduce((text, part) => `${text}#${context.fresh(mocks[n++])}${part}`);
 }
 
-// The happy path's answer of the type, at the level, if there is one: `default`, noting the
-// instances it passed over.
+// Where the happy path's value has a new mock, before it takes a label; no WAVE has it.
+const MOCK_HOLE = '\u0000';
+
+// The happy path's answer of the type, at the level, if there is one: `default`.
 export function defaultAnswer(t: WIT.Type, context: AnswerContext, level: DefaultsLevel): Answer | undefined {
-  const happy = happyValue(t, context, level);
-  return happy && { source: 'default', value: happy.value, note: happy.notes.join('; ') || undefined };
+  const value = happyValue(t, context, level);
+  return value === undefined ? undefined : { source: 'default', value };
 }
 
 // Answers by the happy path alone, at the level `level` gives when the import is called, e.g. the one

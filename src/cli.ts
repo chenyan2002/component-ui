@@ -47,8 +47,8 @@ Options:
   --save <file>           Writes the run as an answers file, which reproduces it; it may be the
                           --answers file. Where the run stopped, it writes the answer as '?'
   --defaults <level>      Answers past the file's last: 'eager' (the default) takes 'ok' and new
-                          mocks, noting other instances; 'careful' stops where there are
-                          instances to choose; 'none' stops at every mocked import
+                          mocks; 'careful' answers the same, but needs every answer in the file
+                          to give its arguments; 'none' stops at every mocked import
   --imports <pkg>=<file>  Implements an imported package, e.g. 'docs:adder/add=add.js', in JavaScript.
                           --save records its answers, marked '// javascript', which a replay
                           uses unless --imports implements the package again
@@ -61,9 +61,10 @@ Options:
                           replay gives the guest the shim's answers that --save recorded, marked
                           '// wasi', in place of the shim's, and the shim answers past them.
                           Also for inspect and template
-In values, '#mock' is a new mock of a host resource, and '#mock-x-2' a new mock that is to get the
-id 'x-2', as --save writes them; a list<u8> may be written b"…": ASCII,
-with \\xNN for other bytes, e.g. b"cache MISS\\x00".
+In values, a handle is a label, e.g. '#x-1', or '#borrow-x-1' for a borrow. Where the host passes
+a new host resource, an export's argument or an import's result, a label no live instance has is a
+new mock, e.g. '#y-5' or '#y'; --save writes the labels a run gave them. A list<u8> may be written
+b"…": ASCII, with \\xNN for other bytes, e.g. b"cache MISS\\x00".
 Exits with 0 when all calls ran, 2 when an import needs an answer, 3 when a call failed, e.g.
 trapped, and 1 on errors.`;
 
@@ -153,7 +154,7 @@ interface Write {
 
 // How a call or an import ended: its result, e.g. `= 3`, or error and the guest's frames, marked
 // with who answered it, e.g. `(answers.txt:1)`; `shown` is its value as the answers file writes
-// it, e.g. with new mocks as `#mock-x-2`.
+// it.
 function endingLines(entry: CallEntry | ImportEntry, by: Answer | undefined, shown?: string): string[] {
   if (entry.status === 'pending') {
     return [];

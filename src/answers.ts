@@ -3,7 +3,7 @@ import { CallRecord } from './call-record';
 import { Answer, AnswerContext, AnswerSource, defaultAnswer, DefaultsLevel, RESTART } from './answering';
 import type { HostCode } from './import-observer';
 import { answeredValue, CallEntry, CallLog, ImportEntry, isOwnCall } from './call-log';
-import { canonicalWave, mapHandles } from './wave';
+import { canonicalWave } from './wave';
 
 // The answers file: the calls of a run, and the answers to the mocked imports, in the order
 // the guest calls them. `--save` writes it from a run, so that it reproduces the run:
@@ -11,11 +11,11 @@ import { canonicalWave, mapHandles } from './wave';
 //     //! component-ui call public/resource.wasm --defaults eager
 //     > new exports/x(5)  // = #x-1
 //     > exports.test-imports()
-//     //! new imports/y(10) = #y-1
-//     imports/y.get-a(#borrow-y-1) = 10
-//     //! imports/y.set-a(#borrow-y-1, 20)
-//     imports/y.add(#y-1, 10) = #mock-y-2  // default; instances of y: #y-1 (from new imports/y(10))
-//     imports/y.get-a(#borrow-y-2) = ?  // expects s32
+//     //! new imports/y(10) = #y-2
+//     imports/y.get-a(#borrow-y-2) = 10
+//     //! imports/y.set-a(#borrow-y-2, 20)
+//     imports/y.add(#y-2, 10) = #y-3  // default
+//     imports/y.get-a(#borrow-y-3) = ?  // expects s32
 //
 // - `> call` is a call the run makes, written as the console shows it.
 // - `import(args) = value` answers an import, with WAVE of the type it returns, or `!trap` to trap
@@ -24,9 +24,10 @@ import { canonicalWave, mapHandles } from './wave';
 //   the instance it is called on, e.g. `#borrow-y-1`. Without the arguments, it answers any call
 //   to the import; `--defaults careful` and `none` don't allow that.
 // - `= ?` is an answer still to be given, which stops the run there.
-// - `#mock` in a value is a new mock of a host resource, and `#mock-y-2` a new mock that is to get
-//   the id `y-2`, which `--save` writes for every new mock, so that later uses of `#y-2` show
-//   where it came from. A run where the mock gets another id stops.
+// - A handle is a label, as proxy-component's Γ gives it (see docs/gamma.md). Where the host
+//   passes a new host resource, a call's argument or an answer, a label no live instance has is
+//   a new mock under that label, e.g. `= #y-2`. `--save` writes the labels the run gave, which a
+//   replay binds, so that its labels are the run's.
 // - Lines starting with `//!` are written by `--save` for the reader, and written anew each time:
 //   the imports that needed no answer, e.g. `//! imports/y.set-a(#borrow-y-1, 20)`, the header, and where
 //   instances came from that no other line shows, e.g. WASI's. Other `//` comments, and
@@ -356,23 +357,10 @@ export interface ScriptText {
   hole?: boolean;
 }
 
-// The ids of the instances new mocks of call arguments got, e.g. `#mock` or the UI's "New mock",
-// and which call they were for.
-function newMocks(log: CallLog): Map<string, CallEntry> {
-  const calls = log.entries.filter((e): e is CallEntry => e.kind === 'call');
-  const mocks = new Map<string, CallEntry>();
-  for (const { seq, instance } of log.instances) {
-    const call = calls.find((c) => c.seq > seq);
-    if (instance.origin === 'new mock' && call) {
-      mocks.set(instance.id, call);
-    }
-  }
-  return mocks;
-}
-
 // The lines of an answers file that reproduces the run of a log: its calls; each import the guest
-// made, in order, as the answer it got, with new mocks as `#mock-x-2`, as a `?` if it still needs
-// one, or as a `//!` line if it needed none; and where other instances came from, e.g. WASI's.
+// made, in order, as the answer it got, as a `?` if it still needs one, or as a `//!` line if it
+// needed none; and where other instances came from, e.g. WASI's. New mocks show by their
+// labels, which a replay binds them to.
 export function scriptLines(log: CallLog, options: ScriptOptions): ScriptText[] {
   const lines: ScriptText[] = options.header.map((text) => ({ text }));
   // The current component instance's part of the log.
@@ -381,7 +369,6 @@ export function scriptLines(log: CallLog, options: ScriptOptions): ScriptText[] 
   const calls = entries.filter((e): e is CallEntry => e.kind === 'call' && e.record !== undefined);
   // The labels of the imports and calls, whose lines show the instances they made.
   const made = new Set([...imports.map((i) => i.record.label), ...calls.map((c) => c.label), 'new mock']);
-  const mocks = newMocks(log);
   const items: Array<{ seq: number; write: () => void }> = [
     ...calls.map((call, n) => ({ seq: call.seq, write: () => writeCall(call, options.callLines?.[n]) })),
     ...imports.map((entry) => ({ seq: entry.seq, write: () => writeImport(entry) })),
@@ -390,12 +377,7 @@ export function scriptLines(log: CallLog, options: ScriptOptions): ScriptText[] 
   ];
   const writeCall = (call: CallEntry, script?: CallLine) => {
     lines.push(...(script?.comments ?? []).map((text) => ({ text })));
-    // A new mock passed to the call is written as such, e.g. `#mock-x-2`, or `#borrow-mock-x-2`.
-    const text = mapHandles(call.label, (label) => {
-      const borrowed = label.startsWith('borrow-');
-      const id = borrowed ? label.slice('borrow-'.length) : label;
-      return mocks.get(id) === call ? `${borrowed ? 'borrow-' : ''}mock-${id}` : label;
-    });
+    const text = call.label;
     const result = call.status === 'pending' ? undefined : call.status === 'ok' ? `= ${call.output === '' ? '()' : call.output}` : `! ${call.output}`;
     const comment = [script?.comment, result].filter(Boolean).join('; ');
     lines.push({ text: `> ${text}${comment ? `  // ${comment}` : ''}` });

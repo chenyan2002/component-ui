@@ -112,13 +112,13 @@ test('JavaScript that an argument\'s mock keeps from being called says so', () =
   const jwt = file('jwt.js', 'export function getSignedAuthHeader(service, mode) { return "Bearer js"; }');
   const answers = file('kv.txt', [
     '> fastly:compute/http-req/request@0.1.0.new()',
-    'fastly:compute/http-req/request@0.1.0.new() = ok(#mock-request-1)',
+    'fastly:compute/http-req/request@0.1.0.new() = ok(#request-1)',
     '> fastly:compute/async-io/pollable@0.1.0.new-ready()',
-    'fastly:compute/async-io/pollable@0.1.0.new-ready() = #mock-pollable-2',
+    'fastly:compute/async-io/pollable@0.1.0.new-ready() = #pollable-2',
     '> fastly:compute/http-incoming@0.1.0.handle(#request-1, #pollable-2)',
-    'fastly:private/privileged-kv-store-service.get() = ok(#mock-service-3)',
+    'fastly:private/privileged-kv-store-service.get() = ok(#service-3)',
     'fastly:compute/compute-runtime@0.1.0.get-region() = "us-east"',
-    'fastly:private/namespaces/service.open-backend(#borrow-service-3, "kiad700.storage-gateway.service.secretcdn.net") = ok(#mock-backend-4)',
+    'fastly:private/namespaces/service.open-backend(#borrow-service-3, "kiad700.storage-gateway.service.secretcdn.net") = ok(#backend-4)',
     'fastly:compute/backend/backend@0.1.0.get-name(#borrow-backend-4) = "kiad700.storage-gateway.service.secretcdn.net"',
     '',
   ].join('\n'));
@@ -154,13 +154,13 @@ test('the shim\'s WASI is recorded, and a replay gives the guest the same answer
   assert.equal(code, 0, out);
   assert.match(out, /^ {2}↳ wasi:io\/streams\/output-stream@0\.2\.9\.write\(#borrow-output-stream-1, b"Hello, Ada!\\n"\)\n {4}= ok {2}\(wasi\)$/m);
   const text = readFileSync(saved, 'utf8');
-  assert.match(text, /^wasi:cli\/stdout@0\.2\.9\.get-stdout\(\) = #mock-output-stream-1 {2}\/\/ wasi$/m);
+  assert.match(text, /^wasi:cli\/stdout@0\.2\.9\.get-stdout\(\) = #output-stream-1 {2}\/\/ wasi$/m);
   // With the shim, the guest gets the recorded answers in place of the shim's, e.g. another
   // `check-write`; the stream is the shim's own, with the id the file says.
   const replayed = file('shim-4k.txt', text.replace(/ok\(\d+\)  \/\/ wasi/g, 'ok(4096)  // wasi'));
   const replay = cli('call', 'public/printer.wasm', '--answers', replayed, '--all', '--save', replayed);
   assert.equal(replay.code, 0, replay.out);
-  assert.match(replay.out, /get-stdout\(\)\n {4}= #mock-output-stream-1 {2}\(.*shim-4k\.txt:5\)$/m);
+  assert.match(replay.out, /get-stdout\(\)\n {4}= #output-stream-1 {2}\(.*shim-4k\.txt:5\)$/m);
   assert.match(replay.out, /check-write\(#borrow-output-stream-1\)\n {4}= ok\(4096\) {2}\(.*shim-4k\.txt:6\)$/m);
   assert.match(replay.out, /^ {2}\[stdout\] Hello, Ada!$/m);
   assert.match(readFileSync(replayed, 'utf8'), /^wasi:io\/streams\/output-stream@0\.2\.9\.check-write\(#borrow-output-stream-1\) = ok\(4096\) {2}\/\/ wasi$/m);
@@ -179,14 +179,14 @@ test('methods take their instance first, and answers cover the run up to their e
   const answers = file('resource.txt', `// exports.test-imports()
 imports/y.get-a(#borrow-y-2) = 10
 imports/y.get-a(#borrow-y-2) = 20
-imports/y.add(#y-2, 10) = #mock  // default
+imports/y.add(#y-2, 10) = #y-3  // default
 imports/y.get-a(#borrow-y-3) = 30
 imports/y.get-a(#borrow-y-4) = 1
 imports/y.get-a(#borrow-y-5) = 2
 imports/y.get-a = 10
 imports/y.get-a = 20
-imports/y.add(#y-4, 20) = #mock  // default
-imports/y.add(#y-5, 30) = #mock  // default
+imports/y.add(#y-4, 20) = #y-6  // default
+imports/y.add(#y-5, 30) = #y-7  // default
 imports/y.get-a(#borrow-y-6) = 30
 imports/y.get-a(#borrow-y-7) = 50
 `);
@@ -195,8 +195,8 @@ imports/y.get-a(#borrow-y-7) = 50
   const lines = out.split('\n');
   assert.deepEqual(lines.slice(0, 4), ['› new exports/x(5)', '  = #x-1', '› exports/x.get-a(#borrow-x-1)', '  = 5']);
   assert.ok(lines.includes('  ↳ imports/y.add(#y-2, 10)'));
-  // The new mock, which `#mock` stood for, as --save writes it.
-  assert.ok(lines.includes(`    = #mock-y-3  (${answers}:4)`));
+  // A free label is a new mock, under that label.
+  assert.ok(lines.includes(`    = #y-3  (${answers}:4)`));
   assert.ok(lines.includes(`    = 30  (${answers}:5)`));
   assert.equal(lines.at(-2), '  = ok');
 });
@@ -233,8 +233,8 @@ test('--save writes a file that reproduces the run, with a ? where it stopped', 
   const last = cli('call', RESOURCE, '--answers', saved, '--save', saved);
   assert.equal(last.code, 0, last.out);
   const text = readFileSync(saved, 'utf8');
-  // New mocks say the ids they get, and the happy path notes the instances it passed over.
-  assert.match(text, /^imports\/y\.add\(#y-2, 10\) = #mock-y-3  \/\/ default; instances of y: #y-2 \(from new imports\/y\(10\); moved into imports\/y\.add\(#y-2, 10\)\)$/m);
+  // New mocks show by the labels the run gave them.
+  assert.match(text, /^imports\/y\.add\(#y-2, 10\) = #y-3 {2}\/\/ default$/m);
   assert.match(text, /^imports\/y\.get-a\(#borrow-y-3\) = 30$/m);
   assert.match(text, /^> exports\.test-imports\(\)  \/\/ = ok$/m);
   // Imports that needed no answer show too, e.g. the set-a that makes the next get-a's answer differ.
@@ -245,11 +245,11 @@ test('--save writes a file that reproduces the run, with a ? where it stopped', 
   // The file reproduces the run, and saves as it is.
   assert.equal(cli('call', RESOURCE, '--answers', saved, '--save', saved).code, 0);
   assert.equal(readFileSync(saved, 'utf8'), text);
-  // A new mock that gets another id means the guest's calls changed.
-  const edited = file('edited.txt', text.replace('= #mock-y-3', '= #mock-y-10'));
+  // A new mock takes the label its answer gives it, which the lines after it then refer to.
+  const edited = file('edited.txt', text.replace('= #y-3  // default', '= #y-10'));
   const mock = cli('call', RESOURCE, '--answers', edited);
   assert.equal(mock.code, 1);
-  assert.match(mock.out, /edited\.txt:\d+: the guest got #y-3, not #y-10, as the new mocks got other ids\. The guest's calls changed here/);
+  assert.match(mock.out, /edited\.txt:\d+: the answer is for imports\/y\.get-a\(#borrow-y-3\), but the guest called imports\/y\.get-a\(#borrow-y-10\)/);
   // An answer the guest's checks fail on traps it, before it uses the answers after it: the run
   // says so, with the guest's frames, rather than blame the answers left.
   const trap = cli('call', RESOURCE, '--answers', file('trap.txt', text.replace('#borrow-y-2) = 20', '#borrow-y-2) = 21')));
@@ -267,11 +267,13 @@ test('--save writes a file that reproduces the run, with a ? where it stopped', 
   assert.match(calls.err, /The calls differ from those of the answers/);
 });
 
-test('--defaults careful stops where there are instances to choose, and none at every import', () => {
+test('--defaults careful answers with new mocks, needs the arguments of each answer, and none answers nothing', () => {
   const answers = file('careful.txt', '> exports.test-imports()\nimports/y.get-a(#borrow-y-1) = 10\nimports/y.get-a(#borrow-y-1) = 20\n');
   const careful = cli('call', RESOURCE, '--answers', answers, '--defaults', 'careful');
   assert.equal(careful.code, 2);
-  assert.match(careful.out, /stopped: No answer for imports\/y\.add\(#y-1, 10\)\n {2}expects y\n {2}the call takes #y-1 \(from new imports\/y\(10\); moved into imports\/y\.add\(#y-1, 10\)\)\n {2}instances of y: #y-1 \(from new imports\/y\(10\); moved into imports\/y\.add\(#y-1, 10\)\), or #mock/);
+  // An import's result can't send an instance back, so a new mock is the only choice.
+  assert.match(careful.out, /↳ imports\/y\.add\(#y-1, 10\)\n {4}= #y-2 {2}\(default\)\n/);
+  assert.match(careful.out, /stopped: No answer for imports\/y\.get-a\(#borrow-y-2\)\n {2}expects s32\n {2}the call takes #y-2 \(from imports\/y\.add\(#y-1, 10\); held by guest\)\n/);
   // Answers must give their arguments.
   const unpinned = cli('call', RESOURCE, '--answers', file('unpinned.txt', '> exports.test-imports()\nimports/y.get-a = 10\n'), '--defaults', 'careful');
   assert.equal(unpinned.code, 1);
@@ -283,24 +285,23 @@ test('--defaults careful stops where there are instances to choose, and none at 
   assert.match(host.out, /stopped: No answer for fastly:compute\/http-req\/request@0\.1\.0\.new\(\)/);
 });
 
-test('calls can drop instances, and pass new mocks, which the file writes as #mock-<id>', () => {
+test('calls can drop instances, and pass new mocks under labels of their own', () => {
   const dropped = join(dir, 'dropped.txt');
   const drop = cli('call', RESOURCE, 'new exports/x(5)', 'drop #x-1', '--save', dropped);
   assert.equal(drop.code, 0, drop.out);
   assert.match(readFileSync(dropped, 'utf8'), /^> drop #x-1  \/\/ = dropped$/m);
   assert.equal(cli('call', RESOURCE, '--answers', dropped).code, 0);
   assert.match(cli('call', RESOURCE, 'drop #x-9').err, /No instance #x-9/);
+  // A label no instance has is a new mock, under that label, as the file writes it.
   const mocks = join(dir, 'mocks.txt');
-  assert.equal(cli('call', 'tests/fixtures/kv-store.wasm', 'fastly:compute/http-incoming@0.1.0.handle(#mock, #mock)', '--save', mocks).code, 2);
-  assert.match(readFileSync(mocks, 'utf8'), /^> fastly:compute\/http-incoming@0\.1\.0\.handle\(#mock-request-1, #mock-pollable-2\)$/m);
+  assert.equal(cli('call', 'tests/fixtures/kv-store.wasm', 'fastly:compute/http-incoming@0.1.0.handle(#req, #ready)', '--save', mocks).code, 2);
+  assert.match(readFileSync(mocks, 'utf8'), /^> fastly:compute\/http-incoming@0\.1\.0\.handle\(#req, #ready\)$/m);
   // The shim's WASI answers are in the file, which a replay without the shim uses.
   assert.equal(cli('call', 'tests/fixtures/kv-store.wasm', '--answers', mocks, '--no-wasi-shim').code, 2);
-  // New mocks that would get other ids than the call gives them stop the run before it.
-  const swapped = cli('call', 'tests/fixtures/kv-store.wasm', 'fastly:compute/http-incoming@0.1.0.handle(#mock-request-2, #mock-pollable-1)');
-  assert.equal(swapped.code, 1);
-  assert.equal(swapped.out, 'stopped: the new mocks of fastly:compute/http-incoming@0.1.0.handle(#request-1, #pollable-2) got other ids than '
-    + '#mock-request-2, #mock-pollable-1 gives them, so the run differs from the file before this call, e.g. after an earlier answer was '
-    + 'edited: remove this call and the lines after it, and run again.\n');
+  // One label is one resource.
+  const twice = cli('call', 'tests/fixtures/kv-store.wasm', 'fastly:compute/http-incoming@0.1.0.handle(#req, #req)');
+  assert.equal(twice.code, 1);
+  assert.match(twice.err, /#req is passed twice/);
 });
 
 test('only instances the UI holds can be dropped; the log shows what happened to the others', () => {
@@ -358,7 +359,7 @@ test('--no-wasi-shim answers WASI like any other import, and records it', () => 
     '//! imports implemented in JavaScript: none',
     "//! WASI doesn't come from the shim: its calls are mocked, and recorded, like any other import's",
     '> greet("Ada")  // = "greeted Ada"',
-    'wasi:cli/stdout@0.2.9.get-stdout() = #mock-output-stream-1  // default',
+    'wasi:cli/stdout@0.2.9.get-stdout() = #output-stream-1  // default',
     'wasi:io/streams/output-stream@0.2.9.check-write(#borrow-output-stream-1) = ok(4096)',
     'wasi:io/streams/output-stream@0.2.9.write(#borrow-output-stream-1, b"Hello, Ada!\\n") = ok  // default',
     'wasi:io/streams/output-stream@0.2.9.blocking-flush(#borrow-output-stream-1) = ok  // default',
@@ -376,15 +377,15 @@ test('--no-wasi-shim answers WASI like any other import, and records it', () => 
 test('the HTTP response a handler sets on a mock outparam shows, once it is read', () => {
   const HTTP = 'public/wasi-http.wasm';
   const answers = file('http.txt', [
-    '> wasi:http/incoming-handler@0.2.3.handle(#mock-incoming-request-1, #mock-response-outparam-2)',
-    'wasi:http/types/incoming-request@0.2.3.headers(#borrow-incoming-request-1) = #mock-fields-3',
+    '> wasi:http/incoming-handler@0.2.3.handle(#incoming-request-1, #response-outparam-2)',
+    'wasi:http/types/incoming-request@0.2.3.headers(#borrow-incoming-request-1) = #fields-3',
     'wasi:http/types/fields@0.2.3.entries(#borrow-fields-3) = [("x-id", b"hi")]',
     'wasi:http/types/incoming-request@0.2.3.method(#borrow-incoming-request-1) = get',
     'wasi:http/types/incoming-request@0.2.3.scheme(#borrow-incoming-request-1) = none',
     'wasi:http/types/incoming-request@0.2.3.authority(#borrow-incoming-request-1) = none',
     'wasi:http/types/incoming-request@0.2.3.path-with-query(#borrow-incoming-request-1) = some("/")',
-    'wasi:http/types/incoming-request@0.2.3.consume(#borrow-incoming-request-1) = ok(#mock-incoming-body-4)',
-    'wasi:http/types/incoming-body@0.2.3.stream(#borrow-incoming-body-4) = ok(#mock-input-stream-5)',
+    'wasi:http/types/incoming-request@0.2.3.consume(#borrow-incoming-request-1) = ok(#incoming-body-4)',
+    'wasi:http/types/incoming-body@0.2.3.stream(#borrow-incoming-body-4) = ok(#input-stream-5)',
     '',
   ].join('\n'));
   const saved = join(dir, 'http-saved.txt');
@@ -398,7 +399,7 @@ test('the HTTP response a handler sets on a mock outparam shows, once it is read
   assert.doesNotMatch(text, /fields@0\.2\.3\.entries\(#borrow-fields-6\)/);
   assert.equal(cli('call', HTTP, '--answers', saved, '--no-wasi-shim').code, 0);
   // Setting it yourself shows the response too.
-  const set = cli('call', HTTP, 'wasi:http/types/response-outparam@0.2.3.set(#mock, err(internal-error(some("boom"))))');
+  const set = cli('call', HTTP, 'wasi:http/types/response-outparam@0.2.3.set(#outparam, err(internal-error(some("boom"))))');
   assert.equal(set.code, 0, set.out);
   assert.match(set.out, /^ {2}= \(\)\n {2}\| HTTP 500\n/m);
 });

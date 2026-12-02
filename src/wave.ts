@@ -1,5 +1,5 @@
 import * as WIT from './wit';
-import { BoolDraft, CaseDraft, Draft, FieldsDraft, isBytes, ListDraft, NEW_MOCK, OptDraft, TextDraft, toHex } from './draft';
+import { BoolDraft, CaseDraft, Draft, FieldsDraft, isBytes, ListDraft, OptDraft, TextDraft, toHex } from './draft';
 import { wave } from './obj/bindgen';
 import type { TypeNode, ValueNode } from './obj/interfaces/local-bindgen-wave';
 import { ResourceRegistry, thrownType } from './resources';
@@ -262,16 +262,6 @@ export function formatThrown(registry: ResourceRegistry, func: WIT.FuncClass, pa
   return formatValue(registry, func._ret[0], { tag: 'err', val: payload });
 }
 
-// Whether `id` can be the id of an instance of the resource, e.g. `x-1`.
-function isIdOf(id: string, resource: WIT.ResourceClass): boolean {
-  const name = `${resource.witName}-`;
-  return id.startsWith(name) && /^\d+$/.test(id.slice(name.length));
-}
-
-// The label of a new mock, which no instance id can be: ids end in a number. `#mock-x-2` is also
-// a new mock, which is to get the id `x-2`.
-const MOCK_LABEL = 'mock';
-
 function floatText(v: number): string {
   if (Number.isNaN(v)) {
     return 'nan';
@@ -358,23 +348,17 @@ class ToDraft extends WIT.Visitor<number, Draft> {
   public visitBorrow(t: WIT.BorrowClass, _ty: WIT.Type, i: number): Draft {
     return this.handle(i, t.resource, true);
   }
-  // Selects the instance by its id. As in proxy-component, the label names the resource, and
-  // has the `borrow-` prefix exactly for a borrow: `#x-1`, or `#borrow-x-1`.
-  // `#mock` is a new mock, and so is `#mock-x-2`, which says the id it is to get, `x-2`; whether
-  // it does is for the caller to check (see src/driver.ts).
+  // Selects the instance by its label, which is opaque, as Γ's are: `#x-1`, or any other. As in
+  // proxy-component, a handle has the `borrow-` prefix exactly for a borrow, e.g. `#borrow-x-1`.
+  // Where the host makes a new resource, a label Γ hasn't bound is a new mock (see
+  // `parseDraft`).
   private handle(i: number, resource: WIT.ResourceClass, borrowed = false): Draft {
-    const label = this.node(i, 'handle');
-    const prefix = borrowed ? 'borrow-' : '';
-    // A new mock, also borrowed, e.g. `#borrow-mock-x-2`, as answers files write mocks passed to calls.
-    const mock = borrowed && label.startsWith(prefix) && !isIdOf(label.slice(prefix.length), resource) ? label.slice(prefix.length) : label;
-    if (mock === MOCK_LABEL || (mock.startsWith(`${MOCK_LABEL}-`) && !isIdOf(mock, resource) && isIdOf(mock.slice(MOCK_LABEL.length + 1), resource))) {
-      return this.text(NEW_MOCK);
+    const handle = this.node(i, 'handle');
+    const label = handle.startsWith('borrow-') ? handle.slice('borrow-'.length) : undefined;
+    if (borrowed ? label === undefined : label !== undefined) {
+      throw new Error(`Expected a handle like #${borrowed ? 'borrow-' : ''}${resource.witName}-1, got #${handle}`);
     }
-    const id = label.startsWith(prefix) ? label.slice(prefix.length) : '';
-    if (!isIdOf(id, resource)) {
-      throw new Error(`Expected a handle like #${prefix}${resource.witName}-1, got #${label}`);
-    }
-    return this.text(id);
+    return this.text(label ?? handle);
   }
   private resultCase(i: number): [string, number | undefined] {
     const result = this.node(i, 'result');

@@ -12,8 +12,9 @@ export type HostCode = 'javascript' | 'wasi';
 // What a replay says of a call the WASI shim answers: that the run differs there, or the answer
 // recorded of it, `by`. With `returns`, the guest gets the recorded value in place of the shim's:
 // it returns it, or throws, e.g. the `err` of a `result`. Without, the guest gets the shim's, e.g.
-// a stream, as a value with handles needs the shim's own objects.
-export type Replayed = 'stop' | { by: Answer; returns?: () => any };
+// a stream, as a value with handles needs the shim's own objects; the new ones among them take
+// the recorded `labels`, in order.
+export type Replayed = 'stop' | { by: Answer; returns?: () => any; labels?: string[] };
 
 // Hooks are installed on a host object once; they report to the component instance that
 // last received it, in case the host shares an object between instances.
@@ -304,18 +305,25 @@ export class ImportObserver {
       return new Promise(() => {});
     }
     const by: Answer = replayed?.by ?? { source: code };
-    // Before the host wrapper registers the instances it returns, so that they are new in the
-    // answer; the result after, so that they show by id.
+    // Before the host wrapper relates the handles it returns: the labels they are to get.
+    const name = (type: WIT.Type | undefined, value: any) => {
+      if (replayed?.labels && type) {
+        this.registry.nameAll(ownedHandles(type, value), replayed.labels);
+      }
+    };
+    // The result after the host wrapper relates the handles it returns, so that they show by label.
     const returned = (value: any) => {
       if (func._ret.length === 0) {
         line.result('');
         return;
       }
+      name(returnedType(func), value);
       line.answered(false, by);
       queueMicrotask(() => line.result(formatResult(this.registry, func, value)));
     };
     const threw = (err: unknown) => {
       if (thrownType(func) !== undefined && isErrPayload(err)) {
+        name(thrownType(func), errorPayload(err));
         line.answered(false, by);
         queueMicrotask(() => line.result(formatThrown(this.registry, func, errorPayload(err))));
       } else {

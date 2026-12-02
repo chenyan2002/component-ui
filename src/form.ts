@@ -153,13 +153,22 @@ class Render extends IDL.Visitor<RenderData, Rendered> {
       }}
     >${bool.checked ? 'true' : 'false'}</wa-switch>`;
   }
-  // Picks one of the instances of the resource the giver owns.
-  public visitResource(t: IDL.ResourceClass, { d, ctx }: RenderData): Rendered {
+  public visitResource(t: IDL.ResourceClass, data: RenderData): Rendered {
+    return this.handle(t, data, false);
+  }
+  public visitOwned(t: IDL.OwnedClass, _ty: IDL.Type, data: RenderData): Rendered {
+    return this.handle(t.resource, data, false);
+  }
+  public visitBorrow(t: IDL.BorrowClass, _ty: IDL.Type, data: RenderData): Rendered {
+    return this.handle(t.resource, data, true);
+  }
+  // Picks one of the instances the giver can pass, own or a `borrow`, or a new mock.
+  private handle(t: IDL.ResourceClass, { d, ctx }: RenderData, borrow: boolean): Rendered {
     const text = d as TextDraft;
     const giver = ctx.giver ?? 'ui';
-    const instances = instanceChoices(t, ctx.registry, giver);
+    const instances = instanceChoices(t, ctx.registry, giver, borrow);
     const mock = !!ctx.mock?.canMock(t);
-    const id = selectedInstance(t, text, ctx.registry, ctx.mock, giver);
+    const id = selectedInstance(t, text, ctx.registry, ctx.mock, giver, borrow);
     const selected = instances.some((i) => i.id === id) || (mock && id === NEW_MOCK);
     const placeholder = instances.length > 0 || mock ? 'Select an instance…' : `No live ${t.witName} instances`;
     const mockLabel = `New mock ${t.witName}`;
