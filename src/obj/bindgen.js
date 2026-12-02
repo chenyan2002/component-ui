@@ -140,6 +140,8 @@ if (insecureSeed=== undefined) {
 }
 
 
+const emptyFunc = () => {};
+
 let dv = new DataView(new ArrayBuffer());
 const dataView = mem => dv.buffer === mem.buffer ? dv : dv = new DataView(mem.buffer);
 
@@ -4455,6 +4457,13 @@ const symbolRscRep = Symbol.for('cabiRep');
 const HANDLE_TABLES= [];
 
 
+function finalizationRegistryCreate (unregister) {
+  if (typeof FinalizationRegistry === 'undefined') {
+    return { unregister () {} };
+  }
+  return new FinalizationRegistry(unregister);
+}
+
 class ComponentError extends Error {
   constructor (value) {
     const enumerable = typeof value !== 'string';
@@ -4539,7 +4548,7 @@ function _suspendingImport(componentIdx, fn, syncOnly = false, switchesTask = fa
 
 let exports0;
 
-const _trampoline6 = function(arg0) {
+const _trampoline8 = function(arg0) {
   let variant0;
   switch (arg0) {
     case 0: {
@@ -4638,7 +4647,7 @@ const _trampoline6 = function(arg0) {
   task.resolve([ret]);
   task.exit();
 }
-_trampoline6.fnName = 'wasi:cli/exit@0.2.9#exit';
+_trampoline8.fnName = 'wasi:cli/exit@0.2.9#exit';
 
 const handleTable0 = [T_FLAG, 0];
 handleTable0._createdReps = new Set();
@@ -4650,7 +4659,7 @@ let captureCnt0= 0;
 
 HANDLE_TABLES[0] = handleTable0;
 
-const _trampoline7 = function(arg0) {
+const _trampoline9 = function(arg0) {
   var handle1 = arg0;
   
   var rep2 = handleTable0[(handle1 << 1) + 1] % T_OWN;
@@ -4750,7 +4759,7 @@ const _trampoline7 = function(arg0) {
   task.resolve([ret]);
   task.exit();
 }
-_trampoline7.fnName = 'wasi:io/poll@0.2.9#block';
+_trampoline9.fnName = 'wasi:io/poll@0.2.9#block';
 
 const handleTable3 = [T_FLAG, 0];
 handleTable3._createdReps = new Set();
@@ -4762,7 +4771,7 @@ let captureCnt3= 0;
 
 HANDLE_TABLES[3] = handleTable3;
 
-const _trampoline8 = function(arg0) {
+const _trampoline10 = function(arg0) {
   var handle1 = arg0;
   
   var rep2 = handleTable3[(handle1 << 1) + 1] % T_OWN;
@@ -4876,7 +4885,7 @@ const _trampoline8 = function(arg0) {
   task.exit();
   return handle3;
 }
-_trampoline8.fnName = 'wasi:io/streams@0.2.9#subscribe';
+_trampoline10.fnName = 'wasi:io/streams@0.2.9#subscribe';
 
 const handleTable2 = [T_FLAG, 0];
 handleTable2._createdReps = new Set();
@@ -4888,7 +4897,7 @@ let captureCnt2= 0;
 
 HANDLE_TABLES[2] = handleTable2;
 
-const _trampoline9 = function() {
+const _trampoline11 = function() {
   _debugLog('[iface="wasi:cli/stdin@0.2.9", function="get-stdin"] [Instruction::CallInterface] (sync, @ enter)');
   const hostProvided = true;
   
@@ -4981,9 +4990,9 @@ const _trampoline9 = function() {
   task.exit();
   return handle0;
 }
-_trampoline9.fnName = 'wasi:cli/stdin@0.2.9#getStdin';
+_trampoline11.fnName = 'wasi:cli/stdin@0.2.9#getStdin';
 
-const _trampoline10 = function() {
+const _trampoline12 = function() {
   _debugLog('[iface="wasi:cli/stdout@0.2.9", function="get-stdout"] [Instruction::CallInterface] (sync, @ enter)');
   const hostProvided = true;
   
@@ -5076,9 +5085,9 @@ const _trampoline10 = function() {
   task.exit();
   return handle0;
 }
-_trampoline10.fnName = 'wasi:cli/stdout@0.2.9#getStdout';
+_trampoline12.fnName = 'wasi:cli/stdout@0.2.9#getStdout';
 
-const _trampoline11 = function() {
+const _trampoline13 = function() {
   _debugLog('[iface="wasi:cli/stderr@0.2.9", function="get-stderr"] [Instruction::CallInterface] (sync, @ enter)');
   const hostProvided = true;
   
@@ -5171,9 +5180,9 @@ const _trampoline11 = function() {
   task.exit();
   return handle0;
 }
-_trampoline11.fnName = 'wasi:cli/stderr@0.2.9#getStderr';
+_trampoline13.fnName = 'wasi:cli/stderr@0.2.9#getStderr';
 
-const _trampoline12 = function(arg0) {
+const _trampoline14 = function(arg0) {
   _debugLog('[iface="wasi:clocks/monotonic-clock@0.2.9", function="subscribe-duration"] [Instruction::CallInterface] (sync, @ enter)');
   const hostProvided = true;
   
@@ -5266,13 +5275,13 @@ const _trampoline12 = function(arg0) {
   task.exit();
   return handle0;
 }
-_trampoline12.fnName = 'wasi:clocks/monotonic-clock@0.2.9#subscribeDuration';
+_trampoline14.fnName = 'wasi:clocks/monotonic-clock@0.2.9#subscribeDuration';
 let exports1;
 let memory0;
 let realloc0;
 let realloc0Async;
 
-const _trampoline13 = function(arg0) {
+const _trampoline15 = function(arg0) {
   _debugLog('[iface="wasi:random/insecure-seed@0.2.9", function="insecure-seed"] [Instruction::CallInterface] (sync, @ enter)');
   const hostProvided = true;
   
@@ -5354,9 +5363,9 @@ const _trampoline13 = function(arg0) {
   task.resolve([ret]);
   task.exit();
 }
-_trampoline13.fnName = 'wasi:random/insecure-seed@0.2.9#insecureSeed';
+_trampoline15.fnName = 'wasi:random/insecure-seed@0.2.9#insecureSeed';
 
-const _trampoline14 = function(arg0, arg1, arg2) {
+const _trampoline16 = function(arg0, arg1, arg2) {
   var len3 = arg1;
   var base3 = (arg0 >>> 0) >>> 0;
   if (base3 < 0 || len3 < 0 || len3 > 67108863 || base3 > memory0.buffer.byteLength || len3 > Math.floor((memory0.buffer.byteLength - base3) / 4)) throw new WebAssemblyRuntimeError('wasm trap: out of bounds memory access');
@@ -5505,7 +5514,7 @@ const _trampoline14 = function(arg0, arg1, arg2) {
   task.resolve([ret]);
   task.exit();
 }
-_trampoline14.fnName = 'wasi:io/poll@0.2.9#poll';
+_trampoline16.fnName = 'wasi:io/poll@0.2.9#poll';
 
 const handleTable1 = [T_FLAG, 0];
 handleTable1._createdReps = new Set();
@@ -5517,7 +5526,7 @@ let captureCnt1= 0;
 
 HANDLE_TABLES[1] = handleTable1;
 
-const _trampoline15 = function(arg0, arg1) {
+const _trampoline17 = function(arg0, arg1) {
   var handle1 = arg0;
   
   var rep2 = handleTable3[(handle1 << 1) + 1] % T_OWN;
@@ -5658,9 +5667,9 @@ const _trampoline15 = function(arg0, arg1) {
   task.resolve([ret]);
   task.exit();
 }
-_trampoline15.fnName = 'wasi:io/streams@0.2.9#checkWrite';
+_trampoline17.fnName = 'wasi:io/streams@0.2.9#checkWrite';
 
-const _trampoline16 = function(arg0, arg1, arg2, arg3) {
+const _trampoline18 = function(arg0, arg1, arg2, arg3) {
   var handle1 = arg0;
   
   var rep2 = handleTable3[(handle1 << 1) + 1] % T_OWN;
@@ -5805,9 +5814,9 @@ const _trampoline16 = function(arg0, arg1, arg2, arg3) {
   task.resolve([ret]);
   task.exit();
 }
-_trampoline16.fnName = 'wasi:io/streams@0.2.9#write';
+_trampoline18.fnName = 'wasi:io/streams@0.2.9#write';
 
-const _trampoline17 = function(arg0, arg1) {
+const _trampoline19 = function(arg0, arg1) {
   var handle1 = arg0;
   
   var rep2 = handleTable3[(handle1 << 1) + 1] % T_OWN;
@@ -5947,9 +5956,9 @@ const _trampoline17 = function(arg0, arg1) {
   task.resolve([ret]);
   task.exit();
 }
-_trampoline17.fnName = 'wasi:io/streams@0.2.9#blockingFlush';
+_trampoline19.fnName = 'wasi:io/streams@0.2.9#blockingFlush';
 
-const _trampoline18 = function(arg0) {
+const _trampoline20 = function(arg0) {
   _debugLog('[iface="wasi:cli/environment@0.2.9", function="get-environment"] [Instruction::CallInterface] (sync, @ enter)');
   const hostProvided = true;
   
@@ -6100,7 +6109,7 @@ const _trampoline18 = function(arg0) {
   task.resolve([ret]);
   task.exit();
 }
-_trampoline18.fnName = 'wasi:cli/environment@0.2.9#getEnvironment';
+_trampoline20.fnName = 'wasi:cli/environment@0.2.9#getEnvironment';
 
 const handleTable4 = [T_FLAG, 0];
 handleTable4._createdReps = new Set();
@@ -6112,7 +6121,7 @@ let captureCnt4= 0;
 
 HANDLE_TABLES[4] = handleTable4;
 
-const _trampoline19 = function(arg0) {
+const _trampoline21 = function(arg0) {
   _debugLog('[iface="wasi:cli/terminal-stdin@0.2.9", function="get-terminal-stdin"] [Instruction::CallInterface] (sync, @ enter)');
   const hostProvided = true;
   
@@ -6212,7 +6221,7 @@ const _trampoline19 = function(arg0) {
   task.resolve([ret]);
   task.exit();
 }
-_trampoline19.fnName = 'wasi:cli/terminal-stdin@0.2.9#getTerminalStdin';
+_trampoline21.fnName = 'wasi:cli/terminal-stdin@0.2.9#getTerminalStdin';
 
 const handleTable5 = [T_FLAG, 0];
 handleTable5._createdReps = new Set();
@@ -6224,7 +6233,7 @@ let captureCnt5= 0;
 
 HANDLE_TABLES[5] = handleTable5;
 
-const _trampoline20 = function(arg0) {
+const _trampoline22 = function(arg0) {
   _debugLog('[iface="wasi:cli/terminal-stdout@0.2.9", function="get-terminal-stdout"] [Instruction::CallInterface] (sync, @ enter)');
   const hostProvided = true;
   
@@ -6324,9 +6333,9 @@ const _trampoline20 = function(arg0) {
   task.resolve([ret]);
   task.exit();
 }
-_trampoline20.fnName = 'wasi:cli/terminal-stdout@0.2.9#getTerminalStdout';
+_trampoline22.fnName = 'wasi:cli/terminal-stdout@0.2.9#getTerminalStdout';
 
-const _trampoline21 = function(arg0) {
+const _trampoline23 = function(arg0) {
   _debugLog('[iface="wasi:cli/terminal-stderr@0.2.9", function="get-terminal-stderr"] [Instruction::CallInterface] (sync, @ enter)');
   const hostProvided = true;
   
@@ -6426,7 +6435,7 @@ const _trampoline21 = function(arg0) {
   task.resolve([ret]);
   task.exit();
 }
-_trampoline21.fnName = 'wasi:cli/terminal-stderr@0.2.9#getTerminalStderr';
+_trampoline23.fnName = 'wasi:cli/terminal-stderr@0.2.9#getTerminalStderr';
 let exports2;
 let postReturn0;
 let postReturn0Async;
@@ -6434,6 +6443,14 @@ let postReturn1;
 let postReturn1Async;
 let postReturn2;
 let postReturn2Async;
+let postReturn3;
+let postReturn3Async;
+let postReturn4;
+let postReturn4Async;
+let postReturn5;
+let postReturn5Async;
+let postReturn6;
+let postReturn6Async;
 let exports1GenerateAst;
 
 function generateAst(arg0) {
@@ -8566,7 +8583,1866 @@ function parse(arg0, arg1) {
   });
   
 }
-function trampoline0(handle) {
+
+const handleTable6 = [T_FLAG, 0];
+handleTable6._createdReps = new Set();
+handleTable6._componentIdx = 0;
+const finalizationRegistry6 = finalizationRegistryCreate((handle) => {
+  const { rep } = rscTableRemove(handleTable6, handle);
+  exports0["9"](rep);
+});
+
+HANDLE_TABLES[6] = handleTable6;
+let gammaConstructorContext;
+
+class Context{
+  constructor() {
+    
+    const hostProvided = false;
+    getOrCreateAsyncState(0).throwIfTrapped();
+    
+    const { task, threadID } = createNewCurrentImplicitThread({
+      componentIdx: 0,
+      isAsync: false,
+      isManualAsync: false,
+      preserveFutureResult: false,
+      entryFnName: 'gammaConstructorContext',
+      getCallbackFn: () => null,
+      callbackFnName: null,
+      errHandling: 'none',
+      callingWasmExport: true,
+    });
+    task.setCalleeIsAsync(false);
+    task.setFuncTypeIsAsync(false);
+    task.setReturnResultTypeIdx(29);
+    
+    const started = task.enterSync();
+    CURRENT_TASK_MAY_BLOCK.value = task.mayBlock() ? 1 : 0;
+    
+    if (null!== null) {
+      task.setReturnMemoryIdx(null);
+      task.setReturnMemory((() => null)());
+    }
+    
+    
+    return _withGlobalCurrentThreadMeta({
+      taskID: task.id(),
+      threadID,
+      componentIdx: task.componentIdx(),
+      fn: () => {
+        try {
+          
+          _debugLog('[iface="local:bindgen/gamma", function="[constructor]context"][Instruction::CallWasm] enter', {
+            funcName: '[constructor]context',
+            paramCount: 0,
+            async: false,
+            postReturn: false,
+          });
+          
+          let ret;
+          
+          try {
+            ret =  _withGlobalCurrentThreadMeta({
+              taskID: task.id(),
+              threadID,
+              componentIdx: task.componentIdx(),
+              fn: () => gammaConstructorContext(),
+            });
+          } catch (err) {
+            
+            _debugLog('[Instruction::CallWasm] error during sync call', {
+              taskID: task.id(),
+              err,
+            });
+            getOrCreateAsyncState(0).markTrapped(err);
+            task.setErrored(err);
+            task.reject(err);
+            task.exit();
+            throw err;
+            
+          }
+          task.endFirstSlice();
+          
+          var handle1 = ret;
+          var rsc0 = new.target === Context ? this : Object.create(Context.prototype);
+          Object.defineProperty(rsc0, symbolRscHandle, { writable: true, value: handle1});
+          finalizationRegistry6.register(rsc0, handle1, rsc0);
+          Object.defineProperty(rsc0, symbolDispose, { writable: true, value: function () {
+            finalizationRegistry6.unregister(rsc0);
+            const handleEntry = rscTableRemove(handleTable6, handle1);
+            rsc0[symbolDispose] = emptyFunc;
+            rsc0[symbolRscHandle] = undefined;
+            exports0["9"](handleEntry.rep);
+          }});
+          _debugLog('[iface="local:bindgen/gamma", function="[constructor]context"][Instruction::Return]', {
+            funcName: '[constructor]context',
+            paramCount: 1,
+            async: false,
+            postReturn: false
+          });
+          task.resolve([rsc0]);
+          task.exit();
+          return rsc0;
+          
+        } catch (err) {
+          if (!task.isResolvedState()) {
+            task.setErrored(err);
+            task.reject(err);
+          }
+          if (!task.isExited()) { task.exit({ skipExclusiveLockCheck: true }); }
+          throw err;
+        }
+      },
+    });
+    
+  }
+}
+let gammaMethodContextRelate;
+
+Context.prototype.relate = function relate(arg1, arg2, arg3, arg4, arg5) {
+  
+  const hostProvided = false;
+  getOrCreateAsyncState(0).throwIfTrapped();
+  
+  const { task, threadID } = createNewCurrentImplicitThread({
+    componentIdx: 0,
+    isAsync: false,
+    isManualAsync: false,
+    preserveFutureResult: false,
+    entryFnName: 'gammaMethodContextRelate',
+    getCallbackFn: () => null,
+    callbackFnName: null,
+    errHandling: 'throw-result-err',
+    callingWasmExport: true,
+  });
+  task.setCalleeIsAsync(false);
+  task.setFuncTypeIsAsync(false);
+  task.setReturnResultTypeIdx(20);
+  
+  const started = task.enterSync();
+  CURRENT_TASK_MAY_BLOCK.value = task.mayBlock() ? 1 : 0;
+  
+  if (0!== null) {
+    task.setReturnMemoryIdx(0);
+    task.setReturnMemory((() => memory0)());
+  }
+  
+  
+  return _withGlobalCurrentThreadMeta({
+    taskID: task.id(),
+    threadID,
+    componentIdx: task.componentIdx(),
+    fn: () => {
+      try {
+        
+        
+        if (!(this instanceof Context)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        
+        
+        var handle1 = this[symbolRscHandle];
+        if (!handle1 || !(handleTable6[(handle1 << 1) + 1] >= T_OWN)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        var handle0 = handleTable6[(handle1 << 1) + 1] - T_OWN;
+        
+        var {owner: v2_0, name: v2_1 } = arg1;
+        var val3 = v2_0;
+        let enum3;
+        switch (val3) {
+          case "host": {
+            enum3 = 0;
+            break;
+          }
+          case "guest": {
+            enum3 = 1;
+            break;
+          }
+          default: {
+            if ((v2_0) instanceof Error) {
+              console.error(v2_0);
+            }
+            
+            throw new TypeError(`"${val3}" is not one of the cases of owner`);
+          }
+        }
+        
+        var encodeRes = _utf8AllocateAndEncode(v2_1, ((...args) => {
+          const state = getOrCreateAsyncState(0);
+          const previousMayLeave = state.mayLeave;
+          state.mayLeave = false;
+          let result;
+          try {
+            result = realloc0(...args);
+          } catch (err) {
+            state.mayLeave = previousMayLeave;
+            throw err;
+          }
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+          }
+          state.mayLeave = previousMayLeave;
+          return result;
+        }), memory0);
+        var ptr4= encodeRes.ptr;
+        var len4 = encodeRes.len;
+        
+        var val5 = arg4;
+        let enum5;
+        switch (val5) {
+          case "host": {
+            enum5 = 0;
+            break;
+          }
+          case "guest": {
+            enum5 = 1;
+            break;
+          }
+          default: {
+            if ((arg4) instanceof Error) {
+              console.error(arg4);
+            }
+            
+            throw new TypeError(`"${val5}" is not one of the cases of sender`);
+          }
+        }
+        var variant7 = arg5;
+        let variant7_0;
+        let variant7_1;
+        let variant7_2;
+        if (variant7 === null || variant7=== undefined) {
+          variant7_0 = 0;
+          variant7_1 = 0;
+          variant7_2 = 0;
+        } else {
+          const e = variant7;
+          
+          var encodeRes = _utf8AllocateAndEncode(e, ((...args) => {
+            const state = getOrCreateAsyncState(0);
+            const previousMayLeave = state.mayLeave;
+            state.mayLeave = false;
+            let result;
+            try {
+              result = realloc0(...args);
+            } catch (err) {
+              state.mayLeave = previousMayLeave;
+              throw err;
+            }
+            if (result && typeof result.then === 'function') {
+              return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+            }
+            state.mayLeave = previousMayLeave;
+            return result;
+          }), memory0);
+          var ptr6= encodeRes.ptr;
+          var len6 = encodeRes.len;
+          
+          variant7_0 = 1;
+          variant7_1 = ptr6;
+          variant7_2 = len6;
+        }
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.relate"][Instruction::CallWasm] enter', {
+          funcName: '[method]context.relate',
+          paramCount: 10,
+          async: false,
+          postReturn: true,
+        });
+        
+        let ret;
+        
+        try {
+          ret =  _withGlobalCurrentThreadMeta({
+            taskID: task.id(),
+            threadID,
+            componentIdx: task.componentIdx(),
+            fn: () => gammaMethodContextRelate(handle0, enum3, ptr4, len4, toUint32(arg2), arg3 ? 1 : 0, enum5, variant7_0, variant7_1, variant7_2),
+          });
+        } catch (err) {
+          
+          _debugLog('[Instruction::CallWasm] error during sync call', {
+            taskID: task.id(),
+            err,
+          });
+          getOrCreateAsyncState(0).markTrapped(err);
+          task.setErrored(err);
+          task.reject(err);
+          task.exit();
+          throw err;
+          
+        }
+        task.endFirstSlice();
+        
+        let variant10;
+        switch (dataView(memory0).getUint8(((ret >>> 0)) + 0, true)) {
+          case 0: {
+            var ptr8 = dataView(memory0).getUint32(((ret >>> 0)) + 4, true) >>> 0;
+            var len8 = dataView(memory0).getUint32(((ret >>> 0)) + 8, true);
+            var result8 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr8, len8));
+            variant10= {
+              tag: 'ok',
+              val: result8
+            };
+            break;
+          }
+          case 1: {
+            var ptr9 = dataView(memory0).getUint32(((ret >>> 0)) + 4, true) >>> 0;
+            var len9 = dataView(memory0).getUint32(((ret >>> 0)) + 8, true);
+            var result9 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr9, len9));
+            variant10= {
+              tag: 'err',
+              val: result9
+            };
+            break;
+          }
+          default: {
+            throw new TypeError('invalid variant discriminant for expected');
+          }
+        }
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.relate"][Instruction::Return]', {
+          funcName: '[method]context.relate',
+          paramCount: 1,
+          async: false,
+          postReturn: true
+        });
+        const retCopy = variant10;
+        task.resolve([retCopy]);
+        
+        let cstate = getOrCreateAsyncState(0);
+        cstate.mayLeave = false;
+        try {
+          postReturn0(ret);
+        } catch (err) {
+          err = _postReturnTrap(0, err);
+          // Cleanup can fail after the result was recorded.
+          task.reject(err);
+          throw err;
+        }
+        cstate.mayLeave = true;
+        task.exit();
+        
+        
+        
+        if (typeof retCopy === 'object' && retCopy.tag === 'err') {
+          throw new ComponentError(retCopy.val);
+        }
+        return retCopy.val;
+        
+        
+      } catch (err) {
+        if (!task.isResolvedState()) {
+          task.setErrored(err);
+          task.reject(err);
+        }
+        if (!task.isExited()) { task.exit({ skipExclusiveLockCheck: true }); }
+        throw err;
+      }
+    },
+  });
+  
+};
+let gammaMethodContextElab;
+
+Context.prototype.elab = function elab(arg1, arg2, arg3) {
+  
+  const hostProvided = false;
+  getOrCreateAsyncState(0).throwIfTrapped();
+  
+  const { task, threadID } = createNewCurrentImplicitThread({
+    componentIdx: 0,
+    isAsync: false,
+    isManualAsync: false,
+    preserveFutureResult: false,
+    entryFnName: 'gammaMethodContextElab',
+    getCallbackFn: () => null,
+    callbackFnName: null,
+    errHandling: 'throw-result-err',
+    callingWasmExport: true,
+  });
+  task.setCalleeIsAsync(false);
+  task.setFuncTypeIsAsync(false);
+  task.setReturnResultTypeIdx(32);
+  
+  const started = task.enterSync();
+  CURRENT_TASK_MAY_BLOCK.value = task.mayBlock() ? 1 : 0;
+  
+  if (0!== null) {
+    task.setReturnMemoryIdx(0);
+    task.setReturnMemory((() => memory0)());
+  }
+  
+  
+  return _withGlobalCurrentThreadMeta({
+    taskID: task.id(),
+    threadID,
+    componentIdx: task.componentIdx(),
+    fn: () => {
+      try {
+        
+        
+        if (!(this instanceof Context)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        
+        
+        var handle1 = this[symbolRscHandle];
+        if (!handle1 || !(handleTable6[(handle1 << 1) + 1] >= T_OWN)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        var handle0 = handleTable6[(handle1 << 1) + 1] - T_OWN;
+        
+        
+        var encodeRes = _utf8AllocateAndEncode(arg1, ((...args) => {
+          const state = getOrCreateAsyncState(0);
+          const previousMayLeave = state.mayLeave;
+          state.mayLeave = false;
+          let result;
+          try {
+            result = realloc0(...args);
+          } catch (err) {
+            state.mayLeave = previousMayLeave;
+            throw err;
+          }
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+          }
+          state.mayLeave = previousMayLeave;
+          return result;
+        }), memory0);
+        var ptr2= encodeRes.ptr;
+        var len2 = encodeRes.len;
+        
+        var {owner: v3_0, name: v3_1 } = arg2;
+        var val4 = v3_0;
+        let enum4;
+        switch (val4) {
+          case "host": {
+            enum4 = 0;
+            break;
+          }
+          case "guest": {
+            enum4 = 1;
+            break;
+          }
+          default: {
+            if ((v3_0) instanceof Error) {
+              console.error(v3_0);
+            }
+            
+            throw new TypeError(`"${val4}" is not one of the cases of owner`);
+          }
+        }
+        
+        var encodeRes = _utf8AllocateAndEncode(v3_1, ((...args) => {
+          const state = getOrCreateAsyncState(0);
+          const previousMayLeave = state.mayLeave;
+          state.mayLeave = false;
+          let result;
+          try {
+            result = realloc0(...args);
+          } catch (err) {
+            state.mayLeave = previousMayLeave;
+            throw err;
+          }
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+          }
+          state.mayLeave = previousMayLeave;
+          return result;
+        }), memory0);
+        var ptr5= encodeRes.ptr;
+        var len5 = encodeRes.len;
+        
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.elab"][Instruction::CallWasm] enter', {
+          funcName: '[method]context.elab',
+          paramCount: 7,
+          async: false,
+          postReturn: true,
+        });
+        
+        let ret;
+        
+        try {
+          ret =  _withGlobalCurrentThreadMeta({
+            taskID: task.id(),
+            threadID,
+            componentIdx: task.componentIdx(),
+            fn: () => gammaMethodContextElab(handle0, ptr2, len2, enum4, ptr5, len5, arg3 ? 1 : 0),
+          });
+        } catch (err) {
+          
+          _debugLog('[Instruction::CallWasm] error during sync call', {
+            taskID: task.id(),
+            err,
+          });
+          getOrCreateAsyncState(0).markTrapped(err);
+          task.setErrored(err);
+          task.reject(err);
+          task.exit();
+          throw err;
+          
+        }
+        task.endFirstSlice();
+        
+        let variant10;
+        switch (dataView(memory0).getUint8(((ret >>> 0)) + 0, true)) {
+          case 0: {
+            let variant8;
+            switch (dataView(memory0).getUint8(((ret >>> 0)) + 4, true)) {
+              case 0: {
+                var ptr6 = dataView(memory0).getUint32(((ret >>> 0)) + 8, true) >>> 0;
+                var len6 = dataView(memory0).getUint32(((ret >>> 0)) + 12, true);
+                var result6 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr6, len6));
+                var bool7 = dataView(memory0).getUint8(((ret >>> 0)) + 16, true);
+                variant8= {
+                  tag: 'new',
+                  val: {
+                    label: result6,
+                    scoped: bool7 == 0 ? false : (bool7 == 1 ? true : throwInvalidBool()),
+                  }
+                };
+                break;
+              }
+              case 1: {
+                variant8= {
+                  tag: 'existing',
+                  val: dataView(memory0).getInt32(((ret >>> 0)) + 8, true) >>> 0
+                };
+                break;
+              }
+              default: {
+                throw new TypeError('invalid variant discriminant for Elaborated');
+              }
+            }
+            variant10= {
+              tag: 'ok',
+              val: variant8
+            };
+            break;
+          }
+          case 1: {
+            var ptr9 = dataView(memory0).getUint32(((ret >>> 0)) + 4, true) >>> 0;
+            var len9 = dataView(memory0).getUint32(((ret >>> 0)) + 8, true);
+            var result9 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr9, len9));
+            variant10= {
+              tag: 'err',
+              val: result9
+            };
+            break;
+          }
+          default: {
+            throw new TypeError('invalid variant discriminant for expected');
+          }
+        }
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.elab"][Instruction::Return]', {
+          funcName: '[method]context.elab',
+          paramCount: 1,
+          async: false,
+          postReturn: true
+        });
+        const retCopy = variant10;
+        task.resolve([retCopy]);
+        
+        let cstate = getOrCreateAsyncState(0);
+        cstate.mayLeave = false;
+        try {
+          postReturn3(ret);
+        } catch (err) {
+          err = _postReturnTrap(0, err);
+          // Cleanup can fail after the result was recorded.
+          task.reject(err);
+          throw err;
+        }
+        cstate.mayLeave = true;
+        task.exit();
+        
+        
+        
+        if (typeof retCopy === 'object' && retCopy.tag === 'err') {
+          throw new ComponentError(retCopy.val);
+        }
+        return retCopy.val;
+        
+        
+      } catch (err) {
+        if (!task.isResolvedState()) {
+          task.setErrored(err);
+          task.reject(err);
+        }
+        if (!task.isExited()) { task.exit({ skipExclusiveLockCheck: true }); }
+        throw err;
+      }
+    },
+  });
+  
+};
+let gammaMethodContextBind;
+
+Context.prototype.bind = function bind(arg1, arg2, arg3, arg4) {
+  
+  const hostProvided = false;
+  getOrCreateAsyncState(0).throwIfTrapped();
+  
+  const { task, threadID } = createNewCurrentImplicitThread({
+    componentIdx: 0,
+    isAsync: false,
+    isManualAsync: false,
+    preserveFutureResult: false,
+    entryFnName: 'gammaMethodContextBind',
+    getCallbackFn: () => null,
+    callbackFnName: null,
+    errHandling: 'throw-result-err',
+    callingWasmExport: true,
+  });
+  task.setCalleeIsAsync(false);
+  task.setFuncTypeIsAsync(false);
+  task.setReturnResultTypeIdx(34);
+  
+  const started = task.enterSync();
+  CURRENT_TASK_MAY_BLOCK.value = task.mayBlock() ? 1 : 0;
+  
+  if (0!== null) {
+    task.setReturnMemoryIdx(0);
+    task.setReturnMemory((() => memory0)());
+  }
+  
+  
+  return _withGlobalCurrentThreadMeta({
+    taskID: task.id(),
+    threadID,
+    componentIdx: task.componentIdx(),
+    fn: () => {
+      try {
+        
+        
+        if (!(this instanceof Context)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        
+        
+        var handle1 = this[symbolRscHandle];
+        if (!handle1 || !(handleTable6[(handle1 << 1) + 1] >= T_OWN)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        var handle0 = handleTable6[(handle1 << 1) + 1] - T_OWN;
+        
+        
+        var encodeRes = _utf8AllocateAndEncode(arg1, ((...args) => {
+          const state = getOrCreateAsyncState(0);
+          const previousMayLeave = state.mayLeave;
+          state.mayLeave = false;
+          let result;
+          try {
+            result = realloc0(...args);
+          } catch (err) {
+            state.mayLeave = previousMayLeave;
+            throw err;
+          }
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+          }
+          state.mayLeave = previousMayLeave;
+          return result;
+        }), memory0);
+        var ptr2= encodeRes.ptr;
+        var len2 = encodeRes.len;
+        
+        var {owner: v3_0, name: v3_1 } = arg2;
+        var val4 = v3_0;
+        let enum4;
+        switch (val4) {
+          case "host": {
+            enum4 = 0;
+            break;
+          }
+          case "guest": {
+            enum4 = 1;
+            break;
+          }
+          default: {
+            if ((v3_0) instanceof Error) {
+              console.error(v3_0);
+            }
+            
+            throw new TypeError(`"${val4}" is not one of the cases of owner`);
+          }
+        }
+        
+        var encodeRes = _utf8AllocateAndEncode(v3_1, ((...args) => {
+          const state = getOrCreateAsyncState(0);
+          const previousMayLeave = state.mayLeave;
+          state.mayLeave = false;
+          let result;
+          try {
+            result = realloc0(...args);
+          } catch (err) {
+            state.mayLeave = previousMayLeave;
+            throw err;
+          }
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+          }
+          state.mayLeave = previousMayLeave;
+          return result;
+        }), memory0);
+        var ptr5= encodeRes.ptr;
+        var len5 = encodeRes.len;
+        
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.bind"][Instruction::CallWasm] enter', {
+          funcName: '[method]context.bind',
+          paramCount: 8,
+          async: false,
+          postReturn: true,
+        });
+        
+        let ret;
+        
+        try {
+          ret =  _withGlobalCurrentThreadMeta({
+            taskID: task.id(),
+            threadID,
+            componentIdx: task.componentIdx(),
+            fn: () => gammaMethodContextBind(handle0, ptr2, len2, enum4, ptr5, len5, toUint32(arg3), arg4 ? 1 : 0),
+          });
+        } catch (err) {
+          
+          _debugLog('[Instruction::CallWasm] error during sync call', {
+            taskID: task.id(),
+            err,
+          });
+          getOrCreateAsyncState(0).markTrapped(err);
+          task.setErrored(err);
+          task.reject(err);
+          task.exit();
+          throw err;
+          
+        }
+        task.endFirstSlice();
+        
+        let variant7;
+        switch (dataView(memory0).getUint8(((ret >>> 0)) + 0, true)) {
+          case 0: {
+            variant7= {
+              tag: 'ok',
+              val: undefined
+            };
+            break;
+          }
+          case 1: {
+            var ptr6 = dataView(memory0).getUint32(((ret >>> 0)) + 4, true) >>> 0;
+            var len6 = dataView(memory0).getUint32(((ret >>> 0)) + 8, true);
+            var result6 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr6, len6));
+            variant7= {
+              tag: 'err',
+              val: result6
+            };
+            break;
+          }
+          default: {
+            throw new TypeError('invalid variant discriminant for expected');
+          }
+        }
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.bind"][Instruction::Return]', {
+          funcName: '[method]context.bind',
+          paramCount: 1,
+          async: false,
+          postReturn: true
+        });
+        const retCopy = variant7;
+        task.resolve([retCopy]);
+        
+        let cstate = getOrCreateAsyncState(0);
+        cstate.mayLeave = false;
+        try {
+          postReturn1(ret);
+        } catch (err) {
+          err = _postReturnTrap(0, err);
+          // Cleanup can fail after the result was recorded.
+          task.reject(err);
+          throw err;
+        }
+        cstate.mayLeave = true;
+        task.exit();
+        
+        
+        
+        if (typeof retCopy === 'object' && retCopy.tag === 'err') {
+          throw new ComponentError(retCopy.val);
+        }
+        return retCopy.val;
+        
+        
+      } catch (err) {
+        if (!task.isResolvedState()) {
+          task.setErrored(err);
+          task.reject(err);
+        }
+        if (!task.isExited()) { task.exit({ skipExclusiveLockCheck: true }); }
+        throw err;
+      }
+    },
+  });
+  
+};
+let gammaMethodContextTake;
+
+Context.prototype.take = function take(arg1) {
+  
+  const hostProvided = false;
+  getOrCreateAsyncState(0).throwIfTrapped();
+  
+  const { task, threadID } = createNewCurrentImplicitThread({
+    componentIdx: 0,
+    isAsync: false,
+    isManualAsync: false,
+    preserveFutureResult: false,
+    entryFnName: 'gammaMethodContextTake',
+    getCallbackFn: () => null,
+    callbackFnName: null,
+    errHandling: 'throw-result-err',
+    callingWasmExport: true,
+  });
+  task.setCalleeIsAsync(false);
+  task.setFuncTypeIsAsync(false);
+  task.setReturnResultTypeIdx(37);
+  
+  const started = task.enterSync();
+  CURRENT_TASK_MAY_BLOCK.value = task.mayBlock() ? 1 : 0;
+  
+  if (0!== null) {
+    task.setReturnMemoryIdx(0);
+    task.setReturnMemory((() => memory0)());
+  }
+  
+  
+  return _withGlobalCurrentThreadMeta({
+    taskID: task.id(),
+    threadID,
+    componentIdx: task.componentIdx(),
+    fn: () => {
+      try {
+        
+        
+        if (!(this instanceof Context)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        
+        
+        var handle1 = this[symbolRscHandle];
+        if (!handle1 || !(handleTable6[(handle1 << 1) + 1] >= T_OWN)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        var handle0 = handleTable6[(handle1 << 1) + 1] - T_OWN;
+        
+        
+        var encodeRes = _utf8AllocateAndEncode(arg1, ((...args) => {
+          const state = getOrCreateAsyncState(0);
+          const previousMayLeave = state.mayLeave;
+          state.mayLeave = false;
+          let result;
+          try {
+            result = realloc0(...args);
+          } catch (err) {
+            state.mayLeave = previousMayLeave;
+            throw err;
+          }
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+          }
+          state.mayLeave = previousMayLeave;
+          return result;
+        }), memory0);
+        var ptr2= encodeRes.ptr;
+        var len2 = encodeRes.len;
+        
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.take"][Instruction::CallWasm] enter', {
+          funcName: '[method]context.take',
+          paramCount: 3,
+          async: false,
+          postReturn: true,
+        });
+        
+        let ret;
+        
+        try {
+          ret =  _withGlobalCurrentThreadMeta({
+            taskID: task.id(),
+            threadID,
+            componentIdx: task.componentIdx(),
+            fn: () => gammaMethodContextTake(handle0, ptr2, len2),
+          });
+        } catch (err) {
+          
+          _debugLog('[Instruction::CallWasm] error during sync call', {
+            taskID: task.id(),
+            err,
+          });
+          getOrCreateAsyncState(0).markTrapped(err);
+          task.setErrored(err);
+          task.reject(err);
+          task.exit();
+          throw err;
+          
+        }
+        task.endFirstSlice();
+        
+        let variant6;
+        switch (dataView(memory0).getUint8(((ret >>> 0)) + 0, true)) {
+          case 0: {
+            let enum3;
+            switch (dataView(memory0).getUint8(((ret >>> 0)) + 4, true)) {
+              case 0: {
+                enum3 = 'host';
+                break;
+              }
+              case 1: {
+                enum3 = 'guest';
+                break;
+              }
+              default: {
+                throw new TypeError('invalid discriminant specified for Owner');
+              }
+            }
+            var ptr4 = dataView(memory0).getUint32(((ret >>> 0)) + 8, true) >>> 0;
+            var len4 = dataView(memory0).getUint32(((ret >>> 0)) + 12, true);
+            var result4 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr4, len4));
+            variant6= {
+              tag: 'ok',
+              val: [{
+                owner: enum3,
+                name: result4,
+              }, dataView(memory0).getInt32(((ret >>> 0)) + 16, true) >>> 0]
+            };
+            break;
+          }
+          case 1: {
+            var ptr5 = dataView(memory0).getUint32(((ret >>> 0)) + 4, true) >>> 0;
+            var len5 = dataView(memory0).getUint32(((ret >>> 0)) + 8, true);
+            var result5 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr5, len5));
+            variant6= {
+              tag: 'err',
+              val: result5
+            };
+            break;
+          }
+          default: {
+            throw new TypeError('invalid variant discriminant for expected');
+          }
+        }
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.take"][Instruction::Return]', {
+          funcName: '[method]context.take',
+          paramCount: 1,
+          async: false,
+          postReturn: true
+        });
+        const retCopy = variant6;
+        task.resolve([retCopy]);
+        
+        let cstate = getOrCreateAsyncState(0);
+        cstate.mayLeave = false;
+        try {
+          postReturn4(ret);
+        } catch (err) {
+          err = _postReturnTrap(0, err);
+          // Cleanup can fail after the result was recorded.
+          task.reject(err);
+          throw err;
+        }
+        cstate.mayLeave = true;
+        task.exit();
+        
+        
+        
+        if (typeof retCopy === 'object' && retCopy.tag === 'err') {
+          throw new ComponentError(retCopy.val);
+        }
+        return retCopy.val;
+        
+        
+      } catch (err) {
+        if (!task.isResolvedState()) {
+          task.setErrored(err);
+          task.reject(err);
+        }
+        if (!task.isExited()) { task.exit({ skipExclusiveLockCheck: true }); }
+        throw err;
+      }
+    },
+  });
+  
+};
+let gammaMethodContextEndScope;
+
+Context.prototype.endScope = function endScope() {
+  
+  const hostProvided = false;
+  getOrCreateAsyncState(0).throwIfTrapped();
+  
+  const { task, threadID } = createNewCurrentImplicitThread({
+    componentIdx: 0,
+    isAsync: false,
+    isManualAsync: false,
+    preserveFutureResult: false,
+    entryFnName: 'gammaMethodContextEndScope',
+    getCallbackFn: () => null,
+    callbackFnName: null,
+    errHandling: 'none',
+    callingWasmExport: true,
+  });
+  task.setCalleeIsAsync(false);
+  task.setFuncTypeIsAsync(false);
+  task.setReturnResultTypeIdx(1);
+  
+  const started = task.enterSync();
+  CURRENT_TASK_MAY_BLOCK.value = task.mayBlock() ? 1 : 0;
+  
+  if (null!== null) {
+    task.setReturnMemoryIdx(null);
+    task.setReturnMemory((() => null)());
+  }
+  
+  
+  return _withGlobalCurrentThreadMeta({
+    taskID: task.id(),
+    threadID,
+    componentIdx: task.componentIdx(),
+    fn: () => {
+      try {
+        
+        
+        if (!(this instanceof Context)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        
+        
+        var handle1 = this[symbolRscHandle];
+        if (!handle1 || !(handleTable6[(handle1 << 1) + 1] >= T_OWN)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        var handle0 = handleTable6[(handle1 << 1) + 1] - T_OWN;
+        
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.end-scope"][Instruction::CallWasm] enter', {
+          funcName: '[method]context.end-scope',
+          paramCount: 1,
+          async: false,
+          postReturn: false,
+        });
+        
+        let ret;
+        
+        try {
+          _withGlobalCurrentThreadMeta({
+            taskID: task.id(),
+            threadID,
+            componentIdx: task.componentIdx(),
+            fn: () => gammaMethodContextEndScope(handle0),
+          });
+        } catch (err) {
+          
+          _debugLog('[Instruction::CallWasm] error during sync call', {
+            taskID: task.id(),
+            err,
+          });
+          getOrCreateAsyncState(0).markTrapped(err);
+          task.setErrored(err);
+          task.reject(err);
+          task.exit();
+          throw err;
+          
+        }
+        task.endFirstSlice();
+        
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.end-scope"][Instruction::Return]', {
+          funcName: '[method]context.end-scope',
+          paramCount: 0,
+          async: false,
+          postReturn: false
+        });
+        task.resolve([ret]);
+        task.exit();
+        
+      } catch (err) {
+        if (!task.isResolvedState()) {
+          task.setErrored(err);
+          task.reject(err);
+        }
+        if (!task.isExited()) { task.exit({ skipExclusiveLockCheck: true }); }
+        throw err;
+      }
+    },
+  });
+  
+};
+let gammaMethodContextLabelOf;
+
+Context.prototype.labelOf = function labelOf(arg1, arg2) {
+  
+  const hostProvided = false;
+  getOrCreateAsyncState(0).throwIfTrapped();
+  
+  const { task, threadID } = createNewCurrentImplicitThread({
+    componentIdx: 0,
+    isAsync: false,
+    isManualAsync: false,
+    preserveFutureResult: false,
+    entryFnName: 'gammaMethodContextLabelOf',
+    getCallbackFn: () => null,
+    callbackFnName: null,
+    errHandling: 'none',
+    callingWasmExport: true,
+  });
+  task.setCalleeIsAsync(false);
+  task.setFuncTypeIsAsync(false);
+  task.setReturnResultTypeIdx(22);
+  
+  const started = task.enterSync();
+  CURRENT_TASK_MAY_BLOCK.value = task.mayBlock() ? 1 : 0;
+  
+  if (0!== null) {
+    task.setReturnMemoryIdx(0);
+    task.setReturnMemory((() => memory0)());
+  }
+  
+  
+  return _withGlobalCurrentThreadMeta({
+    taskID: task.id(),
+    threadID,
+    componentIdx: task.componentIdx(),
+    fn: () => {
+      try {
+        
+        
+        if (!(this instanceof Context)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        
+        
+        var handle1 = this[symbolRscHandle];
+        if (!handle1 || !(handleTable6[(handle1 << 1) + 1] >= T_OWN)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        var handle0 = handleTable6[(handle1 << 1) + 1] - T_OWN;
+        
+        var {owner: v2_0, name: v2_1 } = arg1;
+        var val3 = v2_0;
+        let enum3;
+        switch (val3) {
+          case "host": {
+            enum3 = 0;
+            break;
+          }
+          case "guest": {
+            enum3 = 1;
+            break;
+          }
+          default: {
+            if ((v2_0) instanceof Error) {
+              console.error(v2_0);
+            }
+            
+            throw new TypeError(`"${val3}" is not one of the cases of owner`);
+          }
+        }
+        
+        var encodeRes = _utf8AllocateAndEncode(v2_1, ((...args) => {
+          const state = getOrCreateAsyncState(0);
+          const previousMayLeave = state.mayLeave;
+          state.mayLeave = false;
+          let result;
+          try {
+            result = realloc0(...args);
+          } catch (err) {
+            state.mayLeave = previousMayLeave;
+            throw err;
+          }
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+          }
+          state.mayLeave = previousMayLeave;
+          return result;
+        }), memory0);
+        var ptr4= encodeRes.ptr;
+        var len4 = encodeRes.len;
+        
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.label-of"][Instruction::CallWasm] enter', {
+          funcName: '[method]context.label-of',
+          paramCount: 5,
+          async: false,
+          postReturn: true,
+        });
+        
+        let ret;
+        
+        try {
+          ret =  _withGlobalCurrentThreadMeta({
+            taskID: task.id(),
+            threadID,
+            componentIdx: task.componentIdx(),
+            fn: () => gammaMethodContextLabelOf(handle0, enum3, ptr4, len4, toUint32(arg2)),
+          });
+        } catch (err) {
+          
+          _debugLog('[Instruction::CallWasm] error during sync call', {
+            taskID: task.id(),
+            err,
+          });
+          getOrCreateAsyncState(0).markTrapped(err);
+          task.setErrored(err);
+          task.reject(err);
+          task.exit();
+          throw err;
+          
+        }
+        task.endFirstSlice();
+        
+        let variant6;
+        switch (dataView(memory0).getUint8(((ret >>> 0)) + 0, true)) {
+          case 0: {
+            variant6 = undefined;
+            break;
+          }
+          case 1: {
+            var ptr5 = dataView(memory0).getUint32(((ret >>> 0)) + 4, true) >>> 0;
+            var len5 = dataView(memory0).getUint32(((ret >>> 0)) + 8, true);
+            var result5 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr5, len5));
+            variant6 = result5;
+            break;
+          }
+          default: {
+            throw new TypeError('invalid variant discriminant for option');
+          }
+        }
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.label-of"][Instruction::Return]', {
+          funcName: '[method]context.label-of',
+          paramCount: 1,
+          async: false,
+          postReturn: true
+        });
+        task.resolve([variant6]);
+        const retCopy = variant6;
+        
+        let cstate = getOrCreateAsyncState(0);
+        cstate.mayLeave = false;
+        try {
+          postReturn1(ret);
+        } catch (err) {
+          err = _postReturnTrap(0, err);
+          // Cleanup can fail after the result was recorded.
+          task.reject(err);
+          throw err;
+        }
+        cstate.mayLeave = true;
+        task.exit();
+        return retCopy;
+        
+        
+      } catch (err) {
+        if (!task.isResolvedState()) {
+          task.setErrored(err);
+          task.reject(err);
+        }
+        if (!task.isExited()) { task.exit({ skipExclusiveLockCheck: true }); }
+        throw err;
+      }
+    },
+  });
+  
+};
+let gammaMethodContextChoices;
+
+Context.prototype.choices = function choices(arg1, arg2, arg3) {
+  
+  const hostProvided = false;
+  getOrCreateAsyncState(0).throwIfTrapped();
+  
+  const { task, threadID } = createNewCurrentImplicitThread({
+    componentIdx: 0,
+    isAsync: false,
+    isManualAsync: false,
+    preserveFutureResult: false,
+    entryFnName: 'gammaMethodContextChoices',
+    getCallbackFn: () => null,
+    callbackFnName: null,
+    errHandling: 'none',
+    callingWasmExport: true,
+  });
+  task.setCalleeIsAsync(false);
+  task.setFuncTypeIsAsync(false);
+  task.setReturnResultTypeIdx(41);
+  
+  const started = task.enterSync();
+  CURRENT_TASK_MAY_BLOCK.value = task.mayBlock() ? 1 : 0;
+  
+  if (0!== null) {
+    task.setReturnMemoryIdx(0);
+    task.setReturnMemory((() => memory0)());
+  }
+  
+  
+  return _withGlobalCurrentThreadMeta({
+    taskID: task.id(),
+    threadID,
+    componentIdx: task.componentIdx(),
+    fn: () => {
+      try {
+        
+        
+        if (!(this instanceof Context)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        
+        
+        var handle1 = this[symbolRscHandle];
+        if (!handle1 || !(handleTable6[(handle1 << 1) + 1] >= T_OWN)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        var handle0 = handleTable6[(handle1 << 1) + 1] - T_OWN;
+        
+        var {owner: v2_0, name: v2_1 } = arg1;
+        var val3 = v2_0;
+        let enum3;
+        switch (val3) {
+          case "host": {
+            enum3 = 0;
+            break;
+          }
+          case "guest": {
+            enum3 = 1;
+            break;
+          }
+          default: {
+            if ((v2_0) instanceof Error) {
+              console.error(v2_0);
+            }
+            
+            throw new TypeError(`"${val3}" is not one of the cases of owner`);
+          }
+        }
+        
+        var encodeRes = _utf8AllocateAndEncode(v2_1, ((...args) => {
+          const state = getOrCreateAsyncState(0);
+          const previousMayLeave = state.mayLeave;
+          state.mayLeave = false;
+          let result;
+          try {
+            result = realloc0(...args);
+          } catch (err) {
+            state.mayLeave = previousMayLeave;
+            throw err;
+          }
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+          }
+          state.mayLeave = previousMayLeave;
+          return result;
+        }), memory0);
+        var ptr4= encodeRes.ptr;
+        var len4 = encodeRes.len;
+        
+        var vec6 = arg3;
+        var len6 = vec6.length;
+        var result6 = ((...args) => {
+          const state = getOrCreateAsyncState(0);
+          const previousMayLeave = state.mayLeave;
+          state.mayLeave = false;
+          let result;
+          try {
+            result = realloc0(...args);
+          } catch (err) {
+            state.mayLeave = previousMayLeave;
+            throw err;
+          }
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+          }
+          state.mayLeave = previousMayLeave;
+          return result;
+        })(0, 0, 4, len6 * 8);
+        if (result6 < 0 || len6 < 0 || len6 > 33554431 || result6 > memory0.buffer.byteLength || len6 > Math.floor((memory0.buffer.byteLength - result6) / 8)) throw new WebAssemblyRuntimeError('wasm trap: out of bounds memory access');
+        for (let i = 0; i < vec6.length; i++) {
+          const e = vec6[i];
+          const base = result6 + i * 8;
+          var encodeRes = _utf8AllocateAndEncode(e, ((...args) => {
+            const state = getOrCreateAsyncState(0);
+            const previousMayLeave = state.mayLeave;
+            state.mayLeave = false;
+            let result;
+            try {
+              result = realloc0(...args);
+            } catch (err) {
+              state.mayLeave = previousMayLeave;
+              throw err;
+            }
+            if (result && typeof result.then === 'function') {
+              return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+            }
+            state.mayLeave = previousMayLeave;
+            return result;
+          }), memory0);
+          var ptr5= encodeRes.ptr;
+          var len5 = encodeRes.len;
+          
+          dataView(memory0).setUint32((base) + 4, len5, true);
+          dataView(memory0).setUint32((base) + 0, ptr5, true);
+        }
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.choices"][Instruction::CallWasm] enter', {
+          funcName: '[method]context.choices',
+          paramCount: 7,
+          async: false,
+          postReturn: true,
+        });
+        
+        let ret;
+        
+        try {
+          ret =  _withGlobalCurrentThreadMeta({
+            taskID: task.id(),
+            threadID,
+            componentIdx: task.componentIdx(),
+            fn: () => gammaMethodContextChoices(handle0, enum3, ptr4, len4, arg2 ? 1 : 0, result6, len6),
+          });
+        } catch (err) {
+          
+          _debugLog('[Instruction::CallWasm] error during sync call', {
+            taskID: task.id(),
+            err,
+          });
+          getOrCreateAsyncState(0).markTrapped(err);
+          task.setErrored(err);
+          task.reject(err);
+          task.exit();
+          throw err;
+          
+        }
+        task.endFirstSlice();
+        
+        var len8 = dataView(memory0).getUint32(((ret >>> 0)) + 4, true);
+        var base8 = dataView(memory0).getUint32(((ret >>> 0)) + 0, true) >>> 0;
+        if (base8 < 0 || len8 < 0 || len8 > 33554431 || base8 > memory0.buffer.byteLength || len8 > Math.floor((memory0.buffer.byteLength - base8) / 8)) throw new WebAssemblyRuntimeError('wasm trap: out of bounds memory access');
+        if (base8 % 4 !== 0) throw new TypeError(`list pointer [${base8}] is not aligned to 4`);
+        var result8 = [];
+        for (let i = 0; i < len8; i++) {
+          const base = base8 + i * 8;
+          var ptr7 = dataView(memory0).getUint32((base) + 0, true) >>> 0;
+          var len7 = dataView(memory0).getUint32((base) + 4, true);
+          var result7 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr7, len7));
+          result8.push(result7);
+        }
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.choices"][Instruction::Return]', {
+          funcName: '[method]context.choices',
+          paramCount: 1,
+          async: false,
+          postReturn: true
+        });
+        task.resolve([result8]);
+        const retCopy = result8;
+        
+        let cstate = getOrCreateAsyncState(0);
+        cstate.mayLeave = false;
+        try {
+          postReturn5(ret);
+        } catch (err) {
+          err = _postReturnTrap(0, err);
+          // Cleanup can fail after the result was recorded.
+          task.reject(err);
+          throw err;
+        }
+        cstate.mayLeave = true;
+        task.exit();
+        return retCopy;
+        
+        
+      } catch (err) {
+        if (!task.isResolvedState()) {
+          task.setErrored(err);
+          task.reject(err);
+        }
+        if (!task.isExited()) { task.exit({ skipExclusiveLockCheck: true }); }
+        throw err;
+      }
+    },
+  });
+  
+};
+let gammaMethodContextBindings;
+
+Context.prototype.bindings = function bindings() {
+  
+  const hostProvided = false;
+  getOrCreateAsyncState(0).throwIfTrapped();
+  
+  const { task, threadID } = createNewCurrentImplicitThread({
+    componentIdx: 0,
+    isAsync: false,
+    isManualAsync: false,
+    preserveFutureResult: false,
+    entryFnName: 'gammaMethodContextBindings',
+    getCallbackFn: () => null,
+    callbackFnName: null,
+    errHandling: 'none',
+    callingWasmExport: true,
+  });
+  task.setCalleeIsAsync(false);
+  task.setFuncTypeIsAsync(false);
+  task.setReturnResultTypeIdx(42);
+  
+  const started = task.enterSync();
+  CURRENT_TASK_MAY_BLOCK.value = task.mayBlock() ? 1 : 0;
+  
+  if (0!== null) {
+    task.setReturnMemoryIdx(0);
+    task.setReturnMemory((() => memory0)());
+  }
+  
+  
+  return _withGlobalCurrentThreadMeta({
+    taskID: task.id(),
+    threadID,
+    componentIdx: task.componentIdx(),
+    fn: () => {
+      try {
+        
+        
+        if (!(this instanceof Context)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        
+        
+        var handle1 = this[symbolRscHandle];
+        if (!handle1 || !(handleTable6[(handle1 << 1) + 1] >= T_OWN)) {
+          throw new TypeError('Resource error: Not a valid \"Context\" resource.');
+        }
+        var handle0 = handleTable6[(handle1 << 1) + 1] - T_OWN;
+        
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.bindings"][Instruction::CallWasm] enter', {
+          funcName: '[method]context.bindings',
+          paramCount: 1,
+          async: false,
+          postReturn: true,
+        });
+        
+        let ret;
+        
+        try {
+          ret =  _withGlobalCurrentThreadMeta({
+            taskID: task.id(),
+            threadID,
+            componentIdx: task.componentIdx(),
+            fn: () => gammaMethodContextBindings(handle0),
+          });
+        } catch (err) {
+          
+          _debugLog('[Instruction::CallWasm] error during sync call', {
+            taskID: task.id(),
+            err,
+          });
+          getOrCreateAsyncState(0).markTrapped(err);
+          task.setErrored(err);
+          task.reject(err);
+          task.exit();
+          throw err;
+          
+        }
+        task.endFirstSlice();
+        
+        var len6 = dataView(memory0).getUint32(((ret >>> 0)) + 4, true);
+        var base6 = dataView(memory0).getUint32(((ret >>> 0)) + 0, true) >>> 0;
+        if (base6 < 0 || len6 < 0 || len6 > 9586980 || base6 > memory0.buffer.byteLength || len6 > Math.floor((memory0.buffer.byteLength - base6) / 28)) throw new WebAssemblyRuntimeError('wasm trap: out of bounds memory access');
+        if (base6 % 4 !== 0) throw new TypeError(`list pointer [${base6}] is not aligned to 4`);
+        var result6 = [];
+        for (let i = 0; i < len6; i++) {
+          const base = base6 + i * 28;
+          var ptr2 = dataView(memory0).getUint32((base) + 0, true) >>> 0;
+          var len2 = dataView(memory0).getUint32((base) + 4, true);
+          var result2 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr2, len2));
+          let enum3;
+          switch (dataView(memory0).getUint8((base) + 8, true)) {
+            case 0: {
+              enum3 = 'host';
+              break;
+            }
+            case 1: {
+              enum3 = 'guest';
+              break;
+            }
+            default: {
+              throw new TypeError('invalid discriminant specified for Owner');
+            }
+          }
+          var ptr4 = dataView(memory0).getUint32((base) + 12, true) >>> 0;
+          var len4 = dataView(memory0).getUint32((base) + 16, true);
+          var result4 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr4, len4));
+          var bool5 = dataView(memory0).getUint8((base) + 24, true);
+          result6.push({
+            label: result2,
+            ty: {
+              owner: enum3,
+              name: result4,
+            },
+            id: dataView(memory0).getInt32((base) + 20, true) >>> 0,
+            scoped: bool5 == 0 ? false : (bool5 == 1 ? true : throwInvalidBool()),
+          });
+        }
+        _debugLog('[iface="local:bindgen/gamma", function="[method]context.bindings"][Instruction::Return]', {
+          funcName: '[method]context.bindings',
+          paramCount: 1,
+          async: false,
+          postReturn: true
+        });
+        task.resolve([result6]);
+        const retCopy = result6;
+        
+        let cstate = getOrCreateAsyncState(0);
+        cstate.mayLeave = false;
+        try {
+          postReturn6(ret);
+        } catch (err) {
+          err = _postReturnTrap(0, err);
+          // Cleanup can fail after the result was recorded.
+          task.reject(err);
+          throw err;
+        }
+        cstate.mayLeave = true;
+        task.exit();
+        return retCopy;
+        
+        
+      } catch (err) {
+        if (!task.isResolvedState()) {
+          task.setErrored(err);
+          task.reject(err);
+        }
+        if (!task.isExited()) { task.exit({ skipExclusiveLockCheck: true }); }
+        throw err;
+      }
+    },
+  });
+  
+};
+let gammaRuleOf;
+
+function ruleOf(arg0, arg1, arg2) {
+  
+  const hostProvided = false;
+  getOrCreateAsyncState(0).throwIfTrapped();
+  
+  const { task, threadID } = createNewCurrentImplicitThread({
+    componentIdx: 0,
+    isAsync: false,
+    isManualAsync: false,
+    preserveFutureResult: false,
+    entryFnName: 'gammaRuleOf',
+    getCallbackFn: () => null,
+    callbackFnName: null,
+    errHandling: 'throw-result-err',
+    callingWasmExport: true,
+  });
+  task.setCalleeIsAsync(false);
+  task.setFuncTypeIsAsync(false);
+  task.setReturnResultTypeIdx(44);
+  
+  const started = task.enterSync();
+  CURRENT_TASK_MAY_BLOCK.value = task.mayBlock() ? 1 : 0;
+  
+  if (0!== null) {
+    task.setReturnMemoryIdx(0);
+    task.setReturnMemory((() => memory0)());
+  }
+  
+  
+  return _withGlobalCurrentThreadMeta({
+    taskID: task.id(),
+    threadID,
+    componentIdx: task.componentIdx(),
+    fn: () => {
+      try {
+        
+        var {owner: v0_0, name: v0_1 } = arg0;
+        var val1 = v0_0;
+        let enum1;
+        switch (val1) {
+          case "host": {
+            enum1 = 0;
+            break;
+          }
+          case "guest": {
+            enum1 = 1;
+            break;
+          }
+          default: {
+            if ((v0_0) instanceof Error) {
+              console.error(v0_0);
+            }
+            
+            throw new TypeError(`"${val1}" is not one of the cases of owner`);
+          }
+        }
+        
+        var encodeRes = _utf8AllocateAndEncode(v0_1, ((...args) => {
+          const state = getOrCreateAsyncState(0);
+          const previousMayLeave = state.mayLeave;
+          state.mayLeave = false;
+          let result;
+          try {
+            result = realloc0(...args);
+          } catch (err) {
+            state.mayLeave = previousMayLeave;
+            throw err;
+          }
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).finally(() => { state.mayLeave = previousMayLeave; });
+          }
+          state.mayLeave = previousMayLeave;
+          return result;
+        }), memory0);
+        var ptr2= encodeRes.ptr;
+        var len2 = encodeRes.len;
+        
+        var val3 = arg2;
+        let enum3;
+        switch (val3) {
+          case "host": {
+            enum3 = 0;
+            break;
+          }
+          case "guest": {
+            enum3 = 1;
+            break;
+          }
+          default: {
+            if ((arg2) instanceof Error) {
+              console.error(arg2);
+            }
+            
+            throw new TypeError(`"${val3}" is not one of the cases of sender`);
+          }
+        }
+        _debugLog('[iface="local:bindgen/gamma", function="rule-of"][Instruction::CallWasm] enter', {
+          funcName: 'rule-of',
+          paramCount: 5,
+          async: false,
+          postReturn: true,
+        });
+        
+        let ret;
+        
+        try {
+          ret =  _withGlobalCurrentThreadMeta({
+            taskID: task.id(),
+            threadID,
+            componentIdx: task.componentIdx(),
+            fn: () => gammaRuleOf(enum1, ptr2, len2, arg1 ? 1 : 0, enum3),
+          });
+        } catch (err) {
+          
+          _debugLog('[Instruction::CallWasm] error during sync call', {
+            taskID: task.id(),
+            err,
+          });
+          getOrCreateAsyncState(0).markTrapped(err);
+          task.setErrored(err);
+          task.reject(err);
+          task.exit();
+          throw err;
+          
+        }
+        task.endFirstSlice();
+        
+        let variant6;
+        switch (dataView(memory0).getUint8(((ret >>> 0)) + 0, true)) {
+          case 0: {
+            let enum4;
+            switch (dataView(memory0).getUint8(((ret >>> 0)) + 4, true)) {
+              case 0: {
+                enum4 = 'bind';
+                break;
+              }
+              case 1: {
+                enum4 = 'lend';
+                break;
+              }
+              case 2: {
+                enum4 = 'move';
+                break;
+              }
+              case 3: {
+                enum4 = 'borrow';
+                break;
+              }
+              default: {
+                throw new TypeError('invalid discriminant specified for Rule');
+              }
+            }
+            variant6= {
+              tag: 'ok',
+              val: enum4
+            };
+            break;
+          }
+          case 1: {
+            var ptr5 = dataView(memory0).getUint32(((ret >>> 0)) + 4, true) >>> 0;
+            var len5 = dataView(memory0).getUint32(((ret >>> 0)) + 8, true);
+            var result5 = TEXT_DECODER_UTF8.decode(new Uint8Array(memory0.buffer, ptr5, len5));
+            variant6= {
+              tag: 'err',
+              val: result5
+            };
+            break;
+          }
+          default: {
+            throw new TypeError('invalid variant discriminant for expected');
+          }
+        }
+        _debugLog('[iface="local:bindgen/gamma", function="rule-of"][Instruction::Return]', {
+          funcName: 'rule-of',
+          paramCount: 1,
+          async: false,
+          postReturn: true
+        });
+        const retCopy = variant6;
+        task.resolve([retCopy]);
+        
+        let cstate = getOrCreateAsyncState(0);
+        cstate.mayLeave = false;
+        try {
+          postReturn1(ret);
+        } catch (err) {
+          err = _postReturnTrap(0, err);
+          // Cleanup can fail after the result was recorded.
+          task.reject(err);
+          throw err;
+        }
+        cstate.mayLeave = true;
+        task.exit();
+        
+        
+        
+        if (typeof retCopy === 'object' && retCopy.tag === 'err') {
+          throw new ComponentError(retCopy.val);
+        }
+        return retCopy.val;
+        
+        
+      } catch (err) {
+        if (!task.isResolvedState()) {
+          task.setErrored(err);
+          task.reject(err);
+        }
+        if (!task.isExited()) { task.exit({ skipExclusiveLockCheck: true }); }
+        throw err;
+      }
+    },
+  });
+  
+}
+const trampoline0 = rscTableCreateOwn.bind(null, handleTable6);
+function trampoline1(handle) {
+  const handleEntry = rscTableRemove(handleTable6, handle);
+  if (handleEntry.own) {
+    exports0["9"](handleEntry.rep);
+  }
+}
+function trampoline2(handle) {
   const handleEntry = rscTableRemove(handleTable1, handle);
   if (handleEntry.own) {
     
@@ -8579,7 +10455,7 @@ function trampoline0(handle) {
     }
   }
 }
-function trampoline1(handle) {
+function trampoline3(handle) {
   const handleEntry = rscTableRemove(handleTable0, handle);
   if (handleEntry.own) {
     
@@ -8592,7 +10468,7 @@ function trampoline1(handle) {
     }
   }
 }
-function trampoline2(handle) {
+function trampoline4(handle) {
   const handleEntry = rscTableRemove(handleTable2, handle);
   if (handleEntry.own) {
     
@@ -8605,7 +10481,7 @@ function trampoline2(handle) {
     }
   }
 }
-function trampoline3(handle) {
+function trampoline5(handle) {
   const handleEntry = rscTableRemove(handleTable3, handle);
   if (handleEntry.own) {
     
@@ -8618,7 +10494,7 @@ function trampoline3(handle) {
     }
   }
 }
-function trampoline4(handle) {
+function trampoline6(handle) {
   const handleEntry = rscTableRemove(handleTable4, handle);
   if (handleEntry.own) {
     
@@ -8631,7 +10507,7 @@ function trampoline4(handle) {
     }
   }
 }
-function trampoline5(handle) {
+function trampoline7(handle) {
   const handleEntry = rscTableRemove(handleTable5, handle);
   if (handleEntry.own) {
     
@@ -8644,13 +10520,13 @@ function trampoline5(handle) {
     }
   }
 }
-let trampoline6 = _lowerImportBackwardsCompat.bind(
+let trampoline8 = _lowerImportBackwardsCompat.bind(
 null,
 {
-  trampolineIdx: 6,
+  trampolineIdx: 8,
   componentIdx: 0,
   isAsync: false,
-  isManualAsync: _trampoline6.manuallyAsync,
+  isManualAsync: _trampoline8.manuallyAsync,
   paramLiftFns: [
   _liftFlatResult({
     caseMetas: [['ok', null, 0, 0, 0, []],['err', null, 0, 0, 0, []],],
@@ -8671,16 +10547,16 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => null,
   getReallocFn: undefined,
-  importFn: _trampoline6,
+  importFn: _trampoline8,
 },
 );
-let trampoline7 = _lowerImportBackwardsCompat.bind(
+let trampoline9 = _lowerImportBackwardsCompat.bind(
 null,
 {
-  trampolineIdx: 7,
+  trampolineIdx: 9,
   componentIdx: 0,
   isAsync: false,
-  isManualAsync: _trampoline7.manuallyAsync,
+  isManualAsync: _trampoline9.manuallyAsync,
   paramLiftFns: [_liftFlatBorrow.bind(null, 0)],
   resultLowerFns: [],
   hasResultPointer: false,
@@ -8692,16 +10568,16 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => null,
   getReallocFn: undefined,
-  importFn: _trampoline7,
+  importFn: _trampoline9,
 },
 );
-let trampoline8 = _lowerImportBackwardsCompat.bind(
+let trampoline10 = _lowerImportBackwardsCompat.bind(
 null,
 {
-  trampolineIdx: 8,
+  trampolineIdx: 10,
   componentIdx: 0,
   isAsync: false,
-  isManualAsync: _trampoline8.manuallyAsync,
+  isManualAsync: _trampoline10.manuallyAsync,
   paramLiftFns: [_liftFlatBorrow.bind(null, 3)],
   resultLowerFns: [_lowerFlatOwn({
     componentIdx: 0,
@@ -8730,16 +10606,16 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => null,
   getReallocFn: undefined,
-  importFn: _trampoline8,
+  importFn: _trampoline10,
 },
 );
-let trampoline9 = _lowerImportBackwardsCompat.bind(
+let trampoline11 = _lowerImportBackwardsCompat.bind(
 null,
 {
-  trampolineIdx: 9,
+  trampolineIdx: 11,
   componentIdx: 0,
   isAsync: false,
-  isManualAsync: _trampoline9.manuallyAsync,
+  isManualAsync: _trampoline11.manuallyAsync,
   paramLiftFns: [],
   resultLowerFns: [_lowerFlatOwn({
     componentIdx: 0,
@@ -8768,82 +10644,6 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => null,
   getReallocFn: undefined,
-  importFn: _trampoline9,
-},
-);
-let trampoline10 = _lowerImportBackwardsCompat.bind(
-null,
-{
-  trampolineIdx: 10,
-  componentIdx: 0,
-  isAsync: false,
-  isManualAsync: _trampoline10.manuallyAsync,
-  paramLiftFns: [],
-  resultLowerFns: [_lowerFlatOwn({
-    componentIdx: 0,
-    tableIdx: 3,
-    lowerFn: 
-    function lowerImportedOwnedHost_OutputStream(obj) {
-      if (!(obj instanceof OutputStream)) {
-        throw new TypeError('Resource error: Not a valid \"OutputStream\" resource.');
-      }
-      let handle = obj[symbolRscHandle];
-      if (!handle) {
-        const rep = (obj[symbolRscRep] ?? ++captureCnt3) >>> 0;
-        captureTable3.set(rep, obj);
-        handle = rscTableCreateOwn(handleTable3, rep);
-      }
-      return handle;
-    }
-    ,
-  })],
-  hasResultPointer: false,
-  funcTypeIsAsync: false,
-  getCallbackFn: () => null,
-  getPostReturnFn: () => null,
-  isCancellable: false,
-  memoryIdx: null,
-  stringEncoding: 'utf8',
-  getMemoryFn: () => null,
-  getReallocFn: undefined,
-  importFn: _trampoline10,
-},
-);
-let trampoline11 = _lowerImportBackwardsCompat.bind(
-null,
-{
-  trampolineIdx: 11,
-  componentIdx: 0,
-  isAsync: false,
-  isManualAsync: _trampoline11.manuallyAsync,
-  paramLiftFns: [],
-  resultLowerFns: [_lowerFlatOwn({
-    componentIdx: 0,
-    tableIdx: 3,
-    lowerFn: 
-    function lowerImportedOwnedHost_OutputStream(obj) {
-      if (!(obj instanceof OutputStream)) {
-        throw new TypeError('Resource error: Not a valid \"OutputStream\" resource.');
-      }
-      let handle = obj[symbolRscHandle];
-      if (!handle) {
-        const rep = (obj[symbolRscRep] ?? ++captureCnt3) >>> 0;
-        captureTable3.set(rep, obj);
-        handle = rscTableCreateOwn(handleTable3, rep);
-      }
-      return handle;
-    }
-    ,
-  })],
-  hasResultPointer: false,
-  funcTypeIsAsync: false,
-  getCallbackFn: () => null,
-  getPostReturnFn: () => null,
-  isCancellable: false,
-  memoryIdx: null,
-  stringEncoding: 'utf8',
-  getMemoryFn: () => null,
-  getReallocFn: undefined,
   importFn: _trampoline11,
 },
 );
@@ -8854,6 +10654,82 @@ null,
   componentIdx: 0,
   isAsync: false,
   isManualAsync: _trampoline12.manuallyAsync,
+  paramLiftFns: [],
+  resultLowerFns: [_lowerFlatOwn({
+    componentIdx: 0,
+    tableIdx: 3,
+    lowerFn: 
+    function lowerImportedOwnedHost_OutputStream(obj) {
+      if (!(obj instanceof OutputStream)) {
+        throw new TypeError('Resource error: Not a valid \"OutputStream\" resource.');
+      }
+      let handle = obj[symbolRscHandle];
+      if (!handle) {
+        const rep = (obj[symbolRscRep] ?? ++captureCnt3) >>> 0;
+        captureTable3.set(rep, obj);
+        handle = rscTableCreateOwn(handleTable3, rep);
+      }
+      return handle;
+    }
+    ,
+  })],
+  hasResultPointer: false,
+  funcTypeIsAsync: false,
+  getCallbackFn: () => null,
+  getPostReturnFn: () => null,
+  isCancellable: false,
+  memoryIdx: null,
+  stringEncoding: 'utf8',
+  getMemoryFn: () => null,
+  getReallocFn: undefined,
+  importFn: _trampoline12,
+},
+);
+let trampoline13 = _lowerImportBackwardsCompat.bind(
+null,
+{
+  trampolineIdx: 13,
+  componentIdx: 0,
+  isAsync: false,
+  isManualAsync: _trampoline13.manuallyAsync,
+  paramLiftFns: [],
+  resultLowerFns: [_lowerFlatOwn({
+    componentIdx: 0,
+    tableIdx: 3,
+    lowerFn: 
+    function lowerImportedOwnedHost_OutputStream(obj) {
+      if (!(obj instanceof OutputStream)) {
+        throw new TypeError('Resource error: Not a valid \"OutputStream\" resource.');
+      }
+      let handle = obj[symbolRscHandle];
+      if (!handle) {
+        const rep = (obj[symbolRscRep] ?? ++captureCnt3) >>> 0;
+        captureTable3.set(rep, obj);
+        handle = rscTableCreateOwn(handleTable3, rep);
+      }
+      return handle;
+    }
+    ,
+  })],
+  hasResultPointer: false,
+  funcTypeIsAsync: false,
+  getCallbackFn: () => null,
+  getPostReturnFn: () => null,
+  isCancellable: false,
+  memoryIdx: null,
+  stringEncoding: 'utf8',
+  getMemoryFn: () => null,
+  getReallocFn: undefined,
+  importFn: _trampoline13,
+},
+);
+let trampoline14 = _lowerImportBackwardsCompat.bind(
+null,
+{
+  trampolineIdx: 14,
+  componentIdx: 0,
+  isAsync: false,
+  isManualAsync: _trampoline14.manuallyAsync,
   paramLiftFns: [_liftFlatU64],
   resultLowerFns: [_lowerFlatOwn({
     componentIdx: 0,
@@ -8882,16 +10758,16 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => null,
   getReallocFn: undefined,
-  importFn: _trampoline12,
+  importFn: _trampoline14,
 },
 );
-let trampoline13 = _lowerImportBackwardsCompat.bind(
+let trampoline15 = _lowerImportBackwardsCompat.bind(
 null,
 {
-  trampolineIdx: 13,
+  trampolineIdx: 15,
   componentIdx: 0,
   isAsync: false,
-  isManualAsync: _trampoline13.manuallyAsync,
+  isManualAsync: _trampoline15.manuallyAsync,
   paramLiftFns: [],
   resultLowerFns: [_lowerFlatTuple({ elemLowerMetas: [[_lowerFlatU64, 8, 8],[_lowerFlatU64, 8, 8],], size32: 16, align32: 8 })],
   hasResultPointer: true,
@@ -8903,16 +10779,16 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => memory0,
   getReallocFn: undefined,
-  importFn: _trampoline13,
+  importFn: _trampoline15,
 },
 );
-let trampoline14 = _lowerImportBackwardsCompat.bind(
+let trampoline16 = _lowerImportBackwardsCompat.bind(
 null,
 {
-  trampolineIdx: 14,
+  trampolineIdx: 16,
   componentIdx: 0,
   isAsync: false,
-  isManualAsync: _trampoline14.manuallyAsync,
+  isManualAsync: _trampoline16.manuallyAsync,
   paramLiftFns: [_liftFlatList({
     elemLiftFn: _liftFlatBorrow.bind(null, 0),
     elemAlign32: 4,
@@ -8933,16 +10809,16 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => memory0,
   getReallocFn: () => realloc0,
-  importFn: _trampoline14,
+  importFn: _trampoline16,
 },
 );
-let trampoline15 = _lowerImportBackwardsCompat.bind(
+let trampoline17 = _lowerImportBackwardsCompat.bind(
 null,
 {
-  trampolineIdx: 15,
+  trampolineIdx: 17,
   componentIdx: 0,
   isAsync: false,
-  isManualAsync: _trampoline15.manuallyAsync,
+  isManualAsync: _trampoline17.manuallyAsync,
   paramLiftFns: [_liftFlatBorrow.bind(null, 3)],
   resultLowerFns: [
   _lowerFlatResult({
@@ -8988,16 +10864,16 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => memory0,
   getReallocFn: undefined,
-  importFn: _trampoline15,
+  importFn: _trampoline17,
 },
 );
-let trampoline16 = _lowerImportBackwardsCompat.bind(
+let trampoline18 = _lowerImportBackwardsCompat.bind(
 null,
 {
-  trampolineIdx: 16,
+  trampolineIdx: 18,
   componentIdx: 0,
   isAsync: false,
-  isManualAsync: _trampoline16.manuallyAsync,
+  isManualAsync: _trampoline18.manuallyAsync,
   paramLiftFns: [_liftFlatBorrow.bind(null, 3),_liftFlatList({
     elemLiftFn: _liftFlatU8,
     elemAlign32: 1,
@@ -9048,16 +10924,16 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => memory0,
   getReallocFn: undefined,
-  importFn: _trampoline16,
+  importFn: _trampoline18,
 },
 );
-let trampoline17 = _lowerImportBackwardsCompat.bind(
+let trampoline19 = _lowerImportBackwardsCompat.bind(
 null,
 {
-  trampolineIdx: 17,
+  trampolineIdx: 19,
   componentIdx: 0,
   isAsync: false,
-  isManualAsync: _trampoline17.manuallyAsync,
+  isManualAsync: _trampoline19.manuallyAsync,
   paramLiftFns: [_liftFlatBorrow.bind(null, 3)],
   resultLowerFns: [
   _lowerFlatResult({
@@ -9103,16 +10979,16 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => memory0,
   getReallocFn: undefined,
-  importFn: _trampoline17,
+  importFn: _trampoline19,
 },
 );
-let trampoline18 = _lowerImportBackwardsCompat.bind(
+let trampoline20 = _lowerImportBackwardsCompat.bind(
 null,
 {
-  trampolineIdx: 18,
+  trampolineIdx: 20,
   componentIdx: 0,
   isAsync: false,
-  isManualAsync: _trampoline18.manuallyAsync,
+  isManualAsync: _trampoline20.manuallyAsync,
   paramLiftFns: [],
   resultLowerFns: [_lowerFlatList({
     elemLowerFn: _lowerFlatTuple({ elemLowerMetas: [[_lowerFlatStringAny, 8, 4],[_lowerFlatStringAny, 8, 4],], size32: 16, align32: 4 }),
@@ -9128,16 +11004,16 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => memory0,
   getReallocFn: () => realloc0,
-  importFn: _trampoline18,
+  importFn: _trampoline20,
 },
 );
-let trampoline19 = _lowerImportBackwardsCompat.bind(
+let trampoline21 = _lowerImportBackwardsCompat.bind(
 null,
 {
-  trampolineIdx: 19,
+  trampolineIdx: 21,
   componentIdx: 0,
   isAsync: false,
-  isManualAsync: _trampoline19.manuallyAsync,
+  isManualAsync: _trampoline21.manuallyAsync,
   paramLiftFns: [],
   resultLowerFns: [
   _lowerFlatOption({
@@ -9178,107 +11054,107 @@ null,
   stringEncoding: 'utf8',
   getMemoryFn: () => memory0,
   getReallocFn: undefined,
-  importFn: _trampoline19,
-},
-);
-let trampoline20 = _lowerImportBackwardsCompat.bind(
-null,
-{
-  trampolineIdx: 20,
-  componentIdx: 0,
-  isAsync: false,
-  isManualAsync: _trampoline20.manuallyAsync,
-  paramLiftFns: [],
-  resultLowerFns: [
-  _lowerFlatOption({
-    caseMetas: [
-    [ 'none', null, 0, 0, 0 ],
-    [ 'some', _lowerFlatOwn({
-      componentIdx: 0,
-      tableIdx: 5,
-      lowerFn: 
-      function lowerImportedOwnedHost_TerminalOutput(obj) {
-        if (!(obj instanceof TerminalOutput)) {
-          throw new TypeError('Resource error: Not a valid \"TerminalOutput\" resource.');
-        }
-        let handle = obj[symbolRscHandle];
-        if (!handle) {
-          const rep = (obj[symbolRscRep] ?? ++captureCnt5) >>> 0;
-          captureTable5.set(rep, obj);
-          handle = rscTableCreateOwn(handleTable5, rep);
-        }
-        return handle;
-      }
-      ,
-    }), 4, 4, 1],
-    ],
-    variantSize32: 8,
-    variantAlign32: 4,
-    variantPayloadOffset32: 4,
-    variantFlatCount: 2,
-    payloadMaybeNull: false,
-  })
-  ],
-  hasResultPointer: true,
-  funcTypeIsAsync: false,
-  getCallbackFn: () => null,
-  getPostReturnFn: () => null,
-  isCancellable: false,
-  memoryIdx: 0,
-  stringEncoding: 'utf8',
-  getMemoryFn: () => memory0,
-  getReallocFn: undefined,
-  importFn: _trampoline20,
-},
-);
-let trampoline21 = _lowerImportBackwardsCompat.bind(
-null,
-{
-  trampolineIdx: 21,
-  componentIdx: 0,
-  isAsync: false,
-  isManualAsync: _trampoline21.manuallyAsync,
-  paramLiftFns: [],
-  resultLowerFns: [
-  _lowerFlatOption({
-    caseMetas: [
-    [ 'none', null, 0, 0, 0 ],
-    [ 'some', _lowerFlatOwn({
-      componentIdx: 0,
-      tableIdx: 5,
-      lowerFn: 
-      function lowerImportedOwnedHost_TerminalOutput(obj) {
-        if (!(obj instanceof TerminalOutput)) {
-          throw new TypeError('Resource error: Not a valid \"TerminalOutput\" resource.');
-        }
-        let handle = obj[symbolRscHandle];
-        if (!handle) {
-          const rep = (obj[symbolRscRep] ?? ++captureCnt5) >>> 0;
-          captureTable5.set(rep, obj);
-          handle = rscTableCreateOwn(handleTable5, rep);
-        }
-        return handle;
-      }
-      ,
-    }), 4, 4, 1],
-    ],
-    variantSize32: 8,
-    variantAlign32: 4,
-    variantPayloadOffset32: 4,
-    variantFlatCount: 2,
-    payloadMaybeNull: false,
-  })
-  ],
-  hasResultPointer: true,
-  funcTypeIsAsync: false,
-  getCallbackFn: () => null,
-  getPostReturnFn: () => null,
-  isCancellable: false,
-  memoryIdx: 0,
-  stringEncoding: 'utf8',
-  getMemoryFn: () => memory0,
-  getReallocFn: undefined,
   importFn: _trampoline21,
+},
+);
+let trampoline22 = _lowerImportBackwardsCompat.bind(
+null,
+{
+  trampolineIdx: 22,
+  componentIdx: 0,
+  isAsync: false,
+  isManualAsync: _trampoline22.manuallyAsync,
+  paramLiftFns: [],
+  resultLowerFns: [
+  _lowerFlatOption({
+    caseMetas: [
+    [ 'none', null, 0, 0, 0 ],
+    [ 'some', _lowerFlatOwn({
+      componentIdx: 0,
+      tableIdx: 5,
+      lowerFn: 
+      function lowerImportedOwnedHost_TerminalOutput(obj) {
+        if (!(obj instanceof TerminalOutput)) {
+          throw new TypeError('Resource error: Not a valid \"TerminalOutput\" resource.');
+        }
+        let handle = obj[symbolRscHandle];
+        if (!handle) {
+          const rep = (obj[symbolRscRep] ?? ++captureCnt5) >>> 0;
+          captureTable5.set(rep, obj);
+          handle = rscTableCreateOwn(handleTable5, rep);
+        }
+        return handle;
+      }
+      ,
+    }), 4, 4, 1],
+    ],
+    variantSize32: 8,
+    variantAlign32: 4,
+    variantPayloadOffset32: 4,
+    variantFlatCount: 2,
+    payloadMaybeNull: false,
+  })
+  ],
+  hasResultPointer: true,
+  funcTypeIsAsync: false,
+  getCallbackFn: () => null,
+  getPostReturnFn: () => null,
+  isCancellable: false,
+  memoryIdx: 0,
+  stringEncoding: 'utf8',
+  getMemoryFn: () => memory0,
+  getReallocFn: undefined,
+  importFn: _trampoline22,
+},
+);
+let trampoline23 = _lowerImportBackwardsCompat.bind(
+null,
+{
+  trampolineIdx: 23,
+  componentIdx: 0,
+  isAsync: false,
+  isManualAsync: _trampoline23.manuallyAsync,
+  paramLiftFns: [],
+  resultLowerFns: [
+  _lowerFlatOption({
+    caseMetas: [
+    [ 'none', null, 0, 0, 0 ],
+    [ 'some', _lowerFlatOwn({
+      componentIdx: 0,
+      tableIdx: 5,
+      lowerFn: 
+      function lowerImportedOwnedHost_TerminalOutput(obj) {
+        if (!(obj instanceof TerminalOutput)) {
+          throw new TypeError('Resource error: Not a valid \"TerminalOutput\" resource.');
+        }
+        let handle = obj[symbolRscHandle];
+        if (!handle) {
+          const rep = (obj[symbolRscRep] ?? ++captureCnt5) >>> 0;
+          captureTable5.set(rep, obj);
+          handle = rscTableCreateOwn(handleTable5, rep);
+        }
+        return handle;
+      }
+      ,
+    }), 4, 4, 1],
+    ],
+    variantSize32: 8,
+    variantAlign32: 4,
+    variantPayloadOffset32: 4,
+    variantFlatCount: 2,
+    payloadMaybeNull: false,
+  })
+  ],
+  hasResultPointer: true,
+  funcTypeIsAsync: false,
+  getCallbackFn: () => null,
+  getPostReturnFn: () => null,
+  isCancellable: false,
+  memoryIdx: 0,
+  stringEncoding: 'utf8',
+  getMemoryFn: () => memory0,
+  getReallocFn: undefined,
+  importFn: _trampoline23,
 },
 );
 
@@ -9286,34 +11162,38 @@ const $init = (() => {
   let gen= (function* _initGenerator () {
     const module0 = fetchCompile(new URL('./bindgen.core.wasm', import.meta.url));
     Promise.resolve(module0).catch(() => {});
-    const module1 = base64Compile('AGFzbQEAAAABFwRgAX8AYAN/f38AYAJ/fwBgBH9/f38AAwoJAAECAwIAAAAABAUBcAEJCQcwCgEwAAABMQABATIAAgEzAAMBNAAEATUABQE2AAYBNwAHATgACAgkaW1wb3J0cwEACmkJCQAgAEEAEQAACw0AIAAgASACQQERAQALCwAgACABQQIRAgALDwAgACABIAIgA0EDEQMACwsAIAAgAUEEEQIACwkAIABBBREAAAsJACAAQQYRAAALCQAgAEEHEQAACwkAIABBCBEAAAsALwlwcm9kdWNlcnMBDHByb2Nlc3NlZC1ieQENd2l0LWNvbXBvbmVudAcwLjI0Ni4y');
+    const module1 = base64Compile('AGFzbQEAAAABGwVgAX8AYAN/f38AYAJ/fwBgBH9/f38AYAF/AAMLCgABAgMCAAAAAAQEBQFwAQoKBzQLATAAAAExAAEBMgACATMAAwE0AAQBNQAFATYABgE3AAcBOAAIATkACQgkaW1wb3J0cwEACnMKCQAgAEEAEQAACw0AIAAgASACQQERAQALCwAgACABQQIRAgALDwAgACABIAIgA0EDEQMACwsAIAAgAUEEEQIACwkAIABBBREAAAsJACAAQQYRAAALCQAgAEEHEQAACwkAIABBCBEAAAsJACAAQQkRBAALAC8JcHJvZHVjZXJzAQxwcm9jZXNzZWQtYnkBDXdpdC1jb21wb25lbnQHMC4yNDYuMg');
     Promise.resolve(module1).catch(() => {});
-    const module2 = base64Compile('AGFzbQEAAAABFwRgAX8AYAN/f38AYAJ/fwBgBH9/f38AAj0KAAEwAAAAATEAAQABMgACAAEzAAMAATQAAgABNQAAAAE2AAAAATcAAAABOAAAAAgkaW1wb3J0cwFwAQkJCQ8BAEEACwkAAQIDBAUGBwgALwlwcm9kdWNlcnMBDHByb2Nlc3NlZC1ieQENd2l0LWNvbXBvbmVudAcwLjI0Ni4y');
+    const module2 = base64Compile('AGFzbQEAAAABGwVgAX8AYAN/f38AYAJ/fwBgBH9/f38AYAF/AAJCCwABMAAAAAExAAEAATIAAgABMwADAAE0AAIAATUAAAABNgAAAAE3AAAAATgAAAABOQAEAAgkaW1wb3J0cwFwAQoKCRABAEEACwoAAQIDBAUGBwgJAC8JcHJvZHVjZXJzAQxwcm9jZXNzZWQtYnkBDXdpdC1jb21wb25lbnQHMC4yNDYuMg');
     Promise.resolve(module2).catch(() => {});
     const instanceFlags0 = new WebAssembly.Global({ value: "i32", mutable: true }, 1);
     INSTANCE_FLAGS.set(0, instanceFlags0);
     ({ exports: exports0 } = yield instantiateCore(yield module1));
     ({ exports: exports1 } = yield instantiateCore(yield module0, {
+      "[export]local:bindgen/gamma": {
+        "[resource-drop]context": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline1), true), { _jcoMaySuspend: false }),
+        "[resource-new]context": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline0), true), { _jcoMaySuspend: false }),
+      },
       "wasi:cli/environment@0.2.0": {
         "get-environment": Object.assign(exports0["5"], { _jcoMaySuspend: false }),
       },
       "wasi:cli/exit@0.2.0": {
-        exit: Object.assign(_guardTrap(0, trampoline6, false), { _jcoMaySuspend: false }),
+        exit: Object.assign(_guardTrap(0, trampoline8, false), { _jcoMaySuspend: false }),
       },
       "wasi:cli/stderr@0.2.0": {
-        "get-stderr": Object.assign(_guardTrap(0, trampoline11, false), { _jcoMaySuspend: false }),
+        "get-stderr": Object.assign(_guardTrap(0, trampoline13, false), { _jcoMaySuspend: false }),
       },
       "wasi:cli/stdin@0.2.0": {
-        "get-stdin": Object.assign(_guardTrap(0, trampoline9, false), { _jcoMaySuspend: false }),
+        "get-stdin": Object.assign(_guardTrap(0, trampoline11, false), { _jcoMaySuspend: false }),
       },
       "wasi:cli/stdout@0.2.0": {
-        "get-stdout": Object.assign(_guardTrap(0, trampoline10, false), { _jcoMaySuspend: false }),
+        "get-stdout": Object.assign(_guardTrap(0, trampoline12, false), { _jcoMaySuspend: false }),
       },
       "wasi:cli/terminal-input@0.2.0": {
-        "[resource-drop]terminal-input": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline4), true), { _jcoMaySuspend: false }),
+        "[resource-drop]terminal-input": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline6), true), { _jcoMaySuspend: false }),
       },
       "wasi:cli/terminal-output@0.2.0": {
-        "[resource-drop]terminal-output": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline5), true), { _jcoMaySuspend: false }),
+        "[resource-drop]terminal-output": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline7), true), { _jcoMaySuspend: false }),
       },
       "wasi:cli/terminal-stderr@0.2.0": {
         "get-terminal-stderr": Object.assign(exports0["8"], { _jcoMaySuspend: false }),
@@ -9325,23 +11205,23 @@ const $init = (() => {
         "get-terminal-stdout": Object.assign(exports0["7"], { _jcoMaySuspend: false }),
       },
       "wasi:clocks/monotonic-clock@0.2.0": {
-        "subscribe-duration": Object.assign(_guardTrap(0, trampoline12, false), { _jcoMaySuspend: false }),
+        "subscribe-duration": Object.assign(_guardTrap(0, trampoline14, false), { _jcoMaySuspend: false }),
       },
       "wasi:io/error@0.2.0": {
-        "[resource-drop]error": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline0), true), { _jcoMaySuspend: false }),
+        "[resource-drop]error": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline2), true), { _jcoMaySuspend: false }),
       },
       "wasi:io/poll@0.2.0": {
-        "[method]pollable.block": Object.assign(_guardTrap(0, trampoline7, false), { _jcoMaySuspend: false }),
-        "[resource-drop]pollable": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline1), true), { _jcoMaySuspend: false }),
+        "[method]pollable.block": Object.assign(_guardTrap(0, trampoline9, false), { _jcoMaySuspend: false }),
+        "[resource-drop]pollable": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline3), true), { _jcoMaySuspend: false }),
         poll: Object.assign(exports0["1"], { _jcoMaySuspend: false }),
       },
       "wasi:io/streams@0.2.0": {
         "[method]output-stream.blocking-flush": Object.assign(exports0["4"], { _jcoMaySuspend: false }),
         "[method]output-stream.check-write": Object.assign(exports0["2"], { _jcoMaySuspend: false }),
-        "[method]output-stream.subscribe": Object.assign(_guardTrap(0, trampoline8, false), { _jcoMaySuspend: false }),
+        "[method]output-stream.subscribe": Object.assign(_guardTrap(0, trampoline10, false), { _jcoMaySuspend: false }),
         "[method]output-stream.write": Object.assign(exports0["3"], { _jcoMaySuspend: false }),
-        "[resource-drop]input-stream": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline2), true), { _jcoMaySuspend: false }),
-        "[resource-drop]output-stream": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline3), true), { _jcoMaySuspend: false }),
+        "[resource-drop]input-stream": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline4), true), { _jcoMaySuspend: false }),
+        "[resource-drop]output-stream": Object.assign(_guardTrap(0, _guardMayLeave(0, trampoline5), true), { _jcoMaySuspend: false }),
       },
       "wasi:random/insecure-seed@0.2.9": {
         "insecure-seed": Object.assign(exports0["0"], { _jcoMaySuspend: false }),
@@ -9360,15 +11240,16 @@ const $init = (() => {
     ({ exports: exports2 } = yield instantiateCore(yield module2, {
       "": {
         $imports: exports0.$imports,
-        "0": Object.assign(_guardTrap(0, trampoline13, false), { _jcoMaySuspend: false }),
-        "1": Object.assign(_guardTrap(0, trampoline14, false), { _jcoMaySuspend: false }),
-        "2": Object.assign(_guardTrap(0, trampoline15, false), { _jcoMaySuspend: false }),
-        "3": Object.assign(_guardTrap(0, trampoline16, false), { _jcoMaySuspend: false }),
-        "4": Object.assign(_guardTrap(0, trampoline17, false), { _jcoMaySuspend: false }),
-        "5": Object.assign(_guardTrap(0, trampoline18, false), { _jcoMaySuspend: false }),
-        "6": Object.assign(_guardTrap(0, trampoline19, false), { _jcoMaySuspend: false }),
-        "7": Object.assign(_guardTrap(0, trampoline20, false), { _jcoMaySuspend: false }),
-        "8": Object.assign(_guardTrap(0, trampoline21, false), { _jcoMaySuspend: false }),
+        "0": Object.assign(_guardTrap(0, trampoline15, false), { _jcoMaySuspend: false }),
+        "1": Object.assign(_guardTrap(0, trampoline16, false), { _jcoMaySuspend: false }),
+        "2": Object.assign(_guardTrap(0, trampoline17, false), { _jcoMaySuspend: false }),
+        "3": Object.assign(_guardTrap(0, trampoline18, false), { _jcoMaySuspend: false }),
+        "4": Object.assign(_guardTrap(0, trampoline19, false), { _jcoMaySuspend: false }),
+        "5": Object.assign(_guardTrap(0, trampoline20, false), { _jcoMaySuspend: false }),
+        "6": Object.assign(_guardTrap(0, trampoline21, false), { _jcoMaySuspend: false }),
+        "7": Object.assign(_guardTrap(0, trampoline22, false), { _jcoMaySuspend: false }),
+        "8": Object.assign(_guardTrap(0, trampoline23, false), { _jcoMaySuspend: false }),
+        "9": Object.assign(exports1["local:bindgen/gamma#[dtor]context"], { _jcoMaySuspend: false }),
       },
     }));
     postReturn0 = exports1["cabi_post_generate-ast"];
@@ -9395,10 +11276,52 @@ const $init = (() => {
       postReturn2Async = exports1["cabi_post_local:bindgen/wave#parse"];
     }
     
+    postReturn3 = exports1["cabi_post_local:bindgen/gamma#[method]context.elab"];
+    
+    try {
+      postReturn3Async = WebAssembly.promising(exports1["cabi_post_local:bindgen/gamma#[method]context.elab"]);
+    } catch(err) {
+      postReturn3Async = exports1["cabi_post_local:bindgen/gamma#[method]context.elab"];
+    }
+    
+    postReturn4 = exports1["cabi_post_local:bindgen/gamma#[method]context.take"];
+    
+    try {
+      postReturn4Async = WebAssembly.promising(exports1["cabi_post_local:bindgen/gamma#[method]context.take"]);
+    } catch(err) {
+      postReturn4Async = exports1["cabi_post_local:bindgen/gamma#[method]context.take"];
+    }
+    
+    postReturn5 = exports1["cabi_post_local:bindgen/gamma#[method]context.choices"];
+    
+    try {
+      postReturn5Async = WebAssembly.promising(exports1["cabi_post_local:bindgen/gamma#[method]context.choices"]);
+    } catch(err) {
+      postReturn5Async = exports1["cabi_post_local:bindgen/gamma#[method]context.choices"];
+    }
+    
+    postReturn6 = exports1["cabi_post_local:bindgen/gamma#[method]context.bindings"];
+    
+    try {
+      postReturn6Async = WebAssembly.promising(exports1["cabi_post_local:bindgen/gamma#[method]context.bindings"]);
+    } catch(err) {
+      postReturn6Async = exports1["cabi_post_local:bindgen/gamma#[method]context.bindings"];
+    }
+    
     exports1GenerateAst = exports1["generate-ast"];
     exports1Demangle = exports1.demangle;
     waveFormat = exports1["local:bindgen/wave#format"];
     waveParse = exports1["local:bindgen/wave#parse"];
+    gammaConstructorContext = exports1["local:bindgen/gamma#[constructor]context"];
+    gammaMethodContextRelate = exports1["local:bindgen/gamma#[method]context.relate"];
+    gammaMethodContextElab = exports1["local:bindgen/gamma#[method]context.elab"];
+    gammaMethodContextBind = exports1["local:bindgen/gamma#[method]context.bind"];
+    gammaMethodContextTake = exports1["local:bindgen/gamma#[method]context.take"];
+    gammaMethodContextEndScope = exports1["local:bindgen/gamma#[method]context.end-scope"];
+    gammaMethodContextLabelOf = exports1["local:bindgen/gamma#[method]context.label-of"];
+    gammaMethodContextChoices = exports1["local:bindgen/gamma#[method]context.choices"];
+    gammaMethodContextBindings = exports1["local:bindgen/gamma#[method]context.bindings"];
+    gammaRuleOf = exports1["local:bindgen/gamma#rule-of"];
   })();
   let promise, resolve, reject;
   function normalizeInstantiationError(e) {
@@ -9435,13 +11358,18 @@ const $init = (() => {
 })();
 
 await $init;
+const gamma = {
+  Context: Context,
+  ruleOf: ruleOf,
+  
+};
 const wave = {
   format: format,
   parse: parse,
   
 };
 
-export { wave, demangle, generateAst, wave as "local:bindgen/wave",  }
+export { gamma, wave, demangle, generateAst, gamma as "local:bindgen/gamma", wave as "local:bindgen/wave",  }
 export const _util = {
   
 }

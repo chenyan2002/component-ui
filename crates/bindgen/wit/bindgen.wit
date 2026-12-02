@@ -67,9 +67,70 @@ interface wave {
   parse: func(ty: list<type-node>, text: string) -> result<list<value-node>, string>;
 }
 
+// Γ, proxy-component's context of linear label bindings (its crates/gamma, and docs/gamma.md
+// here): it binds the labels of a run's handle values to resources, and applies the rules of
+// resources crossing between the guest and the host. Handle values are WAVE handle labels
+// without the `#`: `L` for an own handle, `borrow-L` for a borrow. Errors are the rules'
+// messages, e.g. `#c is lent; it can't be moved or dropped`.
+interface gamma {
+  // Whose resource it is: `host` for a type in an interface the guest imports, `guest` for one
+  // in an interface it exports.
+  enum owner { host, guest }
+  // τ: a resource type of the guest's world, e.g. { host, "test:host/types@0.1.0.counter" }.
+  record resource-type { owner: owner, name: string }
+  // The side that sends a value: the guest for import arguments, export results and its drops,
+  // the host for import results, export arguments and its drops.
+  enum sender { host, guest }
+  enum rule { bind, lend, move, %borrow }
+  // A label for a resource still to be made: Bind (scoped = false) or Lend (scoped = true).
+  record pending { label: string, scoped: bool }
+  // What Elab makes of an occurrence the host sends.
+  variant elaborated {
+    // Bind or Lend: the label is free. The caller makes the resource, then `bind`s it.
+    new(pending),
+    // Move or Borrow: the identity bound to the label, which Move unbound.
+    existing(u32),
+  }
+  // L : τ = id, or L : &τ = id when `scoped`: lent by the host for the current export call.
+  record binding { label: string, ty: resource-type, id: u32, scoped: bool }
+
+  // The rule for an occurrence of τ, own or a borrow, that `sender` sends. Γ isn't involved:
+  // callers ask it to know which of `choices` to offer, e.g. not a fresh label on each render.
+  rule-of: func(ty: resource-type, is-borrow: bool, sender: sender) -> result<rule, string>;
+
+  // The bindings of one run: one per component instance.
+  resource context {
+    constructor();
+    // Check (`expected` = the recorded handle value) or Synth (none) of an occurrence that
+    // `sender` sends: the resource `id` of τ, own or a borrow. Applies its rule, and returns the
+    // occurrence's handle value. Synth takes a fresh label for Bind and Lend, and the
+    // resource's own for Move and Borrow.
+    relate: func(ty: resource-type, id: u32, is-borrow: bool, sender: sender, expected: option<string>) -> result<string, string>;
+    // Elab of an occurrence the host sends under the handle value `handle`, recorded or
+    // chosen.
+    elab: func(handle: string, ty: resource-type, is-borrow: bool) -> result<elaborated, string>;
+    // Bind or Lend, once Elab's `new` resource is made.
+    bind: func(label: string, ty: resource-type, id: u32, scoped: bool) -> result<_, string>;
+    // The host's drop of the own handle value `handle`, which must be the guest's resource:
+    // removes L : τ = id and returns τ and id.
+    take: func(handle: string) -> result<tuple<resource-type, u32>, string>;
+    // Ends the current export call: removes its lent bindings.
+    end-scope: func();
+    // The label bound to (τ, id), lent or not.
+    label-of: func(ty: resource-type, id: u32) -> option<string>;
+    // The handle values the host may send for an occurrence of τ: one fresh label for Bind and
+    // Lend, which takes a number of the counter, and for Move and Borrow the labels bound, not
+    // lent, at τ, except those in `used`.
+    choices: func(ty: resource-type, is-borrow: bool, used: list<string>) -> list<string>;
+    // The bindings, lent ones included, in label order.
+    bindings: func() -> list<binding>;
+  }
+}
+
 world bindgen {
   export generate-ast: func(component: list<u8>) -> result<string, string>;
   export wave;
+  export gamma;
   // The source-level name of a compiled function's symbol, e.g. `core::fmt::write` for Rust's
   // `_ZN4core3fmt5write17h…E`, or `foo::bar(int)` for C++'s `_ZN3foo3barEi`; none for another.
   export demangle: func(symbol: string) -> option<string>;

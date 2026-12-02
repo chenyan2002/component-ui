@@ -15,6 +15,7 @@ export type * as WasiIoPoll029 from './interfaces/wasi-io-poll.js'; // import wa
 export type * as WasiIoStreams029 from './interfaces/wasi-io-streams.js'; // import wasi:io/streams@0.2.9
 export type * as WasiRandomInsecureSeed029 from './interfaces/wasi-random-insecure-seed.js'; // import wasi:random/insecure-seed@0.2.9
 export * as wave from './interfaces/local-bindgen-wave.js'; // export local:bindgen/wave
+export * as gamma from './interfaces/local-bindgen-gamma.js'; // export local:bindgen/gamma
 export function generateAst(component: Uint8Array): string;
 export function demangle(symbol: string): string | undefined;
 export type Option<T> = { tag: 'none' } | { tag: 'some', val: T };
