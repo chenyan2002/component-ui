@@ -102,7 +102,7 @@ export class ComponentInstance {
   public instancesFor(types: WIT.Type[], giver: Giver): string[] {
     return resourcesOf(types).flatMap((resource) => {
       const choices = this.choices(resource, giver);
-      return choices.length === 0 ? [] : [listInstances(resource, choices, this.canMock(resource))];
+      return choices.length === 0 ? [] : [listInstances(this.registry, resource, choices, this.canMock(resource))];
     });
   }
 

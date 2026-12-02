@@ -40,7 +40,11 @@ test('owned arguments are moved and returned resources get fresh labels', async 
   await expect(page.locator('resource-table tr.resource-row')).toHaveCount(2);
   await expect(row(page, 'x-1').locator('wa-tag')).toHaveText('moved');
   await expect(fate(row(page, 'x-1'))).toHaveText('→ moved into exports/x.add(#x-1, 1)');
-  await expect(row(page, 'x-2').locator('wa-tag')).toHaveText('live');
+  // A guest resource the UI holds is bound in Γ; its type says whose it is.
+  await expect(row(page, 'x-2').locator('wa-tag')).toHaveText('bound');
+  await expect(row(page, 'x-2').locator('.instance-holders')).toHaveText('held by you');
+  await expect(row(page, 'x-2').locator('.instance-type')).toHaveText('x · guest');
+  await expect(row(page, 'x-2').locator('.instance-type')).toHaveAttribute('title', /^guest's exports\.x · identity \d+$/);
   await expect(row(page, 'x-2').locator(':scope > td.history > .instance-origin')).toHaveText('exports/x.add(#x-1, 1)');
 
   // Methods take the instance as `self`.
@@ -96,7 +100,7 @@ test('borrowed arguments stay live, and Drop runs the destructor', async ({ page
   await expect(row(page, 'z-1')).toHaveCount(0);
 });
 
-test('labels are numbered across resources, and Clear freed removes freed rows', async ({ page }) => {
+test('labels are numbered across resources, and Clear ended removes ended rows', async ({ page }) => {
   await construct(page, 'x', '5');
   await row(page, 'x-1').locator('wa-button', { hasText: 'Drop' }).click();
   await expectCall(page, 'drop #x-1', 'ok', 'dropped');
@@ -127,8 +131,8 @@ test('labels are numbered across resources, and Clear freed removes freed rows',
 
   await construct(page, 'z', '3');
   await row(page, 'z-3').locator('wa-button', { hasText: 'Drop' }).click();
-  await expect(page.locator('resource-table .panel-title')).toContainText('1 live · 2 freed');
-  await page.locator('resource-table wa-button', { hasText: 'Clear freed' }).click();
+  await expect(page.locator('resource-table .panel-title')).toContainText('1 bound · 2 ended');
+  await page.locator('resource-table wa-button', { hasText: 'Clear ended' }).click();
   await expect(page.locator('resource-table tr.resource-row')).toHaveCount(1);
   await expect(row(page, 'z-2')).toBeVisible();
 });

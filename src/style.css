@@ -690,6 +690,7 @@ button.instance-id {
   font-size: var(--wa-font-size-xs);
   color: var(--wa-color-text-quiet);
 }
+.instance-event,
 .instance-fate {
   color: var(--wa-color-text-quiet);
   font-family: var(--wa-font-family-code);

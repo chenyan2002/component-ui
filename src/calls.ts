@@ -178,7 +178,7 @@ async function run(
   try {
     // The arguments cross into the guest as the call starts, before it can use them.
     try {
-      registry.sent(handles, fate);
+      registry.sent(handles, record.label);
     } catch (err) {
       entry.error(err);
       return check.trapped();

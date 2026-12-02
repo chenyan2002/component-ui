@@ -383,7 +383,7 @@ test('imports the guest can\'t wait in, as it is instantiated or in a destructor
 test('instances an answer or an argument could use are listed', () => {
   const owned = cli('call', RESOURCE, 'new exports/x(5)', 'exports.consume(#x-2)');
   assert.equal(owned.code, 1);
-  assert.match(owned.err, /instances of x: #x-1 \(from new exports\/x\(5\)\)/);
+  assert.match(owned.err, /instances of x: #x-1 \(from new exports\/x\(5\); held by you\)/);
 });
 
 test('--no-wasi-shim answers WASI like any other import, and records it', () => {

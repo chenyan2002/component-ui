@@ -3,7 +3,7 @@ import type { CallRecord } from './call-record';
 import type { HostCode } from './import-observer';
 import { draftErrors } from './draft';
 import { errorText, ImportPrompt } from './log';
-import { describeInstance, Instance } from './resources';
+import { describeInstance, Instance, ResourceRegistry } from './resources';
 import { parseWave } from './wave';
 
 // Answering the mocked imports, as the CLI does from its answers file, and both the CLI and
@@ -36,8 +36,10 @@ export const RESTART = 'The guest\'s calls changed here, e.g. after an earlier a
 
 // The instances of a resource, e.g. `instances of x: #x-1 (from new exports/x(5))`, up to `max` of
 // them, each described as in the UI's instance picker; `mock` when a new label is a new mock.
-export function listInstances(resource: WIT.ResourceClass, instances: Instance[], mock: boolean, max = Infinity): string {
-  const listed = instances.slice(0, max).map(describeInstance);
+export function listInstances(
+  registry: ResourceRegistry, resource: WIT.ResourceClass, instances: Instance[], mock: boolean, max = Infinity,
+): string {
+  const listed = instances.slice(0, max).map((instance) => describeInstance(registry, instance));
   const more = instances.length > max ? [`and ${instances.length - max} more`] : [];
   return `instances of ${resource.witName}: ${[...listed, ...more].join(', ')}${mock ? ', or a new label for a new mock' : ''}`;
 }

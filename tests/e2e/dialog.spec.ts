@@ -108,7 +108,7 @@ test('a partial stub only mocks what it leaves out', async ({ page }) => {
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('20'));
   // `Y.add` is implemented, so it isn't mocked; its result is a real `Y`.
   await answerImport(page, 'imports/y.get-a(#borrow-y-2)', s32('30'));
-  await expect(row(page, 'y-2').locator('.instance-type')).toHaveText('y');
+  await expect(row(page, 'y-2').locator('.instance-type')).toHaveText('y · host');
 });
 
 test('Trap fails the import, and with it the call', async ({ page }) => {
@@ -183,7 +183,7 @@ test('mock host resources stand in for the arguments a host would create', async
   await expect(set.locator('.log-output pre')).toHaveText('HTTP 200\ncontent-length: 30\n\nHello, wasi:http/proxy world!\n');
   await expect(row(page, 'incoming-request-1').locator('.instance-type')).toHaveText('incoming-request · mock');
   await expect(row(page, 'response-outparam-2').locator('wa-tag')).toHaveText('moved');
-  await expect(row(page, 'outgoing-response-7').locator('.instance-type')).toHaveText('outgoing-response');
+  await expect(row(page, 'outgoing-response-7').locator('.instance-type')).toHaveText('outgoing-response · host');
 });
 
 test('Save writes the console as an answers file the CLI replays', async ({ page }) => {

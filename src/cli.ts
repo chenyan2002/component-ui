@@ -265,7 +265,7 @@ function stopHint(driver: Driver, stopped: Stopped, hole: string | undefined): s
   }));
   const instances = [...given].flatMap((id) => {
     const instance = driver.registry.instance(id);
-    return instance ? [describeInstance(instance)] : [];
+    return instance ? [describeInstance(driver.registry, instance)] : [];
   });
   const origins = instances.length > 0 ? [`  the call takes ${instances.join(', ')}`] : [];
   return [
