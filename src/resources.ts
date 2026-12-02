@@ -75,6 +75,10 @@ export class ResourceRegistry extends EventTarget {
   // The labels answers files give new host objects, e.g. `#y-3` for a new mock, or the label a
   // replay gives the shim's stream, which Γ binds as they cross.
   private readonly names = new WeakMap<object, string>();
+  // The labels instances have had, which `fresh` doesn't give again. Γ counts past those it binds,
+  // but not those of host objects the UI holds that never crossed, e.g. a direct host call's,
+  // which a replay names as its file says.
+  private readonly given = new Set<string>();
   // The object whose destructor `drop` is running, which isn't the guest dropping it.
   private dropping?: object;
 
@@ -106,29 +110,36 @@ export class ResourceRegistry extends EventTarget {
   }
 
   // Applies Γ's rule to a handle on `obj` that `sender` sends, own or a borrow, and returns its
-  // instance, made with `origin` if it is new. Bind and Lend take the label the object was
-  // named, which must be free; or keep the instance's label while Γ hasn't bound it, e.g. a
-  // host object that comes back to the guest; or take a fresh one. Throws if the rule's
-  // premises don't hold, e.g. an instance that already moved.
-  private relate(resource: WIT.ResourceClass, obj: object, borrow: boolean, sender: Sender, origin: string): Instance {
+  // instance, made with `origin` if it is new. With `expected`, the label an answers file has
+  // for it, this is Check: Bind takes that label, and Move requires it. Otherwise Bind and Lend
+  // take the label the object was named, which must be free; or keep the instance's label while
+  // Γ hasn't bound it, e.g. a host object that comes back to the guest; or take a fresh one.
+  // Throws if the rule's premises don't hold, e.g. an instance that already moved.
+  private relate(
+    resource: WIT.ResourceClass, obj: object, borrow: boolean, sender: Sender, origin: string, expected?: string,
+  ): Instance {
     const ty = this.ty(resource);
     const identity = this.identity(obj);
     let instance = this.byObj.get(obj);
     const rule = gamma.ruleOf(ty, borrow, sender);
     const prefix = borrow ? 'borrow-' : '';
+    const binds = rule === 'bind' || rule === 'lend';
     let handle: string | undefined;
     const named = this.names.get(obj);
-    if (named !== undefined && (rule === 'bind' || rule === 'lend')) {
+    if (expected !== undefined) {
+      handle = this.gamma.relate(ty, identity, borrow, sender, `${prefix}${expected}`);
+    } else if (named !== undefined && binds) {
       this.names.delete(obj);
       handle = this.gamma.relate(ty, identity, borrow, sender, `${prefix}${named}`);
-    } else if (instance && (rule === 'bind' || rule === 'lend')) {
+    } else if (instance && binds) {
       try {
         handle = this.gamma.relate(ty, identity, borrow, sender, `${prefix}${instance.id}`);
       } catch {
         // The label is bound, e.g. as the guest already holds a handle on the object.
       }
     }
-    handle ??= this.gamma.relate(ty, identity, borrow, sender, undefined);
+    // A fresh label is the registry's, which no instance has had (see `fresh`).
+    handle ??= this.gamma.relate(ty, identity, borrow, sender, binds ? `${prefix}${this.fresh(resource)}` : undefined);
     instance ??= this.create(resource, obj, origin, handle.replace(/^borrow-/, ''), identity, false);
     return instance;
   }
@@ -146,18 +157,23 @@ export class ResourceRegistry extends EventTarget {
   }
 
   // An export returned `owned` to the UI, or threw them in an `err`: the guest's resources are
-  // new instances, and host objects are the UI's now.
-  public returned(owned: Array<[WIT.ResourceClass, object]>, origin: string) {
-    for (const [resource, obj] of owned) {
+  // new instances, and host objects are the UI's now. With `labels`, those an answers file has
+  // for them, in order, Γ checks them (see `relate`).
+  public returned(owned: Array<[WIT.ResourceClass, object]>, origin: string, labels?: string[]) {
+    owned.forEach(([resource, obj], i) => {
+      const expected = labels?.[i];
       if (this.imported.has(resource) && !this.byObj.has(obj)) {
         // A host object the guest got where the registry didn't see it.
+        if (expected !== undefined) {
+          this.name(obj, expected);
+        }
         this.hold(resource, obj, origin);
-        continue;
+        return;
       }
-      const instance = this.relate(resource, obj, false, 'guest', origin);
+      const instance = this.relate(resource, obj, false, 'guest', origin, expected);
       instance.ui = instance.host;
       this.update(instance);
-    }
+    });
   }
 
   // The guest called an import with `owned` among its arguments, which it gives up.
@@ -229,6 +245,7 @@ export class ResourceRegistry extends EventTarget {
     const instance: Instance = { id, resource, obj, host, identity, state: 'live', origin, ui, guest: 0, version: 0 };
     this.instances.push(instance);
     this.byId.set(id, instance);
+    this.given.add(id);
     this.byObj.set(obj, instance);
     this.byIdentity.set(identity, instance);
     if (host) {
@@ -280,11 +297,17 @@ export class ResourceRegistry extends EventTarget {
     return gamma.ruleOf(this.ty(resource), borrow, 'host');
   }
 
-  // A label Γ has never given, e.g. `y-5`, for a new host object. Takes the number.
+  // A label neither Γ nor an instance has had, e.g. `y-5`, for a new resource. Takes the number.
   public fresh(resource: WIT.ResourceClass): string {
-    // A host object the host sends is a Bind, whose only choice is a fresh label.
-    const [label] = this.gamma.choices(this.ty(resource), false, []);
-    return label;
+    // A host object the host sends is a Bind, whose only choice is a fresh label; Γ names it
+    // by the type's name alone, whoever's it is.
+    const ty: ResourceType = { owner: 'host', name: this.ty(resource).name };
+    for (;;) {
+      const [label] = this.gamma.choices(ty, false, []);
+      if (!this.given.has(label)) {
+        return label;
+      }
+    }
   }
 
   // Names a new host object with the label an answers file gave it, e.g. a mock's, which Γ
@@ -534,6 +557,13 @@ function resultTypes(func: WIT.FuncClass): { ok?: WIT.Type; err?: WIT.Type } | u
 }
 
 // The type of the JS value a call returns.
+// The type of an owned handle of the resource, e.g. what its constructor returns.
+export function ownedType(resource: WIT.ResourceClass): WIT.OwnedClass {
+  const rec = WIT.Rec();
+  rec.fill(resource);
+  return WIT.Owned(rec);
+}
+
 export function returnedType(func: WIT.FuncClass): WIT.Type | undefined {
   const result = resultTypes(func);
   return result ? result.ok : func._ret[0];

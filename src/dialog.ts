@@ -1,5 +1,6 @@
 import * as WIT from './wit';
 import { CallRecord, Callee, describeCall, unversioned } from './call-record';
+import type { Answer } from './answering';
 import { ImportLog } from './log';
 import { initDraft, INVALID, MockFactory, parseDraft, randomize } from './draft';
 import { byImportName, ImportObserver, isMocked, markMocked, ownFunc } from './import-observer';
@@ -7,6 +8,10 @@ import { stubMissingImports } from './loader';
 import { argHandles, dispose, involvesResources, ResourceRegistry, thrownType } from './resources';
 import { formatHandle, formatValue } from './wave';
 import { sentResponse } from './wasi-http';
+
+// How a mock the guest constructs is answered: with the label it takes, and the answer that gave
+// it, if any; by trapping the guest, as the answer says; or not at all, as the run stopped.
+export type Constructed = { label: string; by?: Answer } | { trap: Answer } | { stop: string };
 
 // Marks mock instances, which have no host implementation behind them.
 export const MOCK = Symbol('mock');
@@ -42,6 +47,8 @@ export class ImportDialogs implements MockFactory {
   private readonly mockSubclasses = new Map<WIT.ResourceClass, Function>();
   // The host effects still to show, e.g. an HTTP response that is still being read.
   private readonly effects = new Set<Promise<void>>();
+  // Answers the guest constructing a mock; without, the mock takes a fresh label.
+  public constructs?: (record: CallRecord, func: WIT.FuncClass, resource: WIT.ResourceClass) => Constructed;
 
   constructor(
     private readonly registry: ResourceRegistry,
@@ -158,8 +165,8 @@ export class ImportDialogs implements MockFactory {
       cls = class extends MockResource {
         constructor(...args: any[]) {
           super();
-          const ctor = ownFunc(resource._fields, 'constructor');
-          dialogs.constructed(this, resource, dialogs.describe({ callKind: 'constructor', resource }, ctor, 'constructor', args));
+          const ctor = ownFunc(resource._fields, 'constructor')!;
+          dialogs.constructed(this, resource, ctor, dialogs.describe({ callKind: 'constructor', resource }, ctor, 'constructor', args));
         }
       };
       define(cls, 'name', resource._name);
@@ -184,10 +191,26 @@ export class ImportDialogs implements MockFactory {
     return cls;
   }
 
-  // Logs the guest constructing a mock, which needs no answer. The host wrapper registers the
-  // instance once the constructor returns, so its id is known a microtask later.
-  private constructed(obj: object, resource: WIT.ResourceClass, call: CallRecord) {
+  // Logs the guest constructing a mock, whose answer is the label it takes, e.g. an answers
+  // file's. The host wrapper registers the instance once the constructor returns, under that
+  // label, so it shows a microtask later. Throws to trap the guest, as the answer says, or where
+  // the run stopped: the guest can't wait in a constructor.
+  private constructed(obj: object, resource: WIT.ResourceClass, func: WIT.FuncClass, call: CallRecord) {
     const line = this.log(call);
+    const answer = this.constructs?.(call, func, resource) ?? { label: this.registry.fresh(resource) };
+    if ('stop' in answer) {
+      const err = new WebAssembly.RuntimeError(answer.stop);
+      line.error(err);
+      throw err;
+    }
+    if ('trap' in answer) {
+      const err = new WebAssembly.RuntimeError(`Trapped at ${call.label}`);
+      line.answered(true, answer.trap);
+      line.error(err);
+      throw err;
+    }
+    this.registry.name(obj, answer.label);
+    line.answered(false, answer.by);
     queueMicrotask(() => line.result(formatHandle(this.registry, obj, resource)));
   }
 

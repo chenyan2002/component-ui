@@ -34,8 +34,3 @@ cpp_demangle = "0.5.1"
 wasm-wave = { git = "https://github.com/chenyan2002/wasm-tools.git", branch = "extend-wave-2", version = "0.263.0", default-features = false }
 # Γ, the bindings of trace labels to resources, from proxy-component (see docs/gamma.md).
 gamma = { git = "https://github.com/chenyan2002/proxy-component.git" }
-
-# TEMPORARY: proxy-component's working tree, until its `bind` that advances the counter is
-# committed; then remove this.
-[patch."https://github.com/chenyan2002/proxy-component.git"]
-gamma = { path = "../../../proxy-component/crates/gamma" }

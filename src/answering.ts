@@ -1,5 +1,6 @@
 import * as WIT from './wit';
 import type { CallRecord } from './call-record';
+import type { HostCode } from './import-observer';
 import { draftErrors } from './draft';
 import { errorText, ImportPrompt } from './log';
 import { describeInstance, Instance } from './resources';
@@ -27,6 +28,9 @@ export interface Answer {
   pinned?: boolean;
 }
 
+// An answer or a call's result that traps, or failed, as answers files write it.
+export const TRAP = '!trap';
+
 // What a divergence error asks the user to do.
 export const RESTART = 'The guest\'s calls changed here, e.g. after an earlier answer was edited: remove this line and the ones after it, and run again';
 
@@ -48,11 +52,12 @@ export interface AnswerContext {
 // Answers the mocked imports, in the order the guest calls them, with a value of the type
 // `func` returns. Returns undefined when it has no answer, and throws when it can't answer, e.g.
 // as its next answer is for another import.
+// `type` is what the answer is of, if not the function's result, e.g. a constructor's resource.
 export interface AnswerSource {
-  answer(record: CallRecord, func: WIT.FuncClass, context: AnswerContext): Answer | undefined;
-  // For a call the WASI shim answers, which returns a value: the answer recorded of it, if any,
-  // which the guest gets in place of the shim's, as a replay. Throws where the run differs.
-  recorded?(record: CallRecord, func: WIT.FuncClass): Answer | undefined;
+  answer(record: CallRecord, func: WIT.FuncClass, context: AnswerContext, type?: WIT.Type): Answer | undefined;
+  // For a call the host's own code answers, the WASI shim or the user's JavaScript, which returns a
+  // value: the answer recorded of it, if any, as a replay. Throws where the run differs.
+  recorded?(record: CallRecord, func: WIT.FuncClass, code: HostCode): Answer | undefined;
 }
 
 // What the happy path can know of the resources an answer could return.
@@ -123,7 +128,7 @@ export function defaultAnswer(t: WIT.Type, context: AnswerContext, level: Defaul
 // Answers by the happy path alone, at the level `level` gives when the import is called, e.g. the one
 // chosen in the console's settings.
 export function defaultsSource(level: () => DefaultsLevel): AnswerSource {
-  return { answer: (_record, func, context) => defaultAnswer(func._ret[0], context, level()) };
+  return { answer: (_record, func, context, type) => defaultAnswer(type ?? func._ret[0], context, level()) };
 }
 
 // Answers a prompt, or traps the guest, as the answer says; why it couldn't, if the answer isn't a

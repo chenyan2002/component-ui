@@ -1,5 +1,5 @@
 import * as WIT from './wit';
-import { AnswerSource } from './answering';
+import { AnswerSource, TRAP } from './answering';
 import { CallEntry, CallLog } from './call-log';
 import { callTypes } from './call-record';
 import { allCallables, Callable, ExportCallables, exportCallables, heldResources } from './callables';
@@ -29,6 +29,9 @@ export function splitCall(text: string): [string, string] {
   }
   return [text.slice(0, open).trim(), text.trimEnd().slice(open + 1, -1)];
 }
+
+// A call's result isn't the one expected of it, e.g. by an answers file's `> call = result` line.
+export class ResultDiffers extends Error {}
 
 export class Driver {
   // The calls, the imports the guest made during them, and its output, in order.
@@ -84,8 +87,9 @@ export class Driver {
 
   // Runs a call written as the console shows it, e.g. `exports/x.get-a(#borrow-x-1)`, until what
   // it did is all in the log. Returns what stopped it, if an import's answer did; then the guest
-  // stays suspended in the call.
-  public async run(text: string): Promise<Stopped | undefined> {
+  // stays suspended in the call. With `expected`, its result in WAVE or `!trap`, throws
+  // `ResultDiffers` if the call's isn't that, labels included.
+  public async run(text: string, expected?: string): Promise<Stopped | undefined> {
     // Drops an instance, e.g. `drop #x-1`, as the UI's resource table does: only one the UI holds,
     // not one that moved into a call, say, which the log shows already.
     const dropped = /^drop #(\S+)$/.exec(text.trim());
@@ -101,10 +105,14 @@ export class Driver {
       // The guest can't wait in a destructor: an import left without an answer traps it.
       let stop: Stopped | undefined;
       this.stopped = (stopped) => (stop ??= stopped);
+      let failed: boolean;
       try {
-        drop(this.ctx, dropped[1]);
+        failed = drop(this.ctx, dropped[1]);
       } finally {
         this.stopped = undefined;
+      }
+      if (!stop && expected !== undefined && failed !== (expected === TRAP)) {
+        throw new ResultDiffers(failed ? `it failed, rather than drop ${dropped[1]}` : 'it dropped the instance, rather than fail');
       }
       return stop;
     }
@@ -112,12 +120,21 @@ export class Driver {
     const { target, key, func } = this.resolve(callee);
     const args = this.parseArgs(func, target.type === 'func' ? undefined : target.resource, argText);
     const stopped = new Promise<Stopped>((resolve) => (this.stopped = resolve));
-    const done = call(this.ctx, target, key, func, args).then(() => this.instance.settled()).then(() => undefined);
+    let differs: string | undefined;
+    const done = call(this.ctx, target, key, func, args, expected).then((why) => {
+      differs = why;
+      return this.instance.settled();
+    }).then(() => undefined);
+    let stop: Stopped | undefined;
     try {
-      return await Promise.race([done, stopped]);
+      stop = await Promise.race([done, stopped]);
     } finally {
       this.stopped = undefined;
     }
+    if (!stop && differs !== undefined) {
+      throw new ResultDiffers(differs);
+    }
+    return stop;
   }
 
   private resolve(callee: string): Callable {

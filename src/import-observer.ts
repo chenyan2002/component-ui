@@ -2,19 +2,29 @@ import * as WIT from './wit';
 import type { Answer } from './answering';
 import { CallRecord, Callee, describeCall, describeDrop, unversioned } from './call-record';
 import { ImportLog } from './log';
-import { dispose, Instance, involvesResources, ownedHandles, ResourceRegistry, returnedType, thrownType } from './resources';
+import { dispose, Instance, involvesResources, ownedHandles, ownedType, ResourceRegistry, returnedType, thrownType } from './resources';
 import { formatHandle, formatResult, formatThrown } from './wave';
 
 // Who answers an import call the host's own code runs: the user's JavaScript, or the WASI shim.
 // The log records the call as their answer, marked as theirs, so that a replay can answer it.
 export type HostCode = 'javascript' | 'wasi';
 
-// What a replay says of a call the WASI shim answers: that the run differs there, or the answer
-// recorded of it, `by`. With `returns`, the guest gets the recorded value in place of the shim's:
-// it returns it, or throws, e.g. the `err` of a `result`. Without, the guest gets the shim's, e.g.
-// a stream, as a value with handles needs the shim's own objects; the new ones among them take
-// the recorded `labels`, in order.
+// What a replay says of a call the host's own code answers: that the run differs there, or the
+// answer recorded of it, `by`. With `returns`, the guest gets the recorded value in place of the
+// shim's: it returns it, or throws, e.g. the `err` of a `result`. Without, the guest gets the
+// code's, e.g. a stream, as a value with handles needs the code's own objects, or as the user's
+// JavaScript runs again; the new objects among them take the recorded `labels`, in order.
 export type Replayed = 'stop' | { by: Answer; returns?: () => any; labels?: string[] };
+
+// Who answered a call of the host's own code: the code, or for the shim's in a replay, the
+// recorded answer it gave the guest. The user's JavaScript answers even in a replay, which gives
+// its objects their labels; the answer's comments stay.
+function answeredBy(code: HostCode, replayed: Replayed | undefined): Answer {
+  if (replayed === undefined || replayed === 'stop') {
+    return { source: code };
+  }
+  return code === 'javascript' ? { source: code, comments: replayed.by.comments } : replayed.by;
+}
 
 // Hooks are installed on a host object once; they report to the component instance that
 // last received it, in case the host shares an object between instances.
@@ -101,7 +111,9 @@ export class ImportObserver {
   // handles on them, which the component model does without calling an import.
   public log?: (record: CallRecord) => ImportLog;
   // Replays the shim's calls that return a value, from what a run recorded of them.
-  public replay?: (record: CallRecord, func: WIT.FuncClass) => Replayed | undefined;
+  // Replays the calls of the host's own code that return a value, from what a run recorded of
+  // them. `type` is what the call returns, if not the function's result, e.g. a constructor's.
+  public replay?: (record: CallRecord, func: WIT.FuncClass, code: HostCode, type?: WIT.Type) => Replayed | undefined;
 
   constructor(private readonly registry: ResourceRegistry, interfaces: WIT.InterfaceClass[]) {
     // jco may key imports without their version.
@@ -299,12 +311,12 @@ export class ImportObserver {
     }
     const record = describeCall(this.registry, 'import', callee, func, key, args);
     const line = this.log(record);
-    const replayed = code === 'wasi' && func._ret.length > 0 ? this.replay?.(record, func) : undefined;
+    const replayed = func._ret.length > 0 ? this.replay?.(record, func, code) : undefined;
     if (replayed === 'stop') {
       // Where the run differs from the replay, the guest waits, as for an answer.
       return new Promise(() => {});
     }
-    const by: Answer = replayed?.by ?? { source: code };
+    const by = answeredBy(code, replayed);
     // Before the host wrapper relates the handles it returns: the labels they are to get.
     const name = (type: WIT.Type | undefined, value: any) => {
       if (replayed?.labels && type) {
@@ -364,19 +376,39 @@ export class ImportObserver {
     return result;
   }
 
-  // Runs a constructor of the host's own code, logging the call. It needs no answer: a replay
-  // without that code constructs a mock.
+  // Runs a constructor of the host's own code, logging the call with its result as answered by
+  // that code, so that a replay without it constructs a mock under the same label. A replay with
+  // it gives the new object the recorded label.
   private construct(callee: Callee, func: WIT.FuncClass, args: any[], resource: WIT.ResourceClass, invoke: () => object): object {
-    const line = this.internal > 0 ? undefined : this.log?.(describeCall(this.registry, 'import', callee, func, 'constructor', args));
+    if (this.internal > 0 || !this.log) {
+      return invoke();
+    }
+    const record = describeCall(this.registry, 'import', callee, func, 'constructor', args);
+    const line = this.log(record);
+    const code = this.code.get(resource) ?? 'javascript';
+    const replayed = this.replay?.(record, func, code, ownedType(resource));
+    if (replayed === 'stop') {
+      // The guest can't wait in a constructor.
+      const err = new WebAssembly.RuntimeError(`The run differs from the replay at ${record.label}`);
+      line.error(err);
+      throw err;
+    }
+    const by = answeredBy(code, replayed);
     let obj: object;
     try {
       obj = invoke();
     } catch (err) {
-      line?.error(err);
+      line.answered(true, by);
+      line.error(err);
       throw err;
     }
-    // Once the host wrapper has registered the instance, so that it shows by id.
-    queueMicrotask(() => line?.result(formatHandle(this.registry, obj, resource)));
+    const label = replayed?.labels?.[0];
+    if (label !== undefined) {
+      this.registry.name(obj, label);
+    }
+    line.answered(false, by);
+    // Once the host wrapper has registered the instance, so that it shows by label.
+    queueMicrotask(() => line.result(formatHandle(this.registry, obj, resource)));
     return obj;
   }
 

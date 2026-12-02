@@ -49,7 +49,7 @@ npm install && npm run build:cli && npm link
 
    ```
    > exports.test-imports()
-   //! new imports/y(10) = #y-1
+   new imports/y(10) = #y-1
    imports/y.get-a(#borrow-y-1) = ?  // expects s32
    ```
 
@@ -167,19 +167,29 @@ Each label is one resource: `handle(#req, #req)` is an error.
 The user may give you one saved from component-ui's console in the browser (**Save logs**, in its
 settings): it is the same format, so continue it with `--answers` as your own.
 
-- `> call` lines are the calls; the lines after one answer the imports it made, in order.
+- `> call = result` lines are the calls, each with the result it returned, e.g.
+  `> new exports/x(5) = #x-1`, or `= !trap` if it failed, with how in a comment. A rerun checks
+  each call's result against its line, labels included, and stops at the first that differs. If
+  you changed the guest on purpose, remove the `= result` (a line without one isn't checked),
+  or remove that line and the ones after it. A call that hadn't returned when the run stopped
+  has no `= result`; nor does a drop that worked, e.g. `> drop #x-1`. The lines after a call
+  answer the imports it made, in order.
 - `import(args) = value` answers one call: `value` is WAVE of the type the import returns, or
   `!trap` to trap the guest. Without `(args)`, it answers the next call to the import, whatever its
   arguments, which is only for arguments that differ from run to run; it still answers one call.
-- `//! import(args) = value` lines are the imports that needed no answer, e.g. `//! new imports/y(10) = #y-1`
-  or `//! imports/y.set-a(#borrow-y-1, 20)`, and the guest's drops of host instances, e.g.
+- `new imports/y(10) = #y-1` answers the guest constructing a mock: the label the new mock takes.
+  It is required, in order, like any other answer; `--save` writes it, and the happy path picks a
+  fresh label past the end of the file.
+- `//! import(args)` lines are the imports that needed no answer, e.g.
+  `//! imports/y.set-a(#borrow-y-1, 20)`, and the guest's drops of host instances, e.g.
   `//! drop #y-2`, so that the file shows all the guest did with the host.
 - `= ?` is an answer still to give.
 - `import(args) = value  // javascript` and `// wasi` are answers recorded from the code that
   gave them: your `--imports` JavaScript, or the WASI shim.
   - A `// javascript` line answers like any other, so a replay needs no `--imports`, e.g. for a
-    file saved in the browser with imports implemented there. Given `--imports` for a package, a
-    replay skips its lines, and the JavaScript answers again.
+    file saved in the browser with imports implemented there. Given `--imports` again, the
+    JavaScript answers, and the objects it returns take the labels its lines say, so the lines
+    after them still refer to them. Its calls must then be the file's, in order.
   - A `// wasi` line is the shim's answer to a call. A replay runs the shim, and gives the guest
     the recorded answer in place of the shim's, so the run repeats exactly, e.g. the same random
     seed. A value with handles, e.g. `ok(#output-stream-9)`, is the shim's own object, which
@@ -187,8 +197,10 @@ settings): it is the same format, so continue it with `--answers` as your own.
     reacts. A guest whose WASI calls change, e.g. writing other text, stops at the first line
     that no longer matches, as for any other answer.
   - Remove the marker to make a line an answer of your own.
-- `--save` writes each new mock under the label the run gave it, which a replay gives it too, so
-  later lines that use the label still refer to it. Changing an answer's label changes theirs.
+- `--save` writes every label the run gave, in calls' results and in answers, and a replay reads
+  them all from the file, so later lines that use a label still refer to the same instance.
+  Labels are names: rename one everywhere, e.g. `#x-1` to `#first`, and the replay uses it.
+  Changing an answer's label changes theirs.
 - All `//!` lines are written anew by each `--save`, as notes for the reader: those imports, the
   header, and where instances came from that no other line shows. The run doesn't read them.
   Your own `//` comments are kept.

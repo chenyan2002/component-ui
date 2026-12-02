@@ -2,7 +2,15 @@ import * as WIT from './wit';
 import { BoolDraft, CaseDraft, Draft, FieldsDraft, isBytes, ListDraft, OptDraft, TextDraft, toHex } from './draft';
 import { wave } from './obj/bindgen';
 import type { TypeNode, ValueNode } from './obj/interfaces/local-bindgen-wave';
-import { ResourceRegistry, thrownType } from './resources';
+import { thrownType } from './resources';
+
+// What formatting needs of the registry: the label of an object's handle, if it has one.
+export interface Labels {
+  idOf(obj: unknown): string | undefined;
+}
+
+// Writes every handle as `#h`, to compare values but for their labels.
+const MASKED: Labels = { idOf: () => 'h' };
 
 // Reads and writes JS values, as jco represents them, in WAVE, the WebAssembly Value Encoding:
 // https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-wave
@@ -129,7 +137,7 @@ function integer(bits: number, signed: boolean, v: any): number | bigint {
 // Appends the nodes of a JS value of the type, those it contains first, and returns its index.
 // A value that doesn't match the type throws, rather than be converted as jco would.
 class ToValueNodes extends WIT.Visitor<any, number> {
-  constructor(private readonly registry: ResourceRegistry, private readonly nodes: ValueNode[]) {
+  constructor(private readonly registry: Labels, private readonly nodes: ValueNode[]) {
     super();
   }
   public visitType<T>(t: WIT.Type<T>, _v: any): number {
@@ -220,12 +228,12 @@ class ToValueNodes extends WIT.Visitor<any, number> {
 
 // A resource instance by its id, e.g. `#x-1`, or `#borrow-x-1` for a borrow, including a method's
 // receiver; `#<X>` for an object the table doesn't track.
-export function formatHandle(registry: ResourceRegistry, obj: unknown, resource?: WIT.ResourceClass, borrowed = false): string {
+export function formatHandle(registry: Labels, obj: unknown, resource?: WIT.ResourceClass, borrowed = false): string {
   const id = registry.idOf(obj) ?? `<${resource?.witName ?? 'unknown'}>`;
   return `#${borrowed ? 'borrow-' : ''}${id}`;
 }
 
-export function formatValue(registry: ResourceRegistry, t: WIT.Type, value: any): string {
+export function formatValue(registry: Labels, t: WIT.Type, value: any): string {
   if (t instanceof WIT.NullClass) {
     return '_';
   }
@@ -240,7 +248,7 @@ export function formatValue(registry: ResourceRegistry, t: WIT.Type, value: any)
 }
 
 // Formats each call argument, which has the type of the function's parameter.
-export function formatArgList(registry: ResourceRegistry, func: WIT.FuncClass | undefined, args: any[]): string[] {
+export function formatArgList(registry: Labels, func: WIT.FuncClass | undefined, args: any[]): string[] {
   return args.map((arg, i) => {
     const ty = func?._args[i]?.[1];
     return ty ? formatValue(registry, ty, arg) : `${arg}`;
@@ -249,7 +257,7 @@ export function formatArgList(registry: ResourceRegistry, func: WIT.FuncClass | 
 
 // Formats what a call returned: the value of the function's result type, empty if it has none.
 // jco returns the `ok` payload of a `result`, shown as `ok(…)`.
-export function formatResult(registry: ResourceRegistry, func: WIT.FuncClass, value: any): string {
+export function formatResult(registry: Labels, func: WIT.FuncClass, value: any): string {
   const [type] = func._ret;
   if (!type) {
     return '';
@@ -258,7 +266,7 @@ export function formatResult(registry: ResourceRegistry, func: WIT.FuncClass, va
 }
 
 // Formats the `err` payload jco throws for a function returning a `result`.
-export function formatThrown(registry: ResourceRegistry, func: WIT.FuncClass, payload: any): string {
+export function formatThrown(registry: Labels, func: WIT.FuncClass, payload: any): string {
   return formatValue(registry, func._ret[0], { tag: 'err', val: payload });
 }
 
@@ -395,6 +403,26 @@ function literalEnd(text: string, start: number): number {
 export function canonicalWave(t: WIT.Type, text: string): string {
   const nodes = typeNodesOf(t);
   return wave.format(nodes, wave.parse(nodes, text));
+}
+
+// Whether the text is WAVE of the value but for the labels of its handles, which Γ checks
+// apart (see docs/gamma.md).
+export function sameShape(t: WIT.Type, value: any, text: string): boolean {
+  try {
+    return canonicalWave(t, mapHandles(text, () => 'h')) === formatValue(MASKED, t, value);
+  } catch {
+    return false;
+  }
+}
+
+// The labels of the handles in the text, in order.
+export function labelsOf(text: string): string[] {
+  const labels: string[] = [];
+  mapHandles(text, (label) => {
+    labels.push(label);
+    return label;
+  });
+  return labels;
 }
 
 // Reads a value of the type as the draft a user would enter, so that `parseDraft` turns it into

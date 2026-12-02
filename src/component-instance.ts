@@ -5,12 +5,13 @@ import { CallRecord } from './call-record';
 import { CallActivity, ExportsContext } from './calls';
 import { ImportDialogs } from './dialog';
 import { draftErrors, Giver, INVALID, instanceChoices, parseDraft } from './draft';
-import { ImportObserver, Replayed } from './import-observer';
+import { HostCode, ImportObserver, Replayed } from './import-observer';
 import { errorText, ImportLog, ImportPrompt } from './log';
 import { instantiate, LoadedComponent } from './loader';
 import { Platform } from './platform';
-import { Instance, resourcesOf, ResourceRegistry, thrownType } from './resources';
-import { canonicalWave, formatValue, mapHandles, parseWave } from './wave';
+import { Instance, ownedType, resourcesOf, ResourceRegistry, thrownType } from './resources';
+import type { Constructed } from './dialog';
+import { canonicalWave, formatValue, labelsOf, parseWave } from './wave';
 
 // An instance of a component, as the UI and the CLI run it: its resource instances, the host's
 // side of its imports, and the log of what it does. The mocked imports are answered from an
@@ -58,8 +59,9 @@ export class ComponentInstance {
     this.registry.onInstance = (instance) => log.instance(instance);
     this.host = new ImportObserver(this.registry, component.imports);
     this.host.log = (record) => this.logImport(record);
-    this.host.replay = (record, func) => this.replay(record, func);
+    this.host.replay = (record, func, code, type) => this.replay(record, func, code, type);
     this.dialogs = new ImportDialogs(this.registry, this.host, component.imports, (record) => this.logImport(record));
+    this.dialogs.constructs = (record, func, resource) => this.constructs(record, func, resource);
   }
 
   public static async create(platform: Platform, component: LoadedComponent, log: CallLog, options: InstanceOptions): Promise<ComponentInstance> {
@@ -146,35 +148,35 @@ export class ComponentInstance {
     }
   }
 
-  // Replays a call the WASI shim answers from the answer recorded of it, if the source has one:
-  // the guest gets the recorded value, or for a value with handles, the shim's own objects, which
-  // Γ binds to the labels the answer says, e.g. `#output-stream-1`. Where the run differs, it
-  // stops, and the guest waits.
-  private replay(record: CallRecord, func: WIT.FuncClass): Replayed | undefined {
+  // Replays a call the host's own code answers from the answer recorded of it, if the source has
+  // one. The user's JavaScript, which runs again, answers it, but its new objects take the
+  // labels the answer says. For the WASI shim, the guest gets the recorded value, or for a value
+  // with handles, the shim's own objects, which Γ binds to the labels the answer says, e.g.
+  // `#output-stream-1`. Where the run differs, it stops, and the guest waits. `type` is what the
+  // answer is of, if not the function's result, e.g. a constructor's resource.
+  private replay(record: CallRecord, func: WIT.FuncClass, code: HostCode, type = func._ret[0]): Replayed | undefined {
     const stop = (reason: string): Replayed => {
       this.options.stopped?.({ record, func, unanswered: false, reason });
       return 'stop';
     };
     let answer: Answer | undefined;
     try {
-      answer = this.options.answers.recorded?.(record, func);
+      answer = this.options.answers.recorded?.(record, func, code);
     } catch (err) {
       return stop(errorText(err));
     }
     if (!answer) {
       return undefined;
     }
-    const [type] = func._ret;
+    if (code === 'javascript') {
+      return { by: answer, labels: answer.value === undefined ? [] : labelsOf(answer.value) };
+    }
     if (answer.value === undefined) {
       return { by: answer, returns: () => { throw new WebAssembly.RuntimeError(`Trapped at ${record.label}`); } };
     }
     // A value with handles, e.g. `ok(#output-stream-1)`, takes the shim's own objects; others,
     // e.g. the `ok(4096)` of a `result` whose `err` could hold one, are given as recorded.
-    const labels: string[] = [];
-    mapHandles(answer.value, (label) => {
-      labels.push(label);
-      return label;
-    });
+    const labels = labelsOf(answer.value);
     if (labels.length > 0) {
       this.recorded.set(record, { answer, type, func });
       return { by: answer, labels };
@@ -204,6 +206,44 @@ export class ComponentInstance {
         return value.val;
       },
     };
+  }
+
+  // Answers the guest constructing a mock, which can't wait: the label the new mock takes, from
+  // the source's answer, e.g. `new imports/y(10) = #y-2`, or a fresh one. Where the source can't
+  // answer, e.g. as the file has another call there, the run stops, and the guest traps.
+  private constructs(record: CallRecord, func: WIT.FuncClass, resource: WIT.ResourceClass): Constructed {
+    const stop = (reason: string): Constructed => {
+      this.options.stopped?.({ record, func, unanswered: false, reason });
+      return { stop: reason };
+    };
+    const context = { canMock: () => true, fresh: (r: WIT.ResourceClass) => this.registry.fresh(r) };
+    let answer: Answer | undefined;
+    try {
+      answer = this.options.answers.answer(record, func, context, ownedType(resource));
+    } catch (err) {
+      return stop(errorText(err));
+    }
+    if (!answer) {
+      return { label: this.registry.fresh(resource) };
+    }
+    const example = `e.g. #${resource.witName}-1`;
+    if (answer.hole) {
+      return stop(`${answer.source}: the guest can't wait in a constructor; give the new mock's label, ${example}`);
+    }
+    if (answer.value === undefined) {
+      return { trap: answer };
+    }
+    const label = /^#([a-zA-Z0-9-]+)$/.exec(answer.value.trim())?.[1];
+    if (!label) {
+      return stop(`${answer.source}: ${answer.value} is no new ${resource.witName}; a constructor's answer is the new mock's label, ${example}`);
+    }
+    try {
+      this.registry.checkFree(resource, label, false);
+    } catch (err) {
+      return stop(`${answer.source}: ${errorText(err)}`);
+    }
+    // The happy path's answer is the only one there is, so it isn't marked as a default.
+    return { label, by: answer.source === 'default' ? undefined : answer };
   }
 
   // Answers a mocked import, or leaves the guest waiting.

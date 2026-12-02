@@ -8,7 +8,7 @@ import {
 } from './answers';
 import { Answer, DEFAULTS_LEVELS, DefaultsLevel } from './answering';
 import { answeredValue, CallEntry, CallLog, ImportEntry, isOwnCall, StreamEntry } from './call-log';
-import { Driver, Stopped } from './driver';
+import { Driver, ResultDiffers, Stopped } from './driver';
 import { errorText } from './log';
 import { collapsedFrames } from './frames';
 import { JSPI_SUPPORTED, loadComponent } from './loader';
@@ -41,8 +41,10 @@ const USAGE = `Usage:
       or 'iface/res.method(#borrow-res-1)', as the output shows them, with WAVE arguments;
       without calls, those of the answers file, its '> call' lines.
 Options:
-  --answers <file>        The answers file: '> call' lines, and answers to imports in the order
-                          the guest calls them, 'iface.func(args) = <wave>'; repeatable
+  --answers <file>        The answers file: '> call = <result>' lines, whose results a replay
+                          checks, and answers to imports in the order the guest calls them,
+                          'iface.func(args) = <wave>', including a mock's constructor's,
+                          'new iface/res(args) = #label'; repeatable
   --answer <answer>       One answer, after those of --answers; repeatable
   --save <file>           Writes the run as an answers file, which reproduces it; it may be the
                           --answers file. Where the run stopped, it writes the answer as '?'
@@ -51,7 +53,8 @@ Options:
                           to give its arguments; 'none' stops at every mocked import
   --imports <pkg>=<file>  Implements an imported package, e.g. 'docs:adder/add=add.js', in JavaScript.
                           --save records its answers, marked '// javascript', which a replay
-                          uses unless --imports implements the package again
+                          uses; with --imports again, the JavaScript answers, and the objects it
+                          returns take the labels the lines say
   --from <line>           Prints the run from the import that used this answer, e.g.
                           'answers.txt:12' or '12' for the first --answers file; by default,
                           from the last answer used
@@ -63,7 +66,8 @@ Options:
                           Also for inspect and template
 In values, a handle is a label, e.g. '#x-1', or '#borrow-x-1' for a borrow. Where the host passes
 a new host resource, an export's argument or an import's result, a label no live instance has is a
-new mock, e.g. '#y-5' or '#y'; --save writes the labels a run gave them. A list<u8> may be written
+new mock, e.g. '#y-5' or '#y'. --save writes the labels a run gave, which a replay reads, e.g.
+in '> new iface/res(1) = #res-1'. A list<u8> may be written
 b"…": ASCII, with \\xNN for other bytes, e.g. b"cache MISS\\x00".
 Exits with 0 when all calls ran, 2 when an import needs an answer, 3 when a call failed, e.g.
 trapped, and 1 on errors.`;
@@ -309,11 +313,9 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
     importCode[option.slice(0, eq)] = await readFile(option.slice(eq + 1), 'utf8');
   }
   const wasiShim = !values['no-wasi-shim'];
-  // The answers recorded from the JavaScript of --imports, which runs again, answer nothing.
-  const runsAgain = (line: ScriptLine) => line.kind === 'answer' && line.recorded === 'javascript'
-    && Object.keys(importCode).some((pkg) => isOfPackage(line.callee, pkg));
-  const kept = lines.filter((line) => !runsAgain(line));
-  const script = new Script(kept, level, wasiShim);
+  // The answers recorded from the JavaScript of --imports, which runs again, give the labels of
+  // the objects it returns.
+  const script = new Script(lines, level, wasiShim);
   // The calls: those of the command line, or of the file, which must be the same if both have them.
   const fileCalls = script.calls;
   if (argCalls.length > 0 && fileCalls.length > 0 && argCalls.join('\n') !== fileCalls.map((line) => line.call).join('\n')) {
@@ -363,7 +365,23 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
     callLines.push(line);
     ran++;
     const before = driver.lastFailure();
-    stopped = await driver.run(text);
+    try {
+      stopped = await driver.run(text, line?.result);
+    } catch (err) {
+      if (!(err instanceof ResultDiffers)) {
+        throw err;
+      }
+      // A call that failed before it used its answers says so, rather than that it failed.
+      failed = driver.lastFailure() !== before ? driver.lastFailure() : undefined;
+      const unused = script.unused();
+      if (failed && unused) {
+        diverge(new Divergence(unused, 'the guest made no call for this answer'));
+      } else {
+        failed = undefined;
+        diverged = `${line!.source}: ${err.message}. If the guest changed, remove the result from the line, or remove this line and the ones after it, and run again.`;
+      }
+      break;
+    }
     failed = driver.lastFailure() !== before ? driver.lastFailure() : undefined;
     if (stopped) {
       break;
