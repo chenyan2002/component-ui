@@ -60,7 +60,7 @@ npm install && npm run build:cli && npm link
    component-ui call app.wasm --answers run.txt --save run.txt
    ```
 
-   WASI comes from the shim, and the file records its answers, marked `// wasi`. A rerun gives
+   WASI comes from the shim, and the file records its calls and answers. A rerun gives
    the guest those recorded answers in place of the shim's, so it gets the same clocks, random
    numbers and environment; past them, the shim answers WASI as in the first run, and you only
    answer the component's own imports.
@@ -187,19 +187,19 @@ settings): it is the same format, so continue it with `--answers` as your own.
   the guest's drops in order too, so the file is everything the guest did with the host, and a
   guest that drops something else, or earlier or later, stops there.
 - `= ?` is an answer still to give.
-- `import(args) = value  // javascript` and `// wasi` are answers recorded from the code that
-  gave them: your `--imports` JavaScript, or the WASI shim.
-  - A `// javascript` line answers like any other, so a replay needs no `--imports`, e.g. for a
-    file saved in the browser with imports implemented there. Given `--imports` again, the
-    JavaScript answers, and the objects it returns take the labels its lines say, so the lines
+- A line means the same whoever answers the call in the rerun: a mock, your `--imports`
+  JavaScript, or the WASI shim. Every call within the file is checked, whoever answers it, so
+  a file you write yourself needs lines for the shim's calls too; `--save` writes them.
+  - Without `--imports`, a line answers the call as a mock's, so a replay needs no
+    `--imports`, e.g. for a file saved in the browser with imports implemented there. With it,
+    the JavaScript answers, and the objects it returns take the labels its lines say, so the lines
     after them still refer to them. Its calls must then be the file's, in order.
-  - A `// wasi` line is the shim's answer to a call. A replay runs the shim, and gives the guest
-    the recorded answer in place of the shim's, so the run repeats exactly, e.g. the same random
-    seed. A value with handles, e.g. `ok(#output-stream-9)`, is the shim's own object, which
-    takes the label the line says. Edit a value, e.g. a clock reading, to see how the guest
-    reacts. A guest whose WASI calls change, e.g. writing other text, stops at the first line
-    that no longer matches, as for any other answer.
-  - Remove the marker to make a line an answer of your own.
+  - With the shim, which is the default, the shim runs, and the guest gets the line's answer in
+    place of the shim's, so the run repeats exactly, e.g. the same random seed. A value with
+    handles, e.g. `ok(#output-stream-9)`, is the shim's own object, which takes the label the
+    line says. Edit a value, e.g. a clock reading, to see how the guest reacts. A guest whose
+    WASI calls change, e.g. writing other text, stops at the first line that no longer matches,
+    as for any other answer. Without the shim, the lines answer the mocks.
 - `--save` writes every label the run gave, in calls' results and in answers, and a replay reads
   them all from the file, so later lines that use a label still refer to the same instance.
   Labels are names: rename one everywhere, e.g. `#x-1` to `#first`, and the replay uses it.
@@ -208,6 +208,12 @@ settings): it is the same format, so continue it with `--answers` as your own.
   where instances came from that no other line shows. The run doesn't read them; every other
   line is checked.
   Your own `//` comments are kept.
+- `--trace run.jsonl` writes the run as a trace, in JSON Lines, one entry per line:
+  `ExportArgs`/`ExportRet` for a call and its result, `ImportArgs`/`ImportRet` for an import and
+  what it returned (`null` for nothing), and `ExportDrop`/`ImportDrop` for your drops and the
+  guest's. `--answers run.jsonl` replays it as the answers file of the same lines, checked the
+  same way; `--save` then writes that answers file. A trace has no comments, holes or defaults,
+  and doesn't say that a call trapped: its call has no return entry, which isn't checked.
 
 ## Options worth knowing
 
@@ -222,16 +228,16 @@ settings): it is the same format, so continue it with `--answers` as your own.
   it as `default`. Values follow jco: records are objects with camelCase
   fields, variants `{ tag, val }`, options `null` or the value, `u64`/`s64` BigInts, `list<u8>` a
   `Uint8Array`; a function returning a `result` returns its `ok` value and throws its `err` value.
-  Their calls show in the run, and `--save` records their results, marked `// javascript`, so the
-  file replays without `--imports`. Where an argument is a mock, which your code
+  Their calls show in the run, and `--save` records their results, so the file replays without
+  `--imports`. Where an argument is a mock, which your code
   didn't make, your function isn't called: the call is mocked instead, and its line says
   `~ your JavaScript … wasn't called, as an argument is a mock`.
 - `--from <line>` prints the run from the answer on that line of the file.
 - WASI comes from the shim by default. Its calls show in the run, e.g.
   `wasi:cli/stdout@0.2.9.get-stdout()` and the `output-stream.write(…, b"…")` calls that follow, and
-  `--save` records their results, marked `// wasi`, which a replay gives the guest again.
+  `--save` records their results, which a replay gives the guest again.
 - `--no-wasi-shim` doesn't provide WASI from the shim: WASI imports are mocked like any other, and the
-  answers file answers them, `// wasi` lines included; past them, you answer each, e.g. `ok(4096)`
+  answers file answers them, the lines saved with the shim included; past them, you answer each, e.g. `ok(4096)`
   for a `check-write`. Use it to answer WASI yourself, e.g. to make a write fail. Give it to
   `inspect` and `template` too, to see and implement the WASI imports.
 

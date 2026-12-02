@@ -23,14 +23,12 @@ const LEVELS: Array<{ level: DefaultsLevel; label: string; description: Template
 const DEFAULTS_KEY = 'component-ui.defaults';
 
 function storedDefaults(): DefaultsLevel {
-  const level = localStorage.getItem(DEFAULTS_KEY) as DefaultsLevel | null;
-  // `eager`, which the console offered before, answers as `careful` does.
-  const offered = level === 'eager' ? 'careful' : level;
-  return LEVELS.find((l) => l.level === offered)?.level ?? 'none';
+  const level = localStorage.getItem(DEFAULTS_KEY);
+  return LEVELS.find((l) => l.level === level)?.level ?? 'none';
 }
 
 // Marks an import that the happy path answered, or the host's own code, e.g. the user's
-// JavaScript, which the console can't change, as Save writes it.
+// JavaScript, which the console can't change.
 function renderDefault(entry: ImportEntry | undefined) {
   const source = entry?.answered?.by?.source;
   return source === 'default' || source === 'javascript' || source === 'wasi' ? html`<span class="log-default">// ${source}</span>` : nothing;
@@ -144,8 +142,8 @@ export class ConsolePanel extends LitElement {
         WASI from the shim
         <div slot="hint" class="console-defaults-description">
           The preview2 shim provides WASI with real clocks and random numbers, and shows stdout and stderr.
-          Its calls are logged and saved, marked <code>// wasi</code>, and the CLI's replay of a saved run gives
-          the guest the same answers. Without it, WASI imports are mocked like any other. Changing it restarts the
+          Its calls are logged and saved, and the CLI's replay of a saved run gives the guest the same
+          answers. Without it, WASI imports are mocked like any other. Changing it restarts the
           component.
         </div>
       </wa-switch>

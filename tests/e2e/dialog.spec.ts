@@ -200,7 +200,7 @@ test('Save writes the console as an answers file the CLI replays', async ({ page
   await expect(importPrompt(page)).toBeVisible();
   const [name, text] = await saveConsole(page);
   expect(name).toBe('resource.answers.txt');
-  expect(text.split('\n').slice(3)).toEqual([
+  expect(text.split('\n').slice(2)).toEqual([
     '> exports.test-imports()',
     'new imports/y(10) = #y-1',
     'imports/y.get-a(#borrow-y-1) = 10',
@@ -221,7 +221,7 @@ test('Save writes the console as an answers file the CLI replays', async ({ page
   await call(funcCard(page, 'test-imports'));
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
   const [, again] = await saveConsole(page);
-  expect(again.split('\n').slice(3, 6)).toEqual(['> exports.test-imports()', 'new imports/y(10) = #y-1', 'imports/y.get-a(#borrow-y-1) = 10']);
+  expect(again.split('\n').slice(2, 5)).toEqual(['> exports.test-imports()', 'new imports/y(10) = #y-1', 'imports/y.get-a(#borrow-y-1) = 10']);
 });
 
 test('Save records the answers of imports implemented in JavaScript, so the CLI replays them without it', async ({ page }) => {
@@ -236,14 +236,14 @@ test('Save records the answers of imports implemented in JavaScript, so the CLI 
   await call(funcCard(page, 'test-imports'));
   await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
   const [, text] = await saveConsole(page);
-  expect(text).toMatch(/^\/\/! imports implemented in JavaScript: imports; their answers are recorded, marked \/\/ javascript, so a replay needs no --imports$/m);
-  expect(text.split('\n').slice(3, 9)).toEqual([
+  expect(text).toMatch(/^\/\/! imports implemented in JavaScript: imports$/m);
+  expect(text.split('\n').slice(2, 8)).toEqual([
     '> exports.test-imports() = ok',
-    'new imports/y(10) = #y-1  // javascript',
-    'imports/y.get-a(#borrow-y-1) = 10  // javascript',
-    'imports/y.set-a(#borrow-y-1, 20)  // javascript',
-    'imports/y.get-a(#borrow-y-1) = 20  // javascript',
-    'imports/y.add(#y-1, 10) = #y-2  // javascript',
+    'new imports/y(10) = #y-1',
+    'imports/y.get-a(#borrow-y-1) = 10',
+    'imports/y.set-a(#borrow-y-1, 20)',
+    'imports/y.get-a(#borrow-y-1) = 20',
+    'imports/y.add(#y-1, 10) = #y-2',
   ]);
 });
 

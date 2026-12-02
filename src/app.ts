@@ -433,7 +433,7 @@ export class ComponentApp extends LitElement {
     panel.saveName = `${s.fileName.replace(/\.wasm$/, '')}.answers.txt`;
     // WASI's answers are recorded too, with the shim or without.
     const replay = `component-ui call ${s.fileName} --answers ${panel.saveName}${s.component.wasiShim ? '' : ' --no-wasi-shim'}`;
-    panel.saveHeader = scriptHeader(`saved from component-ui's console; replay with: ${replay}`, implementedImports(code), s.component.wasiShim);
+    panel.saveHeader = scriptHeader(`saved from component-ui's console; replay with: ${replay}`, implementedImports(code));
   }
 
   // Starts a new instance of the component with `code` implementing its imports.

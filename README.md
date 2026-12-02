@@ -36,6 +36,11 @@ node dist-cli/component-ui.mjs inspect public/resource.wasm
 node dist-cli/component-ui.mjs call public/resource.wasm 'new exports/x(5)' 'exports.test-imports()' --save run.txt
 ```
 
+`--save` writes the run as an answers file, which `--answers` replays, checking every call, import
+and drop in order. `--trace run.jsonl` writes the same run as a trace in
+[proxy-component](https://github.com/chenyan2002/proxy-component)'s JSON Lines, which `--answers`
+reads too, as the answers file of the same lines.
+
 ### As a skill for agents
 
 [`skills/component-ui`](skills/component-ui/SKILL.md) teaches an agent, e.g. Claude Code, to debug

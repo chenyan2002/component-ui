@@ -6,7 +6,7 @@ import { dispose, Instance, involvesResources, ownedHandles, ownedType, Resource
 import { formatHandle, formatResult, formatThrown } from './wave';
 
 // Who answers an import call the host's own code runs: the user's JavaScript, or the WASI shim.
-// The log records the call as their answer, marked as theirs, so that a replay can answer it.
+// The log records the call with their answer, so that a replay can answer it.
 export type HostCode = 'javascript' | 'wasi';
 
 // What a replay says of a call the host's own code answers: that the run differs there, or the
@@ -117,10 +117,10 @@ export class ImportObserver {
   // Replays the calls of the host's own code from what a run recorded of them. `type` is what the
   // call returns, if not the function's result, e.g. a constructor's.
   public replay?: (record: CallRecord, func: WIT.FuncClass, code: HostCode, type?: WIT.Type) => Replayed | undefined;
-  // Checks the guest's drop of a host object against what a run recorded of it, of the host's
-  // own code if `code` is given, else a mock: the line recorded of it, if any. Throws where the
-  // run differs, which traps the guest: it can't wait in a drop.
-  public dropped?: (record: CallRecord, code?: HostCode) => Answer | undefined;
+  // Checks the guest's drop of a host object against what a run recorded of it: the line
+  // recorded of it, if any. Throws where the run differs, which traps the guest: it can't wait in
+  // a drop.
+  public dropped?: (record: CallRecord) => Answer | undefined;
 
   constructor(private readonly registry: ResourceRegistry, interfaces: WIT.InterfaceClass[]) {
     // jco may key imports without their version.
@@ -275,10 +275,9 @@ export class ImportObserver {
   private logDrop(instance: Instance) {
     const record = describeDrop(instance, 'import');
     const line = this.log?.(record);
-    const code = MOCK in instance.obj ? undefined : this.code.get(instance.resource) ?? 'javascript';
     let by: Answer | undefined;
     try {
-      by = this.dropped?.(record, code);
+      by = this.dropped?.(record);
     } catch (err) {
       line?.error(err);
       throw err;

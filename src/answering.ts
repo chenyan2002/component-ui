@@ -62,9 +62,9 @@ export interface AnswerSource {
   // For a call the host's own code answers, the WASI shim or the user's JavaScript, which returns a
   // value: the answer recorded of it, if any, as a replay. Throws where the run differs.
   recorded?(record: CallRecord, func: WIT.FuncClass, code: HostCode): Answer | undefined;
-  // The guest dropped its handle on a host object, of the host's own code if `code` is given,
-  // else a mock: the line recorded of it, if any. Throws where the run differs.
-  dropped?(record: CallRecord, code?: HostCode): Answer | undefined;
+  // The guest dropped its handle on a host object: the line recorded of it, if any. Throws where
+  // the run differs.
+  dropped?(record: CallRecord): Answer | undefined;
 }
 
 // What the happy path can know of the resources an answer could return.

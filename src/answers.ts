@@ -3,6 +3,7 @@ import { CallRecord } from './call-record';
 import { Answer, AnswerContext, AnswerSource, defaultAnswer, DefaultsLevel, RESTART, TRAP } from './answering';
 import type { HostCode } from './import-observer';
 import { answeredValue, CallEntry, CallLog, ImportEntry } from './call-log';
+import type { FuncCall } from './trace';
 import { canonicalWave } from './wave';
 
 // The answers file: the calls of a run, and the answers to the mocked imports, in the order
@@ -40,9 +41,11 @@ import { canonicalWave } from './wave';
 //   a new mock under that label, e.g. `= #y-2`. Where the guest returns a new resource of its
 //   own, the call's result gives it its label, e.g. `= #x-1`. `--save` writes the labels the run
 //   gave, which a replay reads, so that its labels are the run's.
-// - Answers marked `// javascript` or `// wasi` are those of the host's own code, which a replay
-//   without it gives the guest. When the code runs again, with `--imports` or the WASI shim, the
-//   new objects it returns take the answers' labels.
+// - A line means the same whoever answers the call in a replay: a mock, the user's JavaScript
+//   (`--imports`) or the WASI shim. A mock gives the line's answer. The shim runs, but the guest
+//   gets the line's answer in place of the shim's. The JavaScript answers itself. The new objects
+//   the shim or the JavaScript return take the line's labels. Every call within the file is
+//   checked, whoever answers it.
 // - Lines starting with `//!` are written by `--save` for the reader, and written anew each time:
 //   the header, and where instances came from that no other line shows. Other `//`
 //   comments, and those after a call or answer, are kept, including `--save`'s notes on the
@@ -78,8 +81,6 @@ export interface AnswerLine extends LineBase {
   hole: boolean;
   // A call of a function without a result, written without `= …`, which returned.
   none: boolean;
-  // Whose code gave the answer, if it was recorded from a run, e.g. `// javascript`.
-  recorded?: HostCode;
 }
 
 // The guest dropping its handle on a host object, e.g. `drop #y-3`; `> drop #x-1` is the UI's.
@@ -96,11 +97,6 @@ const HOLE = '?';
 // answered, the type a hole expects, and how a call failed. Its notes on defaults, e.g.
 // `default; instances of x: …`, stay until the user removes them.
 const REWRITTEN = { answer: /^(was |expects |your JavaScript )/, call: /^! / };
-// The markers of answers recorded from the host's own code.
-const RECORDED: HostCode[] = ['javascript', 'wasi'];
-// The answers marked as whose they are, e.g. `// default`, rather than an answers file's: the
-// happy path's, and those of the host's own code, which the log records.
-const MARKED = new Set(['default', ...RECORDED]);
 
 // The end of the string or char literal starting at `start`, just past its closing quote.
 function literalEnd(text: string, start: number): number {
@@ -179,10 +175,8 @@ export function parseAnswer(line: string, source: string, comments: string[] = [
     rest = rest.slice(close).trimStart();
   }
   const own = ownComment(comment, 'answer');
-  const marker = own?.split('; ')[0];
-  const recorded = RECORDED.find((code) => code === marker);
   if (callee !== '' && args !== undefined && rest === '') {
-    return { kind: 'answer', source, comments, comment: own, callee, args, hole: false, none: true, recorded };
+    return { kind: 'answer', source, comments, comment: own, callee, args, hole: false, none: true };
   }
   if (callee === '' || !rest.startsWith('=')) {
     throw fail('Expected `import(args) = value`, or `import(args)` for a call that returns nothing');
@@ -193,7 +187,7 @@ export function parseAnswer(line: string, source: string, comments: string[] = [
   }
   return {
     kind: 'answer', source, comments, comment: own, callee, args,
-    value: value === TRAP || value === HOLE ? undefined : value, hole: value === HOLE, none: false, recorded,
+    value: value === TRAP || value === HOLE ? undefined : value, hole: value === HOLE, none: false,
   };
 }
 
@@ -297,17 +291,8 @@ export class Script implements AnswerSource {
   // The last answer used.
   public lastUsed?: AnswerLine;
 
-  // Whether the file has the WASI shim's answers, which a replay gives the guest in place of the
-  // shim's; a file without, e.g. from before they were recorded, leaves WASI to the shim.
-  private readonly hasWasi: boolean;
-  // Whether it has answers of the user's JavaScript, which runs again if `--imports` gives it.
-  private readonly hasJavascript: boolean;
-
-  // `wasiShim` says whether the shim answers WASI, or the file does, as any other import's.
-  constructor(private readonly lines: ScriptLine[], private readonly level: DefaultsLevel, wasiShim = false) {
+  constructor(private readonly lines: ScriptLine[], private readonly level: DefaultsLevel) {
     this.recordedEnd = lines.reduce((end, line, i) => (line.kind !== 'call' ? i + 1 : end), 0);
-    this.hasWasi = wasiShim && lines.some((line) => line.kind === 'answer' && line.recorded === 'wasi');
-    this.hasJavascript = lines.some((line) => line.kind === 'answer' && line.recorded === 'javascript');
     const unpinned = level === 'eager' ? undefined : lines.find((line) => line.kind === 'answer' && line.args === undefined);
     if (unpinned) {
       throw new Error(`${unpinned.source}: --defaults ${level} needs the arguments of each answer, e.g. ${(unpinned as AnswerLine).callee}(…) = …`);
@@ -316,11 +301,6 @@ export class Script implements AnswerSource {
 
   public get calls(): CallLine[] {
     return this.lines.filter((line): line is CallLine => line.kind === 'call');
-  }
-
-  // Whether the file has the code's answers, which it checks the code's calls against.
-  private covers(code: HostCode): boolean {
-    return code === 'wasi' ? this.hasWasi : this.hasJavascript;
   }
 
   // The file's next line, while the run is within it.
@@ -369,13 +349,6 @@ export class Script implements AnswerSource {
     if (line.kind === 'drop') {
       throw divergence(line, `the guest called ${record.label}, but the file has it drop #${line.label} here`);
     }
-    if (code === undefined && this.hasWasi && line.recorded === 'wasi') {
-      throw divergence(line, `the file has the WASI shim's answer here, but the guest called ${record.label}, which is mocked`);
-    }
-    if (code !== undefined && line.recorded !== code) {
-      const who = code === 'wasi' ? 'the WASI shim' : 'your JavaScript';
-      throw divergence(line, `${who} answered ${record.label}, which the file doesn't have here`);
-    }
     if (line.callee !== record.callee) {
       throw divergence(line, `the answer is for ${line.callee}, but the guest called ${record.label}`);
     }
@@ -407,22 +380,22 @@ export class Script implements AnswerSource {
     return type === undefined ? { source: 'default', none: true } : defaultAnswer(type, context, this.level);
   }
 
-  // A call the host's own code answers: the file's `// wasi` or `// javascript` line for it, if
-  // the file has that code's answers and isn't past its last. The guest gets a `// wasi` answer
-  // in place of the shim's; the new objects the code returns take the answer's labels.
+  // A call the host's own code answers, the shim or the user's JavaScript: the file's line for
+  // it, unless the run is past the file's last. A line means the same whoever answers the call:
+  // the guest gets the shim's call's answer in place of the shim's, and the new objects the code
+  // returns take the answer's labels.
   public recorded(record: CallRecord, func: WIT.FuncClass, code: HostCode): Answer | undefined {
-    if (!this.covers(code) || !this.peek()) {
+    if (!this.peek()) {
       return undefined;
     }
     return { ...answerOf(this.take(record, func, code)), pinned: true };
   }
 
-  // The guest dropped its handle on a host object, `record`, e.g. `drop #y-3`, of the host's own
-  // code if `code` is given, else a mock: the file's line for it, which must be next, if the
-  // file covers that object.
-  public dropped(record: CallRecord, code?: HostCode): Answer | undefined {
+  // The guest dropped its handle on a host object, `record`, e.g. `drop #y-3`: the file's line
+  // for it, which must be next, unless the run is past the file's last.
+  public dropped(record: CallRecord): Answer | undefined {
     const line = this.peek();
-    if (!line || (code !== undefined && !this.covers(code))) {
+    if (!line) {
       return undefined;
     }
     if (line.kind !== 'drop' || `#${line.label}` !== record.self) {
@@ -453,18 +426,10 @@ export function implementedImports(code: Record<string, string>): string[] {
   return Object.entries(code).filter(([_, text]) => stripped(text) !== '').map(([pkg]) => pkg);
 }
 
-// The header of an answers file: `command`, which made or replays the run, and where the answers
-// of the imports implemented in JavaScript and of WASI come from.
-export function scriptHeader(command: string, implemented: string[], wasiShim: boolean): string[] {
-  return [
-    `//! ${command}`,
-    implemented.length === 0
-      ? '//! imports implemented in JavaScript: none'
-      : `//! imports implemented in JavaScript: ${implemented.join(', ')}; their answers are recorded, marked // javascript, so a replay needs no --imports`,
-    wasiShim
-      ? '//! WASI comes from the shim; its answers are recorded, marked // wasi, which a replay gives the guest in place of the shim\'s, e.g. the same clocks and random numbers'
-      : '//! WASI doesn\'t come from the shim: its calls are mocked, and recorded, like any other import\'s',
-  ];
+// The header of an answers file: `command`, which made or replays the run, and the imports
+// implemented in JavaScript, which a replay may give with --imports or not.
+export function scriptHeader(command: string, implemented: string[]): string[] {
+  return [`//! ${command}`, `//! imports implemented in JavaScript: ${implemented.join(', ') || 'none'}`];
 }
 
 // What an answers file says about a run, besides the log, which has the answers, e.g. the
@@ -488,7 +453,27 @@ export interface ScriptText {
 // where other instances came from, e.g. WASI's. New mocks show by their
 // labels, which a replay binds them to.
 export function scriptLines(log: CallLog, options: ScriptOptions): ScriptText[] {
+  return written(log, options).lines;
+}
+
+// The trace of the run of a log, the same lines as proxy-component's JSON Lines (see trace.ts):
+// the calls made, without the calls not made or the UI's direct calls on the host, the imports
+// the guest called during them, without one still to answer, and the guest's drops.
+export function traceEntries(log: CallLog, options: ScriptOptions): FuncCall[] {
+  return written(log, options).trace;
+}
+
+function written(log: CallLog, options: ScriptOptions): { lines: ScriptText[]; trace: FuncCall[] } {
   const lines: ScriptText[] = options.header.map((text) => ({ text }));
+  const trace: FuncCall[] = [];
+  // The return of the last call, which follows the imports it made.
+  let ret: FuncCall | undefined;
+  const returned = () => {
+    if (ret) {
+      trace.push(ret);
+      ret = undefined;
+    }
+  };
   // The current component instance's part of the log.
   const entries = log.entries.filter((e) => e.seq >= log.since);
   const imports = entries.flatMap((e): ImportEntry[] => (e.kind === 'call' ? e.imports : e.kind === 'import' ? [e] : []));
@@ -504,6 +489,20 @@ export function scriptLines(log: CallLog, options: ScriptOptions): ScriptText[] 
   const writeCall = (call: CallEntry, script?: CallLine) => {
     lines.push(...(script?.comments ?? []).map((text) => ({ text })));
     lines.push({ text: callText(call.label, callResult(call) ?? (call.status === 'pending' ? script?.result : undefined), [script?.comment, call.failed ? `! ${call.output}` : undefined]) });
+    const record = call.record!;
+    if (record.kind === 'host') {
+      return;
+    }
+    returned();
+    if (record.callKind === 'drop') {
+      trace.push({ ExportDrop: { handle: record.self! } });
+      return;
+    }
+    trace.push({ ExportArgs: { method: record.callee, args: record.args } });
+    const result = callResult(call);
+    if (result !== undefined && result !== TRAP) {
+      ret = { ExportRet: { method: record.callee, ret: result === '()' ? null : result } };
+    }
   };
   const writeImport = (entry: ImportEntry) => {
     const { record } = entry;
@@ -518,27 +517,42 @@ export function scriptLines(log: CallLog, options: ScriptOptions): ScriptText[] 
     // The answer, unless it was the user's: e.g. a file's line, with its comments.
     const answer = entry.answered?.by;
     lines.push(...(answer?.comments ?? []).map((text) => ({ text })));
+    // The UI's own calls on the host, e.g. a mock's method, are the guest's only in its file.
+    const traced = entry.parent?.record?.kind !== 'host';
     if (record.callKind === 'drop') {
       // The guest's drop, e.g. `drop #y-3`.
       lines.push({ text: `${record.label}${answer?.comment ? `  // ${answer.comment}` : ''}` });
+      if (traced) {
+        trace.push({ ImportDrop: { handle: record.self! } });
+      }
       return;
     }
     // A call of a function without a result returned nothing, and is written without `= …`.
     const value = entry.answered?.trapped ? TRAP : answeredValue(entry) || undefined;
-    const marked = answer !== undefined && MARKED.has(answer.source);
-    const unpinned = answer !== undefined && !marked && !answer.pinned;
+    // The happy path's answer is marked as such; the host's own code answered the call it got,
+    // which is pinned.
+    const byDefault = answer?.source === 'default';
+    const byCode = answer?.source === 'javascript' || answer?.source === 'wasi';
+    const unpinned = answer !== undefined && !byDefault && !byCode && !answer.pinned;
     const head = unpinned ? record.callee : record.label;
-    const notes = marked ? [answer.source, answer.note, entry.note]
+    const notes = byDefault ? ['default', answer.note, entry.note]
       : [answer?.comment, unpinned ? `was ${record.label}` : undefined, entry.note];
     const comment = notes.filter(Boolean).join('; ');
     lines.push({ text: `${head}${value === undefined ? '' : ` = ${value}`}${comment ? `  // ${comment}` : ''}` });
+    if (traced) {
+      trace.push({ ImportArgs: { method: record.callee, args: record.args } });
+      if (value !== TRAP) {
+        trace.push({ ImportRet: { method: record.callee, ret: value ?? null } });
+      }
+    }
   };
   items.sort((a, b) => a.seq - b.seq).forEach((item) => item.write());
+  returned();
   for (const { text, line } of options.rest ?? []) {
     lines.push(...(line?.comments ?? []).map((comment) => ({ text: comment })));
     lines.push({ text: callText(text, line?.result, [line?.comment]) });
   }
-  return lines;
+  return { lines, trace };
 }
 
 // The result of a call that returned, as its line writes it: the value in WAVE, `()` for none,

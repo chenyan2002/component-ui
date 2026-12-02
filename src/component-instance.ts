@@ -64,7 +64,7 @@ export class ComponentInstance {
     this.dialogs = new ImportDialogs(this.registry, this.host, component.imports, (record) => this.logImport(record));
     this.dialogs.constructs = (record, func, resource) => this.constructs(record, func, resource);
     this.dialogs.unanswered = (record, func) => this.unanswered(record, func);
-    this.host.dropped = (record, code) => this.dropped(record, code);
+    this.host.dropped = (record) => this.dropped(record);
   }
 
   public static async create(platform: Platform, component: LoadedComponent, log: CallLog, options: InstanceOptions): Promise<ComponentInstance> {
@@ -276,9 +276,9 @@ export class ComponentInstance {
   // Checks the guest's drop of a host object against the source, e.g. the answers file's
   // `drop #y-3`: the line, if any. Where the run differs, it stops, and the guest traps, as it
   // can't wait in a drop.
-  private dropped(record: CallRecord, code?: HostCode): Answer | undefined {
+  private dropped(record: CallRecord): Answer | undefined {
     try {
-      return this.options.answers.dropped?.(record, code);
+      return this.options.answers.dropped?.(record);
     } catch (err) {
       this.options.stopped?.({ record, unanswered: false, reason: errorText(err) });
       throw new WebAssembly.RuntimeError(errorText(err));
