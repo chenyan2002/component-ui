@@ -625,7 +625,7 @@ resource-table {
   font-size: var(--wa-font-size-s);
 }
 
-/* One row per handle index; a changed row is re-created and highlighted. */
+/* One row per instance; a changed row is re-created and highlighted. */
 .resource-scroll {
   flex: 1;
   overflow: auto;
@@ -652,11 +652,6 @@ resource-table {
   vertical-align: top;
   white-space: nowrap;
   border-bottom: var(--wa-border-width-s) solid var(--wa-color-surface-border);
-}
-.resource-table td.handle {
-  font-family: var(--wa-font-family-code);
-  text-align: right;
-  color: var(--wa-color-text-quiet);
 }
 .resource-row {
   animation: row-highlight 1.5s ease-out;
@@ -698,30 +693,6 @@ button.instance-id {
 .instance-fate {
   color: var(--wa-color-text-quiet);
   font-family: var(--wa-font-family-code);
-}
-.earlier {
-  margin-top: var(--wa-space-2xs);
-  padding: 0;
-  font-size: var(--wa-font-size-xs);
-  color: var(--wa-color-text-quiet);
-  background: none;
-  border: none;
-}
-.earlier summary {
-  display: inline-flex;
-  flex-direction: row-reverse;
-  gap: var(--wa-space-2xs);
-  margin: 0;
-  padding: 0;
-}
-.earlier summary::after {
-  width: 0.625rem;
-  height: 0.625rem;
-}
-.earlier ul {
-  margin: var(--wa-space-2xs) 0 0;
-  padding-left: var(--wa-space-s);
-  list-style: none;
 }
 .row-actions {
   text-align: right;

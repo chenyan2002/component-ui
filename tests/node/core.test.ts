@@ -7,7 +7,7 @@ import { CallLog } from '../../src/call-log';
 import { CallRecord } from '../../src/call-record';
 import { call, drop, ExportsContext } from '../../src/calls';
 import { ComponentInstance } from '../../src/component-instance';
-import { ownFunc } from '../../src/host-resources';
+import { ownFunc } from '../../src/import-observer';
 import { JSPI_SUPPORTED, LoadedComponent, loadComponent } from '../../src/loader';
 import { nodePlatform } from '../../src/platform-node';
 

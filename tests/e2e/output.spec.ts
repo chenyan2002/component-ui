@@ -19,7 +19,6 @@ test('stdout and stderr appear in the console', async ({ page }) => {
   await expect(page.locator('.resource-pane')).toBeVisible();
   await expect(stdout).toHaveCount(1);
   await expect(stdout.locator('.instance-type')).toHaveText('output-stream');
-  await expect(stdout.locator('td.handle')).toHaveText('host');
   await expect(stdout.locator('.instance-holders')).toHaveText('held by guest');
   await expect(stdout.locator('wa-button')).toHaveCount(0);
 

@@ -5,11 +5,11 @@ import { CallRecord } from './call-record';
 import { CallActivity, ExportsContext } from './calls';
 import { ImportDialogs } from './dialog';
 import { draftErrors, Giver, INVALID, instanceChoices, parseDraft } from './draft';
-import { HostResources, Replayed } from './host-resources';
+import { ImportObserver, Replayed } from './import-observer';
 import { errorText, ImportLog, ImportPrompt } from './log';
 import { instantiate, LoadedComponent } from './loader';
 import { Platform } from './platform';
-import { clashingNames, Instance, resourcesOf, ResourceRegistry, thrownType } from './resources';
+import { Instance, resourcesOf, ResourceRegistry, thrownType } from './resources';
 import { canonicalWave, formatValue, mapHandles, parseWave } from './wave';
 
 // An instance of a component, as the UI and the CLI run it: its resource instances, the host's
@@ -44,7 +44,7 @@ export class ComponentInstance {
   public readonly registry: ResourceRegistry;
   // What the exports are called with: the instance's exports, and how calls are logged.
   public ctx!: ExportsContext;
-  private readonly host: HostResources;
+  private readonly host: ImportObserver;
   private readonly dialogs: ImportDialogs;
   // The answers whose `#mock-x-2` say which ids their new mocks are to get, to check once the
   // imports return, with the type of value they return.
@@ -53,11 +53,11 @@ export class ComponentInstance {
   // Starts the log's part of the instance, which tells an answer's new mocks, and where instances
   // came from.
   private constructor(public readonly component: LoadedComponent, public readonly log: CallLog, private readonly options: InstanceOptions) {
-    this.registry = new ResourceRegistry(clashingNames(component.imports, component.interfaces));
+    this.registry = new ResourceRegistry(component.imports);
     log.begin();
     log.ids = () => this.registry.ids();
     this.registry.onInstance = (instance) => log.instance(instance);
-    this.host = new HostResources(this.registry, component.imports);
+    this.host = new ImportObserver(this.registry, component.imports);
     this.host.log = (record) => this.logImport(record);
     this.host.replay = (record, func) => this.replay(record, func);
     this.dialogs = new ImportDialogs(this.registry, this.host, component.imports, (record) => this.logImport(record));

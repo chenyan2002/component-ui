@@ -177,26 +177,26 @@ test('methods take their instance first, and answers cover the run up to their e
   // As tests/e2e/dialog.spec.ts answers them in the UI. Answers apply in order until they run
   // out, so these include those of the happy path, as --save writes them.
   const answers = file('resource.txt', `// exports.test-imports()
-imports/y.get-a(#borrow-y-1) = 10
-imports/y.get-a(#borrow-y-1) = 20
-imports/y.add(#y-1, 10) = #mock  // default
-imports/y.get-a(#borrow-y-2) = 30
-imports/y.get-a(#borrow-y-3) = 1
-imports/y.get-a(#borrow-y-4) = 2
+imports/y.get-a(#borrow-y-2) = 10
+imports/y.get-a(#borrow-y-2) = 20
+imports/y.add(#y-2, 10) = #mock  // default
+imports/y.get-a(#borrow-y-3) = 30
+imports/y.get-a(#borrow-y-4) = 1
+imports/y.get-a(#borrow-y-5) = 2
 imports/y.get-a = 10
 imports/y.get-a = 20
-imports/y.add(#y-3, 20) = #mock  // default
-imports/y.add(#y-4, 30) = #mock  // default
-imports/y.get-a(#borrow-y-5) = 30
-imports/y.get-a(#borrow-y-6) = 50
+imports/y.add(#y-4, 20) = #mock  // default
+imports/y.add(#y-5, 30) = #mock  // default
+imports/y.get-a(#borrow-y-6) = 30
+imports/y.get-a(#borrow-y-7) = 50
 `);
   const { code, out } = cli('call', RESOURCE, 'new exports/x(5)', 'exports/x.get-a(#borrow-x-1)', 'exports.test-imports()', '--answers', answers, '--all');
   assert.equal(code, 0, out);
   const lines = out.split('\n');
   assert.deepEqual(lines.slice(0, 4), ['› new exports/x(5)', '  = #x-1', '› exports/x.get-a(#borrow-x-1)', '  = 5']);
-  assert.ok(lines.includes('  ↳ imports/y.add(#y-1, 10)'));
+  assert.ok(lines.includes('  ↳ imports/y.add(#y-2, 10)'));
   // The new mock, which `#mock` stood for, as --save writes it.
-  assert.ok(lines.includes(`    = #mock-y-2  (${answers}:4)`));
+  assert.ok(lines.includes(`    = #mock-y-3  (${answers}:4)`));
   assert.ok(lines.includes(`    = 30  (${answers}:5)`));
   assert.equal(lines.at(-2), '  = ok');
 });
@@ -218,8 +218,8 @@ test('--save writes a file that reproduces the run, with a ? where it stopped', 
     '> new exports/x(5)  // = #x-1',
     '> exports.test-imports()',
     // An instance no answer returned: a mock's constructor needs no answer.
-    '//! new imports/y(10) = #y-1',
-    'imports/y.get-a(#borrow-y-1) = ?  // expects s32',
+    '//! new imports/y(10) = #y-2',
+    'imports/y.get-a(#borrow-y-2) = ?  // expects s32',
     // The calls the run didn't get to.
     '> exports/x.get-a(#borrow-x-1)',
     '',
@@ -234,25 +234,25 @@ test('--save writes a file that reproduces the run, with a ? where it stopped', 
   assert.equal(last.code, 0, last.out);
   const text = readFileSync(saved, 'utf8');
   // New mocks say the ids they get, and the happy path notes the instances it passed over.
-  assert.match(text, /^imports\/y\.add\(#y-1, 10\) = #mock-y-2  \/\/ default; instances of y: #y-1 \(from new imports\/y\(10\); moved into imports\/y\.add\(#y-1, 10\)\)$/m);
-  assert.match(text, /^imports\/y\.get-a\(#borrow-y-2\) = 30$/m);
+  assert.match(text, /^imports\/y\.add\(#y-2, 10\) = #mock-y-3  \/\/ default; instances of y: #y-2 \(from new imports\/y\(10\); moved into imports\/y\.add\(#y-2, 10\)\)$/m);
+  assert.match(text, /^imports\/y\.get-a\(#borrow-y-3\) = 30$/m);
   assert.match(text, /^> exports\.test-imports\(\)  \/\/ = ok$/m);
   // Imports that needed no answer show too, e.g. the set-a that makes the next get-a's answer differ.
-  assert.match(text, /^imports\/y\.get-a\(#borrow-y-1\) = 10\n\/\/! imports\/y\.set-a\(#borrow-y-1, 20\)\nimports\/y\.get-a\(#borrow-y-1\) = 20$/m);
-  assert.match(text, /^\/\/! new imports\/y\(2\) = #y-4$/m);
+  assert.match(text, /^imports\/y\.get-a\(#borrow-y-2\) = 10\n\/\/! imports\/y\.set-a\(#borrow-y-2, 20\)\nimports\/y\.get-a\(#borrow-y-2\) = 20$/m);
+  assert.match(text, /^\/\/! new imports\/y\(2\) = #y-5$/m);
   // The guest's drops of host instances show too, though they call no import.
-  assert.match(text, /^imports\/y\.get-a\(#borrow-y-2\) = 30\n\/\/! drop #y-2$/m);
+  assert.match(text, /^imports\/y\.get-a\(#borrow-y-3\) = 30\n\/\/! drop #y-3$/m);
   // The file reproduces the run, and saves as it is.
   assert.equal(cli('call', RESOURCE, '--answers', saved, '--save', saved).code, 0);
   assert.equal(readFileSync(saved, 'utf8'), text);
   // A new mock that gets another id means the guest's calls changed.
-  const edited = file('edited.txt', text.replace('= #mock-y-2', '= #mock-y-9'));
+  const edited = file('edited.txt', text.replace('= #mock-y-3', '= #mock-y-10'));
   const mock = cli('call', RESOURCE, '--answers', edited);
   assert.equal(mock.code, 1);
-  assert.match(mock.out, /edited\.txt:\d+: the guest got #y-2, not #y-9, as the new mocks got other ids\. The guest's calls changed here/);
+  assert.match(mock.out, /edited\.txt:\d+: the guest got #y-3, not #y-10, as the new mocks got other ids\. The guest's calls changed here/);
   // An answer the guest's checks fail on traps it, before it uses the answers after it: the run
   // says so, with the guest's frames, rather than blame the answers left.
-  const trap = cli('call', RESOURCE, '--answers', file('trap.txt', text.replace('#borrow-y-1) = 20', '#borrow-y-1) = 21')));
+  const trap = cli('call', RESOURCE, '--answers', file('trap.txt', text.replace('#borrow-y-2) = 20', '#borrow-y-2) = 21')));
   assert.equal(trap.code, 3, trap.out);
   assert.match(trap.out, /\[stderr\] Assertion failed: imports_method_y_get_a\(borrowed_y\) == 20/);
   assert.match(trap.out, /! wasm trap: wasm `unreachable` instruction executed\n {4}at exports_test_imports\n/);

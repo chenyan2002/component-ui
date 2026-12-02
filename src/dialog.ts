@@ -2,7 +2,7 @@ import * as WIT from './wit';
 import { CallRecord, Callee, describeCall, unversioned } from './call-record';
 import { ImportLog } from './log';
 import { initDraft, INVALID, MockFactory, parseDraft, randomize } from './draft';
-import { byImportName, HostResources, isMocked, markMocked, ownFunc } from './host-resources';
+import { byImportName, ImportObserver, isMocked, markMocked, ownFunc } from './import-observer';
 import { stubMissingImports } from './loader';
 import { argHandles, dispose, involvesResources, ResourceRegistry, thrownType } from './resources';
 import { formatHandle, formatValue } from './wave';
@@ -45,7 +45,7 @@ export class ImportDialogs implements MockFactory {
 
   constructor(
     private readonly registry: ResourceRegistry,
-    private readonly host: HostResources,
+    private readonly host: ImportObserver,
     interfaces: WIT.InterfaceClass[],
     private readonly log: (call: CallRecord) => ImportLog,
   ) {

@@ -13,7 +13,7 @@ import { ConsolePanel } from './console';
 import './console';
 import { renderExports, search } from './exports-view';
 import { unversioned } from './call-record';
-import { byImportName } from './host-resources';
+import { byImportName } from './import-observer';
 import { importTemplate } from './import-template';
 import { errorText } from './log';
 import { usesResources } from './resources';

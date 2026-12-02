@@ -17,7 +17,7 @@ export type Replayed = 'stop' | { by: Answer; returns?: () => any };
 
 // Hooks are installed on a host object once; they report to the component instance that
 // last received it, in case the host shares an object between instances.
-const observers = new WeakMap<object, HostResources>();
+const observers = new WeakMap<object, ImportObserver>();
 
 export function isThenable(value: any): value is PromiseLike<any> {
   return typeof value?.then === 'function';
@@ -80,10 +80,11 @@ export function byImportName(interfaces: WIT.InterfaceClass[]): Map<string, WIT.
   return grouped;
 }
 
-// Observes the imports of a component instance: resources the host hands to the guest are
-// registered, and the guest's handles on them are counted as it moves and drops them. The UI
-// can also call the host's imported resources directly, e.g. to create arguments for exports.
-export class HostResources {
+// Observes the guest's use of the imports of a component instance: the resources that cross in
+// import calls, and the guest's drops of host objects, which it reports to the registry to
+// apply Γ's rules; and the calls the host's own code answers, which it logs. The UI can also
+// call the host's imported resources directly, e.g. to create arguments for exports.
+export class ImportObserver {
   private readonly interfaces: Map<string, WIT.InterfaceClass[]>;
   private readonly imported: Set<WIT.ResourceClass>;
   // The host's class for each imported resource, from the import jco takes it from.
@@ -223,7 +224,7 @@ export class HostResources {
     const destructor = obj[dispose];
     define(obj, dispose, function (this: any) {
       const host = observers.get(obj);
-      const dropped = host?.registry.release(obj, 'dropped', 'dropped by the guest');
+      const dropped = host?.registry.guestDropped(obj);
       if (host && dropped) {
         host.log?.(describeDrop(dropped, 'import')).result('');
       }
@@ -258,23 +259,21 @@ export class HostResources {
     }
     let name: string | undefined;
     const callLabel = () => (name ??= label());
-    const owned = func._args.flatMap(([_, type], i) => ownedHandles(type, args[i]).map(([_, obj]) => obj));
-    const moveArgs = () => owned.forEach((obj) => this.registry.release(obj, 'moved', `moved into ${callLabel()}`));
-    const acquire = (type: WIT.Type | undefined, value: any) => {
-      for (const [resource, obj] of type ? ownedHandles(type, value) : []) {
-        this.registry.acquire(resource, obj, callLabel());
-      }
-    };
+    const owned = func._args.flatMap(([_, type], i) => ownedHandles(type, args[i]));
+    const acquire = (type: WIT.Type | undefined, value: any) => this.registry.acquired(type ? ownedHandles(type, value) : [], callLabel());
     const succeeded = (value: any) => {
       if (constructs) {
-        this.registry.acquire(constructs, value, callLabel());
+        this.registry.acquired([[constructs, value]], callLabel());
       } else {
         acquire(returnedType(func), value);
       }
     };
     const failed = (err: unknown) => acquire(thrownType(func), errorPayload(err));
-    // The guest's handles on owned arguments are gone even if the call fails.
-    moveArgs();
+    // The guest's handles on owned arguments are gone even if the call fails. The call shows
+    // them by the labels they had.
+    if (owned.length > 0) {
+      this.registry.moved(owned, `moved into ${callLabel()}`);
+    }
     let result: any;
     try {
       result = invoke();

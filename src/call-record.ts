@@ -111,7 +111,7 @@ export function describeCall(
 export function describeDrop(instance: Instance, kind?: CallSide): CallRecord {
   const self = `#${instance.id}`;
   return {
-    kind: kind ?? (instance.holders ? 'host' : 'export'), callKind: 'drop', ...resourceFields(instance.resource), func: 'drop', self,
+    kind: kind ?? (instance.host ? 'host' : 'export'), callKind: 'drop', ...resourceFields(instance.resource), func: 'drop', self,
     args: [], callee: 'drop', label: `drop ${self}`,
   };
 }

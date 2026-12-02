@@ -23,10 +23,9 @@ async function construct(page: Page, resourceName: string, value: string) {
   await call(ctor);
 }
 
-test('owned arguments are moved and returned resources take their handle index', async ({ page }) => {
+test('owned arguments are moved and returned resources get fresh labels', async ({ page }) => {
   await construct(page, 'x', '5');
   await expectCall(page, 'new exports/x(5)', 'ok', '#x-1');
-  await expect(row(page, 'x-1').locator('td.handle')).toHaveText('1');
 
   // The picker lists live instances only.
   const add = funcCard(resource(page, 'x'), 'add');
@@ -36,32 +35,33 @@ test('owned arguments are moved and returned resources take their handle index',
   await arg(add, 1).locator('input').fill('1');
   await call(add);
 
-  // The result reuses the index freed by moving x-1; the moved instance is kept as history.
-  await expectCall(page, 'exports/x.add(#x-1, 1)', 'ok', '#x-1');
-  await expect(page.locator('resource-table tr.resource-row')).toHaveCount(1);
-  await expect(row(page, 'x-1').locator('wa-tag')).toHaveText('live');
-  await expect(row(page, 'x-1').locator(':scope > td.history > .instance-origin')).toHaveText('exports/x.add(#x-1, 1)');
-  await expect(row(page, 'x-1').locator('.earlier summary')).toHaveText('1 earlier');
-  await expect(row(page, 'x-1').locator('.earlier li')).toHaveText(/new exports\/x\(5\)\s*→ moved into exports\/x\.add\(#x-1, 1\)/);
+  // The result is a new instance, with a label Γ never gave before; the moved one stays.
+  await expectCall(page, 'exports/x.add(#x-1, 1)', 'ok', '#x-2');
+  await expect(page.locator('resource-table tr.resource-row')).toHaveCount(2);
+  await expect(row(page, 'x-1').locator('wa-tag')).toHaveText('moved');
+  await expect(fate(row(page, 'x-1'))).toHaveText('→ moved into exports/x.add(#x-1, 1)');
+  await expect(row(page, 'x-2').locator('wa-tag')).toHaveText('live');
+  await expect(row(page, 'x-2').locator(':scope > td.history > .instance-origin')).toHaveText('exports/x.add(#x-1, 1)');
 
   // Methods take the instance as `self`.
   const getA = funcCard(resource(page, 'x'), 'get-a');
-  await choose(picker(arg(getA, 0)), 'x-1');
+  await expect(choices(picker(arg(getA, 0)))).toHaveText(['#x-2']);
+  await choose(picker(arg(getA, 0)), 'x-2');
   await call(getA);
-  await expectCall(page, 'exports/x.get-a(#borrow-x-1)', 'ok', '6');
+  await expectCall(page, 'exports/x.get-a(#borrow-x-2)', 'ok', '6');
 
   const consume = worldFunc(page, 'consume');
-  await choose(picker(arg(consume, 0)), 'x-1');
+  await choose(picker(arg(consume, 0)), 'x-2');
   await call(consume);
-  await expectCall(page, 'exports.consume(#x-1)', 'ok', '');
-  await expect(row(page, 'x-1')).toHaveClass(/\bdead\b/);
-  await expect(row(page, 'x-1').locator('wa-tag')).toHaveText('moved');
-  await expect(fate(row(page, 'x-1'))).toHaveText('→ moved into exports.consume(#x-1)');
+  await expectCall(page, 'exports.consume(#x-2)', 'ok', '');
+  await expect(row(page, 'x-2')).toHaveClass(/\bdead\b/);
+  await expect(row(page, 'x-2').locator('wa-tag')).toHaveText('moved');
+  await expect(fate(row(page, 'x-2'))).toHaveText('→ moved into exports.consume(#x-2)');
 
   // A selection that was moved blocks the call.
   const entries = await callEntries(page).count();
   await call(getA);
-  await expect(arg(getA, 0).locator('.field-error')).toHaveText('#x-1 was moved into exports.consume(#x-1)');
+  await expect(arg(getA, 0).locator('.field-error')).toHaveText('#x-2 was moved into exports.consume(#x-2)');
   await expect(callEntries(page)).toHaveCount(entries);
 });
 
@@ -96,42 +96,41 @@ test('borrowed arguments stay live, and Drop runs the destructor', async ({ page
   await expect(row(page, 'z-1')).toHaveCount(0);
 });
 
-test('a freed index is reused by any resource, and Clear freed removes freed rows', async ({ page }) => {
+test('labels are numbered across resources, and Clear freed removes freed rows', async ({ page }) => {
   await construct(page, 'x', '5');
   await row(page, 'x-1').locator('wa-button', { hasText: 'Drop' }).click();
   await expectCall(page, 'drop #x-1', 'ok', 'dropped');
+  // Labels are never reused, whatever the resource.
   await construct(page, 'z', '2');
-  await expectCall(page, 'new exports/z(2)', 'ok', '#z-1');
-  await expect(row(page, 'x-1')).toHaveCount(0);
-  await expect(row(page, 'z-1').locator('td.handle')).toHaveText('1');
-  await expect(row(page, 'z-1').locator('.earlier li')).toHaveText(/^x-1 · new exports\/x\(5\)\s*→ dropped$/);
+  await expectCall(page, 'new exports/z(2)', 'ok', '#z-2');
+  await expect(row(page, 'x-1').locator('wa-tag')).toHaveText('dropped');
 
   // The id opens the instance's methods; picking one selects it as `self`, expanding its section.
   await resource(page, 'z').locator('.section-summary').click();
   await expect(resource(page, 'z')).not.toHaveAttribute('open');
-  await row(page, 'z-1').locator('button.instance-id').click();
+  await row(page, 'z-2').locator('button.instance-id').click();
   await page.locator('wa-dropdown-item', { hasText: 'get-a' }).click();
   const getA = funcCard(resource(page, 'z'), 'get-a');
   await expect(getA).toBeInViewport();
-  await expect(picker(arg(getA, 0))).toHaveJSProperty('value', 'z-1');
+  await expect(picker(arg(getA, 0))).toHaveJSProperty('value', 'z-2');
   await call(getA);
-  await expectCall(page, 'exports/z.get-a(#borrow-z-1)', 'ok', '2');
+  await expectCall(page, 'exports/z.get-a(#borrow-z-2)', 'ok', '2');
 
   // A method hidden by the search of the exports clears the search to show its card.
   const search = page.locator('.exports-toolbar wa-input input');
   await search.fill('num-dropped');
   await expect(getA).toBeHidden();
-  await row(page, 'z-1').locator('button.instance-id').click();
+  await row(page, 'z-2').locator('button.instance-id').click();
   await page.locator('wa-dropdown-item', { hasText: 'get-a' }).click();
   await expect(search).toHaveValue('');
   await expect(getA).toBeInViewport();
 
   await construct(page, 'z', '3');
-  await row(page, 'z-2').locator('wa-button', { hasText: 'Drop' }).click();
-  await expect(page.locator('resource-table .panel-title')).toContainText('1 live · 1 freed');
+  await row(page, 'z-3').locator('wa-button', { hasText: 'Drop' }).click();
+  await expect(page.locator('resource-table .panel-title')).toContainText('1 live · 2 freed');
   await page.locator('resource-table wa-button', { hasText: 'Clear freed' }).click();
   await expect(page.locator('resource-table tr.resource-row')).toHaveCount(1);
-  await expect(row(page, 'z-1')).toBeVisible();
+  await expect(row(page, 'z-2')).toBeVisible();
 });
 
 test('resources the host hands to the guest are tracked until the guest drops or moves them', async ({ page }) => {
@@ -149,7 +148,6 @@ test('resources the host hands to the guest are tracked until the guest drops or
   await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
   const rows = page.locator('resource-table tr.resource-row');
   await expect(rows).toHaveCount(6);
-  await expect(rows.locator('td.handle')).toHaveText(Array(6).fill('host'));
   await expect(rows.locator('wa-tag')).toHaveText(['moved', 'dropped', 'moved', 'moved', 'dropped', 'dropped']);
   await expect(row(page, 'y-1').locator(':scope > td.history > .instance-origin')).toHaveText('new imports/y(10)');
   await expect(fate(row(page, 'y-1'))).toHaveText('→ moved into imports/y.add(#y-1, 10)');

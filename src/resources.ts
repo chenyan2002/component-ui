@@ -1,67 +1,38 @@
 import * as WIT from './wit';
+import { gamma } from './obj/bindgen';
+import type { ResourceType, Sender } from './obj/interfaces/local-bindgen-gamma';
 
 export type InstanceState = 'live' | 'moved' | 'dropped';
 
 export interface Instance {
-  // `{resource}-{handle}`, e.g. `x-1`, with the resource's WIT name. Host-implemented
-  // instances have no handle index, as jco doesn't expose the host side's handles, so they are
-  // numbered in creation order instead, e.g. `y-1`. A resource name the host and the guest both
-  // implement gets a `host-` prefix on the host side, e.g. `host-y-1`, so ids can't clash.
-  // The console shows it as `#x-1`.
+  // The label Γ bound the instance to when it first crossed into the guest or out of it, e.g.
+  // `x-1`: the resource's WIT name and a number. A host object the UI made, e.g. a mock, gets
+  // its label as it is made. The console shows it as `#x-1`.
   id: string;
-  // The handle index in the component instance's table.
-  handle?: number;
   resource: WIT.ResourceClass;
   obj: object;
+  // Whether the host implements the resource; otherwise the guest does.
+  host: boolean;
+  // The instance's identity in Γ.
+  identity: number;
   state: InstanceState;
   // The call that produced the instance, e.g. `new X(5)`.
   origin: string;
   // What happened to it once it is no longer live, e.g. `moved into consume(#x-1)`.
   fate?: string;
-  // Who holds a host-implemented instance, whose handle index isn't observable: the number of
-  // handles the guest has on the object, and whether an export returned it to the UI.
-  holders?: { guest: number; ui: boolean };
-}
-
-// A row of the resource table: one handle index and the instances that held it.
-export interface Slot {
-  key: string;
-  handle?: number;
-  current: Instance;
-  // Earlier occupants of a reused index, oldest first. They are all dead.
-  earlier: Instance[];
-  // Bumped whenever `current` changes, so the table can highlight the row.
+  // Who holds a host object: whether the UI does, e.g. as an export returned it, and the number
+  // of handles the guest has on it, its bindings in Γ.
+  ui: boolean;
+  guest: number;
+  // Bumped whenever the instance changes, so the table can highlight its row.
   version: number;
-}
-
-function ownSymbol(obj: object, description: string): symbol | undefined {
-  return Object.getOwnPropertySymbols(obj).find((s) => s.description === description);
-}
-
-// jco keeps the handle of a resource under a private `Symbol('handle')` and clears it
-// when ownership moves. Returns undefined for objects without one (e.g. host-implemented
-// resources), where liveness can't be observed.
-function hasLiveHandle(obj: object): boolean | undefined {
-  const symbol = ownSymbol(obj, 'handle');
-  return symbol === undefined ? undefined : (obj as any)[symbol] !== undefined;
-}
-
-// The handle index of a resource the component owns. Host-implemented resources lifted out
-// of the component carry `Symbol.for('cabiRep')`; their handle was already freed.
-function handleIndex(obj: object): number | undefined {
-  const symbol = ownSymbol(obj, 'handle');
-  if (symbol === undefined || Object.prototype.hasOwnProperty.call(obj, Symbol.for('cabiRep'))) {
-    return undefined;
-  }
-  const handle = (obj as any)[symbol];
-  return typeof handle === 'number' ? handle : undefined;
 }
 
 export const dispose: symbol = (Symbol as any).dispose ?? Symbol.for('dispose');
 
 // Whether the UI can call the instance's methods: it isn't a host object only the guest holds.
 export function callable(instance: Instance): boolean {
-  return !instance.holders || instance.holders.ui;
+  return !instance.host || instance.ui;
 }
 
 // Why the UI has no instance to drop, if it hasn't: it is no longer live, e.g. as it moved into a
@@ -74,98 +45,179 @@ export function undroppable(instance: Instance): string | undefined {
   return callable(instance) ? undefined : 'only the guest holds it';
 }
 
-// Names of resources both the host and the guest implement, e.g. those of an interface the
-// component imports and exports. Exports also refer to imported resources they `use`, which the
-// guest doesn't implement.
-export function clashingNames(imports: WIT.InterfaceClass[], exports: WIT.InterfaceClass[]): Set<string> {
-  const imported = new Set(imports.map((iface) => iface._name));
-  const exported = new Set(exports.map((iface) => iface._name));
-  const host = new Set(imports.flatMap((iface) => iface.get_resources()).map((r) => r.witName));
-  const guest = exports.flatMap((iface) => iface.get_resources())
-    .filter((r) => exported.has(r._interface) || !imported.has(r._interface))
-    .map((r) => r.witName);
-  return new Set(guest.filter((name) => host.has(name)));
+function isWorldLevel(iface: string): boolean {
+  return iface === '' || iface === WIT.ROOT_INTERFACE;
 }
 
-// Tracks the resource instances of one component instance, by handle index. Indices are
-// shared by all resource types of the component instance and reused once freed, so an
-// id refers to the latest instance that held the index. Host-implemented instances have no
-// index; they are tracked by who holds them. Emits `change` events.
+// The resource instances of one component instance, as Γ (see docs/gamma.md) labels them. Γ
+// binds a label to each resource the guest holds of the host's, and to each the host holds of
+// the guest's; the rules apply where values cross between the UI or the host and the guest.
+// Emits `change` events.
 export class ResourceRegistry extends EventTarget {
   // Called for each new host-implemented instance, to observe what the guest does with it.
   public onHostInstance?: (instance: Instance) => void;
   // Called for each new instance, guest- or host-implemented.
   public onInstance?: (instance: Instance) => void;
 
-  // `clashing` names resources both sides implement, from `clashingNames`.
-  constructor(private readonly clashing: ReadonlySet<string> = new Set()) {
-    super();
-  }
-
-  private readonly slots = new Map<string, Slot>();
+  private readonly gamma = new gamma.Context();
+  // The resources the host implements: those the imports define.
+  private readonly imported: Set<WIT.ResourceClass>;
+  private readonly types = new Map<WIT.ResourceClass, ResourceType>();
+  // Identities of the objects that have crossed, distinct among all of them.
+  private readonly identities = new WeakMap<object, number>();
+  private lastIdentity = 0;
+  // Instances in creation order.
+  private instances: Instance[] = [];
   private readonly byId = new Map<string, Instance>();
   private readonly byObj = new Map<object, Instance>();
-  // Numbers host instances from 1, like handle indices.
-  private hostCount = 1;
   // The object whose destructor `drop` is running, which isn't the guest dropping it.
   private dropping?: object;
 
-  // Registers an instance returned to the UI, by an export or, when `fromGuest` is false, by
-  // the host directly.
-  public add(resource: WIT.ResourceClass, obj: object, origin: string, fromGuest = true): Instance {
-    const existing = this.byObj.get(obj);
-    if (existing?.holders) {
-      // An export returning a host object takes it from the guest.
-      this.hold(existing, existing.holders.guest - (fromGuest ? 1 : 0), true);
-    }
-    if (existing) {
-      return existing;
-    }
-    const handle = handleIndex(obj);
-    return this.create(resource, obj, origin, handle, handle === undefined ? { guest: 0, ui: true } : undefined);
+  constructor(imports: WIT.InterfaceClass[] = []) {
+    super();
+    this.imported = new Set(imports.flatMap((iface) => iface.get_resources()));
   }
 
-  // Registers a host object handed to the guest, e.g. the stream returned by `get-stdout`. One
-  // the UI held is the guest's now.
-  public acquire(resource: WIT.ResourceClass, obj: object, origin: string): Instance {
-    const existing = this.byObj.get(obj);
-    if (existing?.holders) {
-      this.hold(existing, existing.holders.guest + 1, false);
+  // τ, the resource's type in Γ: whose it is, and its qualified WIT name, e.g.
+  // `wasi:io/streams@0.2.3.output-stream`.
+  private ty(resource: WIT.ResourceClass): ResourceType {
+    let ty = this.types.get(resource);
+    if (!ty) {
+      const iface = resource._interface;
+      const name = isWorldLevel(iface) ? resource.witName : `${iface}.${resource.witName}`;
+      ty = { owner: this.imported.has(resource) ? 'host' : 'guest', name };
+      this.types.set(resource, ty);
     }
-    return existing ?? this.create(resource, obj, origin, undefined, { guest: 1, ui: false });
+    return ty;
   }
 
-  // The guest gave up a handle on a host object, by dropping it or moving it into an import.
-  // Returns the instance, if the guest held it and gave it up; not when the UI drops it.
-  public release(obj: object, state: 'moved' | 'dropped', fate: string): Instance | undefined {
+  private identity(obj: object): number {
+    let id = this.identities.get(obj);
+    if (id === undefined) {
+      id = ++this.lastIdentity;
+      this.identities.set(obj, id);
+    }
+    return id;
+  }
+
+  // Applies Γ's rule to a handle on `obj` that `sender` sends, own or a borrow, and returns its
+  // instance, made with `origin` if it is new. Bind and Lend keep the instance's label while Γ
+  // hasn't bound it, e.g. a host object that comes back to the guest; a fresh one otherwise.
+  // Throws if the rule's premises don't hold, e.g. an instance that already moved.
+  private relate(resource: WIT.ResourceClass, obj: object, borrow: boolean, sender: Sender, origin: string): Instance {
+    const ty = this.ty(resource);
+    const identity = this.identity(obj);
+    let instance = this.byObj.get(obj);
+    const rule = gamma.ruleOf(ty, borrow, sender);
+    let handle: string | undefined;
+    if (instance && (rule === 'bind' || rule === 'lend')) {
+      try {
+        handle = this.gamma.relate(ty, identity, borrow, sender, `${borrow ? 'borrow-' : ''}${instance.id}`);
+      } catch {
+        // The label is bound, e.g. as the guest already holds a handle on the object.
+      }
+    }
+    handle ??= this.gamma.relate(ty, identity, borrow, sender, undefined);
+    instance ??= this.create(resource, obj, origin, handle.replace(/^borrow-/, ''), identity, false);
+    return instance;
+  }
+
+  // The UI calls an export with `handles` among its arguments, including a method's `self`:
+  // owned host objects are the guest's now, and owned guest resources move back to it.
+  public sent(handles: Array<[WIT.ResourceClass, object, boolean]>, fate: string) {
+    for (const [resource, obj, borrow] of handles) {
+      const instance = this.relate(resource, obj, borrow, 'host', 'new mock');
+      if (!borrow) {
+        instance.ui = false;
+        this.update(instance, ['moved', fate]);
+      }
+    }
+  }
+
+  // An export returned `owned` to the UI, or threw them in an `err`: the guest's resources are
+  // new instances, and host objects are the UI's now.
+  public returned(owned: Array<[WIT.ResourceClass, object]>, origin: string) {
+    for (const [resource, obj] of owned) {
+      if (this.imported.has(resource) && !this.byObj.has(obj)) {
+        // A host object the guest got where the registry didn't see it.
+        this.hold(resource, obj, origin);
+        continue;
+      }
+      const instance = this.relate(resource, obj, false, 'guest', origin);
+      instance.ui = instance.host;
+      this.update(instance);
+    }
+  }
+
+  // The guest called an import with `owned` among its arguments, which it gives up.
+  public moved(owned: Array<[WIT.ResourceClass, object]>, fate: string) {
+    for (const [resource, obj] of owned) {
+      // Not a host object the guest got where the registry didn't see it.
+      if (this.byObj.has(obj)) {
+        this.update(this.relate(resource, obj, false, 'guest', ''), ['moved', fate]);
+      }
+    }
+  }
+
+  // An import returned `owned` to the guest, or threw them in an `err`, e.g. the stream
+  // `get-stdout` returns. One the UI held is the guest's now.
+  public acquired(owned: Array<[WIT.ResourceClass, object]>, origin: string) {
+    for (const [resource, obj] of owned) {
+      const instance = this.relate(resource, obj, false, 'host', origin);
+      instance.ui = false;
+      this.update(instance);
+    }
+  }
+
+  // The guest dropped a handle on a host object. Returns its instance, if the guest held it;
+  // not when the UI drops it.
+  public guestDropped(obj: object): Instance | undefined {
     const instance = this.byObj.get(obj);
-    if (instance?.holders && obj !== this.dropping) {
-      this.hold(instance, instance.holders.guest - 1, instance.holders.ui, [state, fate]);
-      return instance;
+    if (!instance?.host || obj === this.dropping || instance.guest === 0) {
+      return undefined;
     }
-    return undefined;
+    this.update(this.relate(instance.resource, obj, false, 'guest', ''), ['dropped', 'dropped by the guest']);
+    return instance;
+  }
+
+  // Ends the export call: the guest's borrows of the host objects it was lent end with it.
+  public endScope() {
+    this.gamma.endScope();
+  }
+
+  // Registers a host object the UI holds without the guest, e.g. a mock it is about to pass, or
+  // one the host returned when the UI called it directly. A new one gets a label of its own.
+  public hold(resource: WIT.ResourceClass, obj: object, origin: string): Instance {
+    let instance = this.byObj.get(obj);
+    if (!instance) {
+      const [label] = this.gamma.choices(this.ty(resource), false, []);
+      instance = this.create(resource, obj, origin, label, this.identity(obj), true);
+    }
+    instance.ui = true;
+    this.update(instance);
+    return instance;
+  }
+
+  // The UI passed `owned` host objects to the host directly, which takes them.
+  public gaveHost(owned: object[], fate: string) {
+    for (const obj of owned) {
+      const instance = this.byObj.get(obj);
+      if (instance?.host && instance.state === 'live') {
+        instance.ui = false;
+        this.update(instance, ['moved', fate]);
+      }
+    }
   }
 
   private create(
-    resource: WIT.ResourceClass, obj: object, origin: string, handle?: number, holders?: Instance['holders'],
+    resource: WIT.ResourceClass, obj: object, origin: string, id: string, identity: number, ui: boolean,
   ): Instance {
-    const prefix = resource.witName;
-    const number = handle ?? this.hostCount++;
-    // Host instances get slots apart from those of handle indices.
-    const key = handle === undefined ? `host${number}` : `${number}`;
-    const host = handle === undefined && this.clashing.has(prefix) ? 'host-' : '';
-    const instance: Instance = { id: `${host}${prefix}-${number}`, handle, resource, obj, state: 'live', origin, holders };
-    const slot = this.slots.get(key);
-    if (slot) {
-      slot.earlier.push(slot.current);
-      slot.current = instance;
-      slot.version++;
-    } else {
-      this.slots.set(key, { key, handle, current: instance, earlier: [], version: 0 });
-    }
-    this.byId.set(instance.id, instance);
+    const host = this.imported.has(resource);
+    const instance: Instance = { id, resource, obj, host, identity, state: 'live', origin, ui, guest: 0, version: 0 };
+    this.instances.push(instance);
+    this.byId.set(id, instance);
     this.byObj.set(obj, instance);
-    if (holders) {
+    if (host) {
       this.onHostInstance?.(instance);
     }
     this.onInstance?.(instance);
@@ -173,10 +225,29 @@ export class ResourceRegistry extends EventTarget {
     return instance;
   }
 
-  // Updates who holds a host-implemented instance; it is live while anyone does.
-  private hold(instance: Instance, guest: number, ui: boolean, ending?: [InstanceState, string]) {
-    instance.holders = { guest: Math.max(0, guest), ui };
-    if (instance.holders.guest > 0 || ui) {
+  // The number of handles the guest has on a host object: its bindings in Γ, but not those lent
+  // for an export call.
+  private guestHandles(instance: Instance): number {
+    const { name } = this.ty(instance.resource);
+    return this.gamma.bindings()
+      .filter((b) => b.ty.name === name && b.ty.owner === 'host' && b.id === instance.identity && !b.scoped).length;
+  }
+
+  // Whether the instance is still held: a guest resource the UI holds, as Γ binds it, or a host
+  // object the UI or the guest holds.
+  private held(instance: Instance): boolean {
+    if (instance.host) {
+      return instance.ui || instance.guest > 0;
+    }
+    return this.gamma.labelOf(this.ty(instance.resource), instance.identity) !== undefined;
+  }
+
+  // Updates the instance once it changed hands: live while anyone holds it, else `ending`.
+  private update(instance: Instance, ending?: [InstanceState, string]) {
+    if (instance.host) {
+      instance.guest = this.guestHandles(instance);
+    }
+    if (this.held(instance)) {
       instance.state = 'live';
       instance.fate = undefined;
     } else if (ending) {
@@ -193,83 +264,54 @@ export class ResourceRegistry extends EventTarget {
     return typeof obj === 'object' && obj !== null ? this.byObj.get(obj) : undefined;
   }
 
+  // The label of an object's handle: the one Γ binds it to, or the instance's.
   public idOf(obj: unknown): string | undefined {
-    return this.instanceOf(obj)?.id;
+    const instance = this.instanceOf(obj);
+    return instance && (this.gamma.labelOf(this.ty(instance.resource), instance.identity) ?? instance.id);
   }
 
   // The ids of all the instances there have been.
   public ids(): Set<string> {
-    return new Set([...this.slots.values()].flatMap((slot) => [slot.current, ...slot.earlier]).map((instance) => instance.id));
+    return new Set(this.instances.map((instance) => instance.id));
   }
 
   public instance(id: string): Instance | undefined {
     return this.byId.get(id);
   }
 
-  // Table rows by handle index; instances without one come last, in creation order.
-  public rows(): Slot[] {
-    const position = (slot: Slot) => slot.handle ?? Infinity;
-    return [...this.slots.values()].sort((a, b) => position(a) - position(b));
+  // Table rows, in creation order.
+  public rows(): Instance[] {
+    return this.instances;
   }
 
   // Live instances the UI holds, which it can pass to calls. Not host objects only the guest
   // holds, which aren't the UI's to give, even if the UI passed them to the guest before.
   public uiOwned(resource: WIT.ResourceClass): Instance[] {
-    return this.rows().map((slot) => slot.current)
-      .filter((i) => i.resource === resource && i.state === 'live' && callable(i));
+    return this.instances.filter((i) => i.resource === resource && i.state === 'live' && callable(i));
   }
 
   // Host objects the host owns, which it can return to the guest from an import: those the UI
   // holds, and those moved into the host. Not those the guest holds, which aren't the host's.
   public hostOwned(resource: WIT.ResourceClass): Instance[] {
-    return this.rows().map((slot) => slot.current)
-      .filter((i) => i.resource === resource && i.holders?.guest === 0 && i.state !== 'dropped');
+    return this.instances.filter((i) => i.resource === resource && i.host && i.state !== 'dropped' && i.guest === 0);
   }
 
   // Resources the UI has held instances of, whose methods it can call. Host resources only
   // the guest holds are just observed.
   public resources(): WIT.ResourceClass[] {
-    const instances = [...this.slots.values()].flatMap((slot) => [...slot.earlier, slot.current]);
-    return [...new Set(instances.filter(callable).map((i) => i.resource))];
+    return [...new Set(this.instances.filter(callable).map((i) => i.resource))];
   }
 
-  // Passes the host objects among `owned`, the owned arguments of a call the UI makes, to the
-  // guest, which gets a handle as the call starts, or `into` the host, which takes them.
-  public transfer(owned: object[], fate: string, into: 'guest' | 'host') {
-    for (const obj of owned) {
-      const instance = this.byObj.get(obj);
-      if (instance?.holders && instance.state === 'live') {
-        this.hold(instance, instance.holders.guest + (into === 'guest' ? 1 : 0), false, ['moved', fate]);
-      }
-    }
-  }
-
-  // Updates the states of instances the guest implements after a call, as their handles show.
-  public settle(fate: string) {
-    let changed = false;
-    for (const slot of this.slots.values()) {
-      const instance = slot.current;
-      if (instance.state !== 'live' || instance.holders) {
-        continue;
-      }
-      if (hasLiveHandle(instance.obj) === false) {
-        instance.state = 'moved';
-        instance.fate = fate;
-        slot.version++;
-        changed = true;
-      }
-    }
-    if (changed) {
-      this.changed();
-    }
-  }
-
-  // Drops the instance, running the resource's destructor.
+  // Drops the instance, running the resource's destructor. The UI's drop of a guest resource
+  // is a Move in Γ.
   public drop(id: string) {
     const instance = this.byId.get(id)!;
     const destructor = (instance.obj as any)[dispose];
     if (typeof destructor !== 'function') {
       throw new Error(`${id} can't be dropped`);
+    }
+    if (!instance.host) {
+      this.gamma.take(this.idOf(instance.obj)!);
     }
     this.dropping = instance.obj;
     try {
@@ -277,54 +319,38 @@ export class ResourceRegistry extends EventTarget {
     } finally {
       this.dropping = undefined;
     }
-    if (instance.holders) {
-      instance.holders.ui = false;
-    }
-    instance.state = 'dropped';
-    instance.fate = 'dropped';
-    this.touch(instance);
+    instance.ui = false;
+    this.update(instance, ['dropped', 'dropped']);
   }
 
-  // Forgets the row of an instance that is no longer live, including earlier occupants.
+  // Forgets the row of an instance that is no longer live.
   public dismiss(id: string) {
     const instance = this.byId.get(id);
-    const slot = instance && this.slotOf(instance);
-    if (slot && instance.state !== 'live') {
-      this.remove(slot);
-      this.changed();
+    if (instance && instance.state !== 'live') {
+      this.remove([instance]);
     }
   }
 
   // Forgets every row whose instance is no longer live.
   public dismissFreed() {
-    const freed = [...this.slots.values()].filter((slot) => slot.current.state !== 'live');
-    freed.forEach((slot) => this.remove(slot));
-    if (freed.length > 0) {
-      this.changed();
-    }
+    this.remove(this.instances.filter((instance) => instance.state !== 'live'));
   }
 
-  // The row an instance currently occupies; earlier occupants have none.
-  private slotOf(instance: Instance): Slot | undefined {
-    return [...this.slots.values()].find((slot) => slot.current === instance);
+  private remove(dead: Instance[]) {
+    if (dead.length === 0) {
+      return;
+    }
+    for (const instance of dead) {
+      this.byId.delete(instance.id);
+      this.byObj.delete(instance.obj);
+    }
+    this.instances = this.instances.filter((instance) => !dead.includes(instance));
+    this.changed();
   }
 
   private touch(instance: Instance) {
-    const slot = this.slotOf(instance);
-    if (slot) {
-      slot.version++;
-      this.changed();
-    }
-  }
-
-  private remove(slot: Slot) {
-    for (const instance of [...slot.earlier, slot.current]) {
-      if (this.byId.get(instance.id) === instance) {
-        this.byId.delete(instance.id);
-      }
-      this.byObj.delete(instance.obj);
-    }
-    this.slots.delete(slot.key);
+    instance.version++;
+    this.changed();
   }
 
   private changed() {
@@ -333,13 +359,13 @@ export class ResourceRegistry extends EventTarget {
 }
 
 // Who holds a live host-implemented instance, e.g. `held by you, guest ×2`; undefined for other
-// instances, whose holders aren't observed.
-export function holdersText({ holders, state }: Instance): string | undefined {
-  if (!holders || state !== 'live') {
+// instances.
+export function holdersText(instance: Instance): string | undefined {
+  if (!instance.host || instance.state !== 'live') {
     return undefined;
   }
-  const guest = holders.guest > 1 ? `guest ×${holders.guest}` : holders.guest === 1 ? 'guest' : undefined;
-  const names = [holders.ui ? 'you' : undefined, guest].filter((name) => name !== undefined);
+  const guest = instance.guest > 1 ? `guest ×${instance.guest}` : instance.guest === 1 ? 'guest' : undefined;
+  const names = [instance.ui ? 'you' : undefined, guest].filter((name) => name !== undefined);
   return `held by ${names.join(', ')}`;
 }
 
@@ -349,6 +375,7 @@ export function describeInstance(instance: Instance): string {
   const parts = [`from ${instance.origin}`, instance.fate, holdersText(instance)].filter((part) => part !== undefined);
   return `#${instance.id} (${parts.join('; ')})`;
 }
+
 
 // Whether a value of the type can contain resource handles.
 class HasResource extends WIT.Visitor<Set<WIT.RecClass>, boolean> {
@@ -465,7 +492,8 @@ function isHandle(value: unknown): value is object {
 
 // Collects the owned handles, and optionally the borrowed ones, inside a JS value of the given type.
 class Handles extends WIT.Visitor<any, void> {
-  public readonly found: Array<[WIT.ResourceClass, object]> = [];
+  // Each handle's resource and object, and whether it is a borrow.
+  public readonly found: Array<[WIT.ResourceClass, object, boolean]> = [];
 
   constructor(private readonly borrows: boolean) {
     super();
@@ -474,12 +502,12 @@ class Handles extends WIT.Visitor<any, void> {
   public visitType<T>(_t: WIT.Type<T>, _v: any): void {}
   public visitOwned(t: WIT.OwnedClass, _ty: WIT.Type, v: any): void {
     if (isHandle(v)) {
-      this.found.push([t.resource, v]);
+      this.found.push([t.resource, v, false]);
     }
   }
   public visitBorrow(t: WIT.BorrowClass, _ty: WIT.Type, v: any): void {
     if (this.borrows && isHandle(v)) {
-      this.found.push([t._ty.get_type() as WIT.ResourceClass, v]);
+      this.found.push([t._ty.get_type() as WIT.ResourceClass, v, true]);
     }
   }
   public visitOpt(t: WIT.OptClass, ty: WIT.Type, v: any): void {
@@ -520,11 +548,11 @@ class Handles extends WIT.Visitor<any, void> {
 export function ownedHandles(t: WIT.Type, value: any): Array<[WIT.ResourceClass, object]> {
   const visitor = new Handles(false);
   t.accept(visitor, value);
-  return visitor.found;
+  return visitor.found.map(([resource, obj]) => [resource, obj]);
 }
 
-// The owned and borrowed handles in the arguments of a call.
-export function argHandles(func: WIT.FuncClass, args: any[]): Array<[WIT.ResourceClass, object]> {
+// The owned and borrowed handles in the arguments of a call, and whether each is a borrow.
+export function argHandles(func: WIT.FuncClass, args: any[]): Array<[WIT.ResourceClass, object, boolean]> {
   const visitor = new Handles(true);
   func._args.forEach(([_, type], i) => type.accept(visitor, args[i]));
   return visitor.found;

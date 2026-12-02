@@ -3,7 +3,7 @@ import { CallRecord, Callee, describeCall, describeDrop } from './call-record';
 import { LogEntry } from './log';
 import { MOCK } from './dialog';
 import { MockFactory } from './draft';
-import { HostResources, isThenable } from './host-resources';
+import { ImportObserver, isThenable } from './import-observer';
 import { argHandles, ownedHandles, ResourceRegistry, returnedType, thrownType } from './resources';
 import { formatHandle, formatResult, formatThrown } from './wave';
 
@@ -12,7 +12,7 @@ export interface ExportsContext {
   exports: any;
   log(call: CallRecord): LogEntry;
   registry: ResourceRegistry;
-  host: HostResources;
+  host: ImportObserver;
   activity: CallActivity;
   // Mock instances of host resources, whose methods are mocked in the console.
   mocks: MockFactory;
@@ -74,24 +74,25 @@ function resourceClass(ctx: ExportsContext, iface: WIT.InterfaceClass, resource:
 }
 
 // Whether the call goes to the host rather than the guest: it is on an imported resource.
-function callsHost(ctx: ExportsContext, target: CallTarget, args: any[]): boolean {
+function callsHost(ctx: ExportsContext, target: CallTarget): boolean {
   switch (target.type) {
     case 'func':
       return false;
     case 'constructor':
     case 'static':
-      return ctx.host.isImported(target.resource);
     case 'method':
-      return !!ctx.registry.instanceOf(args[0])?.holders;
+      return ctx.host.isImported(target.resource);
   }
 }
 
 // jco throws a `ComponentError` carrying the `err` payload of a function returning a `result`.
+function errorPayload(func: WIT.FuncClass, err: unknown): { value: unknown } | undefined {
+  return thrownType(func) !== undefined && err instanceof Error && 'payload' in err ? { value: err.payload } : undefined;
+}
+
 function errorText(ctx: ExportsContext, func: WIT.FuncClass, err: unknown): unknown {
-  if (thrownType(func) !== undefined && err instanceof Error && 'payload' in err) {
-    return formatThrown(ctx.registry, func, err.payload);
-  }
-  return err;
+  const payload = errorPayload(func, err);
+  return payload ? formatThrown(ctx.registry, func, payload.value) : err;
 }
 
 function callee(target: CallTarget, args: any[]): Callee {
@@ -145,14 +146,14 @@ async function run(ctx: ExportsContext, target: CallTarget, name: string, func: 
   // first, so that the call shows them by id.
   const handles = argHandles(func, funcArgs);
   if (target.type === 'method') {
-    handles.push([target.resource, args[0]]);
+    handles.unshift([target.resource, args[0], true]);
   }
   for (const [resource, obj] of handles) {
     if (MOCK in obj && !registry.instanceOf(obj)) {
-      registry.add(resource, obj, 'new mock', false);
+      registry.hold(resource, obj, 'new mock');
     }
   }
-  const toHost = callsHost(ctx, target, args);
+  const toHost = callsHost(ctx, target);
   const record = describeCall(registry, toHost ? 'host' : 'export', callee(target, args), func, name, funcArgs);
   if (check && !check(record)) {
     return;
@@ -164,33 +165,73 @@ async function run(ctx: ExportsContext, target: CallTarget, name: string, func: 
     ctx.log(record).error(err);
     return;
   }
-  const owned = func._args.flatMap(([_, type], i) => ownedHandles(type, funcArgs[i]).map(([_, obj]) => obj));
   const fate = `moved into ${record.label}`;
   const entry = ctx.log(record);
-  // Owned host objects change hands as the call starts, before the guest can use them.
-  registry.transfer(owned, fate, toHost ? 'host' : 'guest');
+  if (toHost) {
+    // The host takes the owned host objects; the guest isn't involved.
+    registry.gaveHost(handles.filter(([_, __, borrow]) => !borrow).map(([_, obj]) => obj), fate);
+    await callHost(ctx, target, func, invoke, record, entry);
+    return;
+  }
+  try {
+    // The arguments cross into the guest as the call starts, before it can use them.
+    try {
+      registry.sent(handles, fate);
+    } catch (err) {
+      entry.error(err);
+      return;
+    }
+    let result: any;
+    try {
+      result = invoke();
+      // An import answered right away returns its value, which is registered before the
+      // import's log line shows it.
+      if (isThenable(result)) {
+        result = await result;
+      }
+    } catch (err) {
+      const payload = errorPayload(func, err);
+      const type = thrownType(func);
+      if (payload !== undefined && type) {
+        registry.returned(ownedHandles(type, payload.value), record.label);
+      }
+      entry.error(errorText(ctx, func, err));
+      (ctx.report ?? console.error)(err);
+      return;
+    }
+    if (target.type === 'constructor') {
+      registry.returned([[target.resource, result]], record.label);
+    } else {
+      const type = returnedType(func);
+      registry.returned(type ? ownedHandles(type, result) : [], record.label);
+    }
+    entry.result(target.type === 'constructor' ? formatHandle(registry, result, target.resource) : formatResult(registry, func, result));
+  } finally {
+    registry.endScope();
+  }
+}
+
+// A call the UI makes on the host directly, e.g. a host resource's constructor. What it returns
+// is the UI's.
+async function callHost(ctx: ExportsContext, target: CallTarget, func: WIT.FuncClass, invoke: () => any, record: CallRecord, entry: LogEntry) {
+  const { registry } = ctx;
   let result: any;
   try {
-    result = toHost ? ctx.host.callDirect(invoke) : invoke();
-    // An import answered right away returns its value, which is registered before the
-    // import's log line shows it.
+    result = ctx.host.callDirect(invoke);
     if (isThenable(result)) {
       result = await result;
     }
   } catch (err) {
-    registry.settle(fate);
     entry.error(errorText(ctx, func, err));
     (ctx.report ?? console.error)(err);
     return;
   }
-  // Settle moved arguments first: returned resources may reuse their handle indices.
-  registry.settle(fate);
   if (target.type === 'constructor') {
-    registry.add(target.resource, result, record.label, !toHost);
+    registry.hold(target.resource, result, record.label);
   } else {
     const type = returnedType(func);
     for (const [resource, obj] of type ? ownedHandles(type, result) : []) {
-      registry.add(resource, obj, record.label, !toHost);
+      registry.hold(resource, obj, record.label);
     }
   }
   entry.result(target.type === 'constructor' ? formatHandle(registry, result, target.resource) : formatResult(registry, func, result));

@@ -4,7 +4,7 @@ import { classMap } from 'lit/directives/class-map.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { drop, ExportsContext, watchContext } from './calls';
 import { MOCK } from './dialog';
-import { callable, holdersText, undroppable, Instance, InstanceState, Slot } from './resources';
+import { callable, holdersText, undroppable, Instance, InstanceState } from './resources';
 
 const STATE_VARIANTS: Record<InstanceState, string> = { live: 'success', moved: 'warning', dropped: 'neutral' };
 
@@ -19,20 +19,7 @@ function renderHistory(instance: Instance) {
     ${instance.fate ? html`<div class="instance-fate">→ ${instance.fate}</div>` : nothing}`;
 }
 
-// The earlier occupants of a reused handle index, oldest first.
-function renderEarlier(slot: Slot) {
-  if (slot.earlier.length === 0) {
-    return nothing;
-  }
-  return html`<details class="earlier">
-    <summary>${slot.earlier.length} earlier</summary>
-    <ul>
-      ${slot.earlier.map((i) => html`<li><code>${i.id}</code> · ${renderHistory(i)}</li>`)}
-    </ul>
-  </details>`;
-}
-
-// The resource instances of a component instance, one row per handle index.
+// The resource instances of a component instance, one row each, by their labels in Γ.
 @customElement('resource-table')
 export class ResourceTable extends LitElement {
   @property({ attribute: false }) accessor ctx!: ExportsContext;
@@ -64,7 +51,7 @@ export class ResourceTable extends LitElement {
 
   protected render() {
     const rows = this.ctx.registry.rows();
-    const live = rows.filter((slot) => slot.current.state === 'live').length;
+    const live = rows.filter((instance) => instance.state === 'live').length;
     const freed = rows.length - live;
     return html`
       <div class="panel-header">
@@ -81,10 +68,10 @@ export class ResourceTable extends LitElement {
           ? html`<div class="console-empty">No resource instances yet. Call a constructor or a function that returns a resource.</div>`
           : html`<table class="resource-table">
               <thead>
-                <tr><th title="Handle index">#</th><th>Instance</th><th>State</th><th>History</th><th></th></tr>
+                <tr><th>Instance</th><th>State</th><th>History</th><th></th></tr>
               </thead>
               <tbody>
-                ${repeat(rows, (slot) => `${slot.key}:${slot.version}`, (slot) => this.renderRow(slot))}
+                ${repeat(rows, (instance) => `${instance.id}:${instance.version}`, (instance) => this.renderRow(instance))}
               </tbody>
             </table>`}
       </div>
@@ -92,20 +79,18 @@ export class ResourceTable extends LitElement {
   }
 
   // Rows are keyed by version, so a changed row is re-created and plays its highlight.
-  private renderRow(slot: Slot) {
-    const instance = slot.current;
+  private renderRow(instance: Instance) {
     const { id, resource, state } = instance;
     const isLive = state === 'live';
     // Not the guest's handles on a host object, which are its own to drop.
     const canDrop = undroppable(instance) === undefined;
     return html`<tr class=${classMap({ 'resource-row': true, dead: !isLive })} data-id=${id}>
-      <td class="handle">${slot.handle ?? html`<span class="muted">host</span>`}</td>
       <td>
         ${this.renderId(instance)}
         <div class="instance-type">${resource.witName}${MOCK in instance.obj ? ' · mock' : ''}</div>
       </td>
       <td><wa-tag size="s" variant=${STATE_VARIANTS[state]}>${state}</wa-tag>${renderHolders(instance)}</td>
-      <td class="history">${renderHistory(instance)}${renderEarlier(slot)}</td>
+      <td class="history">${renderHistory(instance)}</td>
       <td class="row-actions">
         ${canDrop
           ? html`<wa-button

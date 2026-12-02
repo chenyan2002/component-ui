@@ -1,7 +1,7 @@
 import * as WIT from './wit';
 import { CallRecord } from './call-record';
 import { Answer, AnswerContext, AnswerSource, defaultAnswer, DefaultsLevel, RESTART } from './answering';
-import type { HostCode } from './host-resources';
+import type { HostCode } from './import-observer';
 import { answeredValue, CallEntry, CallLog, ImportEntry, isOwnCall } from './call-log';
 import { canonicalWave, mapHandles } from './wave';
 

@@ -13,7 +13,7 @@ import { errorText } from './log';
 import { collapsedFrames } from './frames';
 import { JSPI_SUPPORTED, loadComponent } from './loader';
 import { mapHandles } from './wave';
-import { byImportName } from './host-resources';
+import { byImportName } from './import-observer';
 import { importTemplate } from './import-template';
 import { nodePlatform } from './platform-node';
 import { describeInstance } from './resources';

@@ -139,7 +139,6 @@ test('kv-store: host resources created in the UI are passed to handle', async ({
   await call(funcCard(request, 'new'));
   // The stub's JavaScript answers the call, which the console marks.
   await expectCall(page, 'fastly:compute/http-req/request@0.1.0.new()', 'ok', 'ok(#request-1)// javascript');
-  await expect(row(page, 'request-1').locator('td.handle')).toHaveText('host');
   await expect(row(page, 'request-1').locator('.instance-holders')).toHaveText('held by you');
   const pollable = resource(page, 'fastly:compute/async-io/pollable@0.1.0');
   await pollable.locator('.section-summary').click();

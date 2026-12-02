@@ -12,9 +12,9 @@ test a subcomponent before composing it with `wac`.
 - **UI widget from WIT types.** Each WIT type maps to a UI widget, so you can enter valid arguments structurally in the browser.
 - **Mock imports interactively.** Any import that hasn't been implemented is mocked: when the
   guest calls it, the console prompts for its return value, and the guest waits for your answer. This includes methods of imported/host resources, which can also be passed to exports as mock arguments.
-- **Resource table.** Tracks each resource handle: who created it, whether it is live, moved
-  or dropped, and which handle index it reuses. Live instances can be picked as arguments, and
-  dropped from the table.
+- **Resource table.** Tracks each resource instance by its label, as proxy-component's Γ gives
+  it: who created it, who holds it, and whether it is live, moved or dropped. Live instances can
+  be picked as arguments, and dropped from the table.
 - **Deterministic replay.** The call logs can be saved locally and replayed in the [command line](#command-line).
   The call log of imports implemented in JavaScript and of the WASI shim are also recorded, so a replay is deterministic.
 
@@ -118,10 +118,8 @@ npm run build:bindgen
   the skill tells agents to ask for them.
 - While a call is waiting on an import, other calls are disabled, since the component instance
   can't be re-entered.
-- jco doesn't expose the handle index of a host-implemented resource, so the resource table shows
-  host instances as `host` and numbers them in creation order (e.g. `#y-1`) rather than by handle.
-  If the host and the component both implement a resource of the same name, the host's instances
-  are prefixed, e.g. `#host-y-1`, so ids stay unique.
+- Instances are labelled as proxy-component labels them, not by handle index: the resource's
+  name and a number counted across all resources and never reused, e.g. `#x-1`, then `#y-2`.
 
 ## Acknowledgement
 

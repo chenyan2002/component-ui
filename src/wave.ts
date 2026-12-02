@@ -262,11 +262,10 @@ export function formatThrown(registry: ResourceRegistry, func: WIT.FuncClass, pa
   return formatValue(registry, func._ret[0], { tag: 'err', val: payload });
 }
 
-// Whether `id` can be the id of an instance of the resource, e.g. `x-1`, or `host-x-1` for the
-// host's when the guest also implements an `x`.
+// Whether `id` can be the id of an instance of the resource, e.g. `x-1`.
 function isIdOf(id: string, resource: WIT.ResourceClass): boolean {
   const name = `${resource.witName}-`;
-  return [id, id.replace(/^host-/, '')].some((rest) => rest.startsWith(name) && /^\d+$/.test(rest.slice(name.length)));
+  return id.startsWith(name) && /^\d+$/.test(id.slice(name.length));
 }
 
 // The label of a new mock, which no instance id can be: ids end in a number. `#mock-x-2` is also

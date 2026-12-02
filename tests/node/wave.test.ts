@@ -108,7 +108,11 @@ test('handles select instances by id', () => {
   const rec = WIT.Rec();
   const y = WIT.Resource('Y', {}, 'imports');
   rec.fill(y);
-  const instance = registry.add(y, {}, 'test', false);
+  // A host object the UI holds gets a label of its own.
+  const registry = new ResourceRegistry([WIT.Interface('imports', {}, { Y: rec })]);
+  const format = (t: WIT.Type, value: any) => formatValue(registry, t, value);
+  const parse = (t: WIT.Type, text: string) => parseDraft(t, parseWave(t, text), registry);
+  const instance = registry.hold(y, {}, 'test');
   assert.equal(instance.id, 'y-1');
   assert.equal(format(WIT.Owned(rec), instance.obj), '#y-1');
   assert.equal(format(WIT.Borrow(rec), instance.obj), '#borrow-y-1');
@@ -129,7 +133,7 @@ test('handles select instances by id', () => {
 
 test('labels of resources whose names look like prefixes', () => {
   // A resource named `borrow` has ids like `borrow-1`, and one named `host-y` ids like
-  // `host-y-1`, which the host's instances of a `y` have too.
+  // `host-y-1`, which no instance of a `y` has.
   const borrow = WIT.Rec();
   borrow.fill(WIT.Resource('Borrow', {}, 'imports'));
   const hostY = WIT.Rec();
@@ -141,8 +145,7 @@ test('labels of resources whose names look like prefixes', () => {
   assert.equal(id(WIT.Borrow(borrow), '#borrow-borrow-1'), 'borrow-1');
   assert.throws(() => parseWave(WIT.Borrow(borrow), '#borrow-1'));
   assert.equal(id(WIT.Owned(hostY), '#host-y-1'), 'host-y-1');
-  assert.equal(id(WIT.Owned(y), '#host-y-1'), 'host-y-1');
-  assert.equal(id(WIT.Borrow(y), '#borrow-host-y-1'), 'host-y-1');
+  assert.throws(() => parseWave(WIT.Owned(y), '#host-y-1'));
 });
 
 test('#mock-y-2 is a new mock, which is to get the id y-2', () => {
