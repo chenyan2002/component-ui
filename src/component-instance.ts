@@ -4,13 +4,13 @@ import { CallLog } from './call-log';
 import { CallRecord } from './call-record';
 import { CallActivity, ExportsContext } from './calls';
 import { Constructed, ImportDialogs } from './dialog';
-import { draftErrors, Giver, INVALID, instanceChoices, parseDraft } from './draft';
+import { Giver, instanceChoices } from './draft';
 import { HostCode, ImportObserver, Replayed } from './import-observer';
 import { errorText, ImportLog, ImportPrompt } from './log';
 import { instantiate, LoadedComponent } from './loader';
 import { Platform } from './platform';
 import { resourcesOf, ResourceRegistry, thrownType } from './resources';
-import { canonicalWave, formatValue, labelsOf, parseWave } from './wave';
+import { canonicalWave, formatValue, labelsOf, parseWave, parseWaveValue } from './wave';
 
 // An instance of a component, as the UI and the CLI run it: its resource instances, the host's
 // side of its imports, and the log of what it does. The mocked imports are answered from an
@@ -201,20 +201,13 @@ export class ComponentInstance {
       this.recorded.set(record, { answer, type, func });
       return { by: answer, labels };
     }
-    let value: any = INVALID;
-    let errors: string[] = [];
-    try {
-      const draft = parseWave(type, answer.value);
-      value = parseDraft(type, draft, this.registry, this.dialogs, 'host');
-      errors = draftErrors(draft);
-    } catch (err) {
-      errors = [errorText(err)];
-    }
-    if (value === INVALID) {
-      const reason = `${answer.source}: ${answer.value} is no ${type.name}: ${errors.join('; ')}`;
+    const parsed = parseWaveValue(type, answer.value, this.registry, this.dialogs, 'host');
+    if (!parsed.ok) {
+      const reason = `${answer.source}: ${answer.value} is no ${type.name}: ${parsed.errors.join('; ')}`;
       // Going on, the host's code answers, as without a recording.
       return this.goesOn(reason) ? undefined : stop(reason);
     }
+    const { value } = parsed;
     // jco returns the `ok` payload of a `result` and throws the `err` payload.
     if (thrownType(func) === undefined) {
       return { by: answer, returns: () => value };

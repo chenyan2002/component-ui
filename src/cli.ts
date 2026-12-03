@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import * as WIT from './wit';
-import { unversioned } from './call-record';
+import { callParameters, unversioned } from './call-record';
 import { implementedImports, parseAnswer, parseScript, Script, scriptHeader, ScriptLine, scriptOf, scriptText } from './answers';
 import { Answer, DEFAULTS_LEVELS, DefaultsLevel } from './answering';
 import { answeredValue, CallEntry, CallLog, ImportEntry, isOwnCall, StreamEntry } from './call-log';
@@ -56,6 +56,10 @@ Options:
   --defaults <level>      Answers past the file's last: 'happy' (the default) takes 'ok' and new
                           mocks where there is an obvious answer; 'none' stops at every mocked
                           import that needs an answer
+  --ignore-import-args    Doesn't check an import's arguments against its line: the line answers
+                          the guest's call of the same import whatever it passes, and 'drop'
+                          lines are ignored; --save writes the guest's arguments and drops, e.g.
+                          to update the file after the guest changed what it passes
   --imports <pkg>=<file>  Implements an imported package, e.g. 'docs:adder/add=add.js', in JavaScript.
                           --save records its answers, which a replay without it gives the guest;
                           with --imports again, the JavaScript answers, and the objects it
@@ -103,9 +107,9 @@ function namedTypes(t: WIT.Type, found: Map<string, WIT.Type>) {
 // A function's signature as a call to it is written, e.g. `exports/x.get-a(self: borrow<x>) -> s32`.
 function signature(callee: string, func: WIT.FuncClass, types: Map<string, WIT.Type>, resource?: WIT.ResourceClass): string {
   [...func._args.map(([_, ty]) => ty), ...(func.ret ? [func.ret] : [])].forEach((ty) => namedTypes(ty, types));
-  const self = func.callKind === 'method' && resource ? [`self: borrow<${resource.witName}>`] : [];
+  const params = callParameters(func, resource).map(([name, ty]) => `${name}: ${ty.name}`);
   const ret = func.ret ? ` -> ${func.ret.name}` : '';
-  return `${callee}(${[...self, ...func._args.map(([name, ty]) => `${name}: ${ty.name}`)].join(', ')})${ret}`;
+  return `${callee}(${params.join(', ')})${ret}`;
 }
 
 async function inspect(file: string, wasiShim: boolean, print: (line: string) => void) {
@@ -308,7 +312,7 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
   const wasiShim = !values['no-wasi-shim'];
   // The answers recorded from the JavaScript of --imports, which runs again, give the labels of
   // the objects it returns.
-  const script = new Script(lines, level);
+  const script = new Script(lines, level, false, values['ignore-import-args'] ?? false);
   // The calls: those of the command line, or of the file, which must be the same if both have them.
   const fileCalls = script.calls;
   if (argCalls.length > 0 && fileCalls.length > 0 && argCalls.join('\n') !== fileCalls.map((line) => line.call).join('\n')) {
@@ -372,6 +376,7 @@ async function main(argv: string[], print: (line: string) => void = console.log)
       save: { type: 'string' },
       trace: { type: 'string' },
       defaults: { type: 'string' },
+      'ignore-import-args': { type: 'boolean' },
       imports: { type: 'string', multiple: true },
       from: { type: 'string' },
       all: { type: 'boolean' },

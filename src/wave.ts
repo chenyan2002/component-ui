@@ -1,8 +1,12 @@
 import * as WIT from './wit';
-import { BoolDraft, bytesDraft, CaseDraft, Draft, FieldsDraft, isBytes, ListDraft, OptDraft, SPECIAL_FLOATS, TextDraft, toInteger } from './draft';
+import {
+  BoolDraft, bytesDraft, CaseDraft, Draft, draftErrors, FieldsDraft, Giver, INVALID, isBytes, ListDraft,
+  MockFactory, OptDraft, parseDraft, SPECIAL_FLOATS, TextDraft, toInteger,
+} from './draft';
+import { errorText } from './log';
 import { wave } from './obj/bindgen';
 import type { TypeNode, ValueNode } from './obj/interfaces/local-bindgen-wave';
-import { thrownType } from './resources';
+import { ResourceRegistry, thrownType } from './resources';
 
 // What formatting needs of the registry: the label of an object's handle, if it has one.
 export interface Labels {
@@ -404,6 +408,18 @@ export function labelsOf(text: string): string[] {
 export function parseWave(t: WIT.Type, text: string): Draft {
   const nodes = wave.parse(typeNodesOf(t), text);
   return t.accept(new ToDraft(nodes), nodes.length - 1);
+}
+
+export function parseWaveValue(
+  type: WIT.Type, text: string, registry: ResourceRegistry, mock: MockFactory, giver: Giver,
+): { ok: true; value: any } | { ok: false; errors: string[] } {
+  try {
+    const draft = parseWave(type, text);
+    const value = parseDraft(type, draft, registry, mock, giver);
+    return value === INVALID ? { ok: false, errors: draftErrors(draft) } : { ok: true, value };
+  } catch (err) {
+    return { ok: false, errors: [errorText(err)] };
+  }
 }
 
 // Calls `fn` on each `#label` of the text outside string and char literals, replacing it.

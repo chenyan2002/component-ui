@@ -1,74 +1,42 @@
 use heck::ToLowerCamelCase;
-use std::collections::hash_map::RandomState;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasher, Hash};
 
 #[derive(Default, Clone)]
 pub struct LocalNames {
     // map from exact name to generated local name
-    local_name_ids: HashMap<u64, String>,
+    local_name_ids: HashMap<String, String>,
     local_names: HashSet<String>,
-    random_state: RandomState,
 }
 
-impl<'a> LocalNames {
-    /// provide known global identifier names to exclude from being assigned
-    pub fn exclude_globals(&mut self, globals: &[&str]) {
-        for name in globals {
-            self.local_names.insert(name.to_string());
+impl LocalNames {
+    /// Get or create a unique identifier, keyed by interface ID.
+    pub fn get_or_create(&mut self, unique_id: &str, goal_name: &str) -> (&str, bool) {
+        match self.local_name_ids.entry(unique_id.to_owned()) {
+            Entry::Occupied(entry) => (entry.into_mut(), true),
+            Entry::Vacant(entry) => {
+                let goal = Self::create_once(&mut self.local_names, goal_name);
+                (entry.insert(goal), false)
+            }
         }
     }
 
-    /// get a unique identifier name for a string once (can't be looked up again)
-    pub fn create_once(&'a mut self, goal_name: &str) -> &'a str {
-        let goal_name = if let Some(last_char) = goal_name.rfind('/') {
-            &goal_name[last_char + 1..]
-        } else {
-            goal_name
-        };
+    fn create_once(local_names: &mut HashSet<String>, goal_name: &str) -> String {
+        let goal_name = goal_name.rsplit('/').next().unwrap();
         let mut goal = to_js_identifier(goal_name);
-        if self.local_names.contains(&goal) {
+        if local_names.contains(&goal) {
             let mut idx = 1;
             loop {
                 let valid_name_suffixed = format!("{goal}${idx}");
-                if !self.local_names.contains(&valid_name_suffixed) {
+                if !local_names.contains(&valid_name_suffixed) {
                     goal = valid_name_suffixed;
                     break;
                 }
                 idx += 1;
             }
         }
-        self.local_names.insert(goal.to_string());
-        self.local_names.get(&goal).unwrap()
-    }
-
-    pub fn get<H: Hash>(&'a self, unique_id: H) -> &'a str {
-        let hash = self.random_state.hash_one(&unique_id);
-        if !self.local_name_ids.contains_key(&hash) {
-            panic!("Internal error, no name defined in local names map");
-        }
-        &self.local_name_ids[&hash]
-    }
-
-    pub fn try_get<H: Hash>(&'a self, unique_id: H) -> Option<&'a str> {
-        let hash = self.random_state.hash_one(&unique_id);
-        if !self.local_name_ids.contains_key(&hash) {
-            return None;
-        }
-        Some(&self.local_name_ids[&hash])
-    }
-
-    /// get or create a unique identifier for a string while storing the lookup by unique id
-    pub fn get_or_create<H: Hash>(&'a mut self, unique_id: H, goal_name: &str) -> (&'a str, bool) {
-        let hash = self.random_state.hash_one(&unique_id);
-        let mut seen = true;
-        #[allow(clippy::map_entry)]
-        if !self.local_name_ids.contains_key(&hash) {
-            let goal = self.create_once(goal_name).to_string();
-            self.local_name_ids.insert(hash, goal);
-            seen = false;
-        }
-        (self.local_name_ids.get(&hash).unwrap(), seen)
+        local_names.insert(goal.clone());
+        goal
     }
 }
 

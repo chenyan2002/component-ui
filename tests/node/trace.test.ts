@@ -53,4 +53,6 @@ test('a trace whose entries don\'t follow each other is rejected', () => {
   assert.throws(() => parseTrace('{"ImportDrop":{"handle":"t"}}', 't'), /^Error: t:1: expected a handle, e.g. #y-3, got t/);
   assert.throws(() => parseTrace('{"Call":{}}', 't'), /^Error: t:1: expected one of ExportArgs/);
   assert.throws(() => parseTrace('{"ExportArgs":{"method":"f"}}', 't'), /^Error: t:1: invalid ExportArgs/);
+  assert.throws(() => parseTrace('{"ImportArgs":null}', 't'), /^Error: t:1: invalid ImportArgs/);
+  assert.throws(() => parseTrace('{"ExportRet":null}', 't'), /^Error: t:1: invalid ExportRet/);
 });

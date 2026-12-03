@@ -1,5 +1,18 @@
 import { expect, test } from '@playwright/test';
+import type { ConsolePanel } from '../../src/console';
 import { arg, call, callEntry, consoleSettings, expectCall, funcCard, importPrompt, loadExample, rows, streamEntries } from './helpers';
+
+test('writes before the next render all appear in the console', async ({ page }) => {
+  await loadExample(page, 'printer.wasm');
+  await page.evaluate(() => {
+    const panel = document.querySelector<ConsolePanel>('console-panel')!;
+    panel.print('stdout', 'first');
+    panel.print('stdout', ' second');
+    panel.print('stderr', 'warning');
+  });
+  await expect(streamEntries(page, 'stdout')).toHaveText(['first second']);
+  await expect(streamEntries(page, 'stderr')).toHaveText(['warning']);
+});
 
 test('stdout and stderr appear in the console', async ({ page }) => {
   await loadExample(page, 'printer.wasm');

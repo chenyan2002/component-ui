@@ -244,13 +244,12 @@ impl<'a> Bindgen<'a> {
             iface.pp_ty(&param.ty);
             iface.src.push_str("]");
         }
-        iface.src.push_str("], [");
-        if let Some(ty) = func.result {
-            if !matches!(func.kind, FunctionKind::Constructor(_)) {
-                iface.pp_ty(&ty);
-            }
-        }
         iface.src.push_str("], ");
+        match func.result {
+            Some(ty) if !matches!(func.kind, FunctionKind::Constructor(_)) => iface.pp_ty(&ty),
+            _ => iface.src.push_str("undefined"),
+        }
+        iface.src.push_str(", ");
         let kind = match &func.kind {
             FunctionKind::Freestanding => "''",
             FunctionKind::Method(_) => "'method'",

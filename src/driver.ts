@@ -1,16 +1,15 @@
 import * as WIT from './wit';
 import { AnswerSource, TRAP } from './answering';
 import { CallEntry, CallLog } from './call-log';
-import { callTypes } from './call-record';
+import { callParameters } from './call-record';
 import { allCallables, Callable, ExportCallables, exportCallables, heldResources, interfaceCallables } from './callables';
 import { call, drop, ExportsContext } from './calls';
 import { ComponentInstance, Stopped } from './component-instance';
-import { draftErrors, Giver, INVALID, parseDraft } from './draft';
-import { errorText } from './log';
+import { Giver } from './draft';
 import { LoadedComponent, loadComponent } from './loader';
 import { Platform } from './platform';
 import { ResourceRegistry, undroppable } from './resources';
-import { parseWave } from './wave';
+import { parseWaveValue } from './wave';
 
 export type { Stopped };
 
@@ -47,7 +46,7 @@ export interface DriverOptions {
 
 export class Driver {
   private instance!: ComponentInstance;
-  private readonly exports: ExportCallables;
+  public readonly exports: ExportCallables;
   // The functions of the exports and of the resources they use, by callee; and of the imports.
   private readonly callables: Map<string, Callable>;
   private readonly imports: Map<string, Callable>;
@@ -148,8 +147,13 @@ export class Driver {
     const [callee, argText] = splitCall(text);
     const { target, key, func } = this.resolve(callee);
     const args = this.parseArgs(func, target.type === 'func' ? undefined : target.resource, argText);
-    const nextStop = () => new Promise<Stopped>((resolve) => (this.stopped = resolve));
-    let stopped = nextStop();
+    const stopped = new Promise<Stopped>((resolve) => {
+      this.stopped = (stop) => {
+        if (!stop.unanswered || !waitForAnswers) {
+          resolve(stop);
+        }
+      };
+    });
     let differs: string | undefined;
     const done = call(this.ctx, target, key, func, args, expected).then((why) => {
       differs = why;
@@ -158,10 +162,6 @@ export class Driver {
     let stop: Stopped | undefined;
     try {
       stop = await Promise.race([done, stopped]);
-      while (stop?.unanswered && waitForAnswers) {
-        stopped = nextStop();
-        stop = await Promise.race([done, stopped]);
-      }
     } finally {
       this.stopped = undefined;
     }
@@ -189,27 +189,18 @@ export class Driver {
 
   // The arguments, as written, of a call to `func`, a method of `resource` if given.
   private parseArgs(func: WIT.FuncClass, resource: WIT.ResourceClass | undefined, text: string): any[] {
-    const types = callTypes(func, resource);
+    const types = callParameters(func, resource).map(([, type]) => type);
     if (types.length === 0) {
       if (text.trim() !== '') {
         throw new Error('The function takes no arguments');
       }
       return [];
     }
-    const tuple = WIT.Tuple(types);
-    let value: any = INVALID;
-    let errors: string[];
-    try {
-      const draft = parseWave(tuple, `(${text})`);
-      value = parseDraft(tuple, draft, this.registry, this.ctx.mocks, 'ui');
-      errors = draftErrors(draft);
-    } catch (err) {
-      errors = [errorText(err)];
+    const parsed = parseWaveValue(WIT.Tuple(types), `(${text})`, this.registry, this.ctx.mocks, 'ui');
+    if (!parsed.ok) {
+      throw new Error(['Invalid arguments: ' + parsed.errors.join('; '), ...this.instancesFor(types, 'ui')].join('; '));
     }
-    if (value === INVALID) {
-      throw new Error(['Invalid arguments: ' + errors.join('; '), ...this.instancesFor(types, 'ui')].join('; '));
-    }
-    return value;
+    return parsed.value;
   }
 
   // The instances that could be passed as handles in values of the types, one line per resource,

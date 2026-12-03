@@ -1,7 +1,8 @@
 import { expect, Locator, Page, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import {
-  answerImport, applyImports, call, callEntries, callEntry, download, expectCall, funcCard, importPrompt, loadExample, uploadFixture, Y,
+  answerImport, applyImports, call, callEntries, callEntry, consoleSettings, download, expectCall, funcCard, importPrompt, loadExample,
+  uploadFixture, Y,
 } from './helpers';
 
 // The trace pane: the run as an answers file, which follows the console, and which Run replays
@@ -89,7 +90,7 @@ test('a hole asks in the console, and the replay goes on with the trace', async 
   await expect(leftNotice(page)).toHaveCount(0);
 });
 
-test('a run that leaves the trace goes on live, and says where', async ({ page }) => {
+test('a run that leaves the trace goes on live, and Undo restores the trace after Run or Clear', async ({ page }) => {
   const recorded = await record(page);
   // Without the guest's first set-a, its line is the next get-a's.
   const edited = recorded.replace(/^imports\/y\.set-a\(#borrow-y-1, 20\)\n/m, '');
@@ -103,6 +104,49 @@ test('a run that leaves the trace goes on live, and says where', async ({ page }
     `trace:${line}: the answer is for imports/y.get-a, but the guest called imports/y.set-a(#borrow-y-1, 20)`);
   // The trace is the run, as the JavaScript answered it.
   expect(body(await trace(page).inputValue())).toBe(body(recorded));
+
+  // Undo brings the lines the run dropped back, as the trace before the edit.
+  await page.locator('trace-pane .trace-undo').click();
+  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
+  await expect(leftNotice(page)).toHaveCount(0);
+  await expect(trace(page)).toHaveValue(recorded);
+  await expect(page.locator('trace-pane .trace-undo')).toHaveAttribute('disabled');
+  // Clear starts over with an empty trace, which Undo goes back from.
+  await page.locator('trace-pane .trace-clear').click();
+  await expect(page.locator('console-panel .console-empty')).toBeVisible();
+  await expect(trace(page)).toHaveValue(/^(\/\/!.*\n)*$/);
+  await page.locator('trace-pane .trace-undo').click();
+  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
+  await expect(trace(page)).toHaveValue(recorded);
+});
+
+test('by default, a replay in the browser ignores the arguments of imports, and the trace takes the guest\'s', async ({ page }) => {
+  const recorded = await record(page);
+  const edited = recorded.replace('imports/y.set-a(#borrow-y-1, 20)', 'imports/y.set-a(#borrow-y-1, 99)');
+  const ignoreArgs = async (check: boolean) => {
+    const dialog = await consoleSettings(page);
+    const toggle = dialog.locator('wa-switch.console-ignore-args');
+    await expect(toggle).toHaveJSProperty('checked', !check);
+    await toggle.locator('[part="control"]').click();
+    await expect(toggle).toHaveJSProperty('checked', check);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(dialog).not.toHaveAttribute('open');
+  };
+  // Ignored by default: the line answers the call, and the trace has the guest's arguments.
+  await runTrace(page, edited);
+  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
+  await expect(leftNotice(page)).toHaveCount(0);
+  expect(body(await trace(page).inputValue())).toBe(body(recorded));
+  // Checked, the call with other arguments leaves the trace.
+  await ignoreArgs(false);
+  await runTrace(page, edited);
+  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
+  await expect(leftNotice(page).locator('.log-output pre')).toContainText(
+    'the answer is for imports/y.set-a(#borrow-y-1, 99), but the guest called imports/y.set-a(#borrow-y-1, 20)');
+  // The choice is kept, until it is changed back.
+  await page.reload();
+  await loadExample(page, 'resource.wasm');
+  await ignoreArgs(true);
 });
 
 test('an edited trace waits for Run, and Revert follows the run again', async ({ page }) => {
@@ -151,25 +195,6 @@ test('a proxy-component trace, pasted or opened, reads as its answers file, and 
   await trace(page).fill('{"ImportRet":{"method":"m","ret":"1"}}\n');
   await expect(page.locator('trace-pane .trace-problem')).toHaveText(/^trace:1: a return without a call/);
   await expect(page.locator('trace-pane .trace-run')).toHaveAttribute('disabled');
-});
-
-test('Undo runs the trace that the last Run or Clear replaced', async ({ page }) => {
-  const recorded = await record(page);
-  await runTrace(page, recorded.replace(/^imports\/y\.set-a\(#borrow-y-1, 20\)\n/m, ''));
-  await expect(leftNotice(page)).toHaveCount(1);
-  // Undo brings the lines the run dropped back, as the trace before the edit.
-  await page.locator('trace-pane .trace-undo').click();
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  await expect(leftNotice(page)).toHaveCount(0);
-  expect(await trace(page).inputValue()).toBe(recorded);
-  await expect(page.locator('trace-pane .trace-undo')).toHaveAttribute('disabled');
-  // Clear starts over with an empty trace, which Undo goes back from.
-  await page.locator('trace-pane .trace-clear').click();
-  await expect(page.locator('console-panel .console-empty')).toBeVisible();
-  await expect(trace(page)).toHaveValue(/^(\/\/!.*\n)*$/);
-  await page.locator('trace-pane .trace-undo').click();
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  expect(await trace(page).inputValue()).toBe(recorded);
 });
 
 test('a trace dropped on the page opens in the pane, to run', async ({ page }) => {

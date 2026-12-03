@@ -1,6 +1,5 @@
 import { html, nothing } from 'lit';
-import * as WIT from './wit';
-import { Callable, ExportCallables, exportCallables, heldResources, ResourceCallables } from './callables';
+import { Callable, ExportCallables, heldResources, ResourceCallables } from './callables';
 import { ExportsContext } from './calls';
 import { qualifiedResource } from './call-record';
 import './func-card';
@@ -67,8 +66,7 @@ function renderHostResources(ctx: ExportsContext, exports: ExportCallables, show
   </wa-details>`];
 }
 
-export function renderExports(ctx: ExportsContext, interfaces: WIT.InterfaceClass[], shown: Search) {
-  const exports = exportCallables(interfaces);
+export function renderExports(ctx: ExportsContext, exports: ExportCallables, shown: Search) {
   return renderHostResources(ctx, exports, shown).concat(exports.interfaces.map(({ iface, funcs, resources }) => {
     const name = iface.isRoot ? 'world exports' : iface._name;
     const inIface = within(shown, name);

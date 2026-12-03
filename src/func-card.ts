@@ -1,6 +1,7 @@
 import { html, LitElement, nothing, PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import * as WIT from './wit';
+import { callParameters } from './call-record';
 import { call, CallTarget, ExportsContext, watchContext } from './calls';
 import { Draft, initDraft, parseArgs, randomize, TextDraft } from './draft';
 import { FormContext, renderField, typeName } from './form';
@@ -52,8 +53,7 @@ export class FuncCard extends LitElement {
 
   // The arguments of the form; methods take the instance first.
   private get args(): Array<[string, WIT.Type]> {
-    const args = this.func._args;
-    return this.target.type === 'method' ? [['self', WIT.borrowOf(this.target.resource)], ...args] : args;
+    return callParameters(this.func, this.target.type === 'method' ? this.target.resource : undefined);
   }
 
   protected willUpdate(changed: PropertyValues<this>) {

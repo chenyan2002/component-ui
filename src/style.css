@@ -628,6 +628,10 @@ trace-pane {
 .console-defaults wa-radio {
   margin-bottom: var(--wa-space-s);
 }
+.console-ignore-args {
+  display: block;
+  margin-bottom: var(--wa-space-l);
+}
 /* An answer the happy path gave, at the end of its line. */
 .log-trace-mark {
   all: unset;

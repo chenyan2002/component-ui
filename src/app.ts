@@ -8,7 +8,6 @@ import {
   CallLine, implementedImports, Left, parseScript, Script, scriptHeader, ScriptLine, scriptLinesText, scriptOf, scriptText,
 } from './answers';
 import { browserPlatform, readWasm } from './platform-browser';
-import { ExportsContext } from './calls';
 import { CallEntry, ImportEntry } from './call-log';
 import { ConsolePanel, ConsoleTrace } from './console';
 import './console';
@@ -68,9 +67,6 @@ interface Session {
   // Whether the exports involve resources, which shows the resource table from the start.
   exportsResources: boolean;
   status: 'instantiating' | 'ready' | 'failed';
-  // Bumped on each instantiation so the export cards start fresh.
-  generation: number;
-  ctx?: ExportsContext;
   error?: unknown;
   // The instance, and the trace it replays, which goes on live past its lines; the trace's lines
   // of the calls made, for their comments; and how many runs started, so that one replaced by
@@ -227,7 +223,7 @@ export class ComponentApp extends LitElement {
   private renderWorkspace(s: Session) {
     // Shown for exports involving resources, or once the guest gets one, e.g. a stdout stream.
     // It is collapsed rather than removed, so the export cards keep their state.
-    const resources = s.exportsResources || (s.ctx?.registry.rows().length ?? 0) > 0;
+    const resources = s.exportsResources || (s.driver?.registry.rows().length ?? 0) > 0;
     return html`<wa-split-panel id="workspace" class="workspace" orientation="vertical" position="50">
       <div slot="start" class="workspace-top">
         <wa-split-panel
@@ -240,13 +236,13 @@ export class ComponentApp extends LitElement {
               ${s.component.customImports.length > 0 ? this.renderImports(s) : nothing}
               <div class=${classMap({ exports: true, searching: this.search.trim() !== '' })} @wa-show=${this.onToggle} @wa-hide=${this.onToggle}>
                 ${this.renderExportsToolbar(s)}
-                ${keyed(s.generation, this.renderExportsArea(s))}
+                ${keyed(s.driver, this.renderExportsArea(s))}
               </div>
             `)}
           </section>
           <aside slot="end" class="pane resource-pane" ?hidden=${!resources}>
             ${s.status === 'ready'
-              ? html`<resource-table .ctx=${s.ctx!} .clearSearch=${() => this.clearSearch()}></resource-table>`
+              ? html`<resource-table .ctx=${s.driver!.ctx} .clearSearch=${() => this.clearSearch()}></resource-table>`
               : html`<div class="muted placeholder">Resource instances appear here once the component is instantiated.</div>`}
           </aside>
         </wa-split-panel>
@@ -260,7 +256,7 @@ export class ComponentApp extends LitElement {
             @log-change=${() => this.logChanged()}
             @edit-trace=${(e: CustomEvent<TraceEdit>) => this.edit(s, e.detail)}
             @show-line=${(e: CustomEvent<number>) => this.showLine(e.detail)}></console-panel>
-          <trace-pane slot="end" ?hidden=${!this.traceOpen} .source=${() => this.traceLines(s)}
+          <trace-pane slot="end" ?hidden=${!this.traceOpen} .source=${() => this.trace(s).lines}
             @trace-edited=${(e: CustomEvent<boolean>) => (this.traceEdited = e.detail)}
             .jsonLines=${() => this.jsonLines()} name=${s.fileName.replace(/\.wasm$/i, '')}
             ?disabled=${s.status === 'instantiating'} ?canUndo=${s.history.length > 0}
@@ -330,8 +326,10 @@ export class ComponentApp extends LitElement {
         return html`<div class="loading placeholder"><wa-spinner></wa-spinner> Instantiating…</div>`;
       case 'failed':
         return this.renderError('Instantiation failed', s.error);
-      case 'ready':
-        return renderExports(s.ctx!, s.component.interfaces, search(this.search));
+      case 'ready': {
+        const driver = s.driver!;
+        return renderExports(driver.ctx, driver.exports, search(this.search));
+      }
     }
   }
 
@@ -428,7 +426,7 @@ export class ComponentApp extends LitElement {
       const session: Session = {
         id, name, fileName: typeof file === 'string' ? file : file.name, component, importCode, appliedCode: {}, templates,
         exportsResources: usesResources(component.interfaces),
-        status: 'instantiating', generation: 0, callLines: [], runs: 0, header: [], history: [],
+        status: 'instantiating', callLines: [], runs: 0, header: [], history: [],
       };
       this.session = session;
       this.editingImports = false;
@@ -471,23 +469,15 @@ export class ComponentApp extends LitElement {
     if (!this.traceCache) {
       const { lines } = scriptOf(panel.log, { header: s.header, callLines: s.callLines });
       const all: TraceLine[] = [...lines, ...scriptLinesText(s.script.ahead()).map((line) => ({ ...line, ahead: true }))];
-      const calls = panel.log.current().filter((e): e is CallEntry => e.kind === 'call' && e.record !== undefined);
+      const calls = new Set<CallEntry>(panel.log.recordedCalls().filter((_, index) => s.callLines[index] !== undefined));
       const replayed = (entry: CallEntry | ImportEntry) => (entry.kind === 'call'
-        ? s.callLines[calls.indexOf(entry)] !== undefined
+        ? calls.has(entry)
         : entry.answered?.by?.source.startsWith(`${TRACE}:`) === true);
       const marks = new Map<CallEntry | ImportEntry, number>();
       all.forEach(({ entry }, i) => entry && replayed(entry) && marks.set(entry, i + 1));
       this.traceCache = { lines: all, marks };
     }
     return this.traceCache;
-  }
-
-  private traceLines(s: Session): TraceLine[] {
-    return this.trace(s).lines;
-  }
-
-  private traceText(s: Session): string {
-    return scriptText(this.traceLines(s));
   }
 
   private logChanged() {
@@ -510,7 +500,7 @@ export class ComponentApp extends LitElement {
   private edit(s: Session, edit: TraceEdit) {
     let trace: ScriptLine[];
     try {
-      trace = parseScript(scriptText(editTrace(this.traceLines(s), edit)), TRACE);
+      trace = parseScript(scriptText(editTrace(this.trace(s).lines, edit)), TRACE);
     } catch (err) {
       this.consolePanel?.log.logAction('edit the trace').error(err);
       return;
@@ -533,7 +523,7 @@ export class ComponentApp extends LitElement {
   // The run's trace, which a new instance replays, e.g. with other JavaScript.
   private currentTrace(s: Session): ScriptLine[] {
     try {
-      return parseScript(this.traceText(s), TRACE);
+      return parseScript(scriptText(this.trace(s).lines), TRACE);
     } catch (err) {
       console.error(err);
       return [];
@@ -561,11 +551,11 @@ export class ComponentApp extends LitElement {
     const calls = script.calls.map((line) => ({ text: line.call, line }));
     try {
       const outcome = await driver.ctx.activity.track(() => replay(driver, script, calls, s.callLines));
-      if (run === s.runs && outcome.stopped) {
+      if (s === this.session && run === s.runs && outcome.stopped) {
         this.consolePanel?.log.logAction('the replay stopped').error(outcome.stopped.reason);
       }
     } catch (err) {
-      if (run === s.runs) {
+      if (s === this.session && run === s.runs) {
         this.consolePanel?.log.logAction('the replay failed').error(err);
       }
     }
@@ -600,11 +590,15 @@ export class ComponentApp extends LitElement {
   // console, and replays `trace` on it, e.g. the run's, with other JavaScript.
   private async instantiate(s: Session, code = s.importCode, trace: ScriptLine[] = []) {
     const run = ++s.runs;
+    const isCurrent = () => s === this.session && run === s.runs;
     s.status = 'instantiating';
     this.requestUpdate();
     try {
       // The instance is logged in the console, which renders once the session does.
       await this.updateComplete;
+      if (!isCurrent()) {
+        return;
+      }
       const panel = this.consolePanel!;
       panel.log.clear();
       this.traceCache = undefined;
@@ -612,8 +606,9 @@ export class ComponentApp extends LitElement {
       s.appliedCode = { ...code };
       // Mocked imports get the trace's answers, then the happy path's at the level of the
       // console's settings, if there is one, and are answered in the console otherwise; the guest
-      // waits for the answer. Where the run leaves the trace, it goes on live.
-      const script = new Script(trace, () => panel.defaults, true);
+      // waits for the answer. Where the run leaves the trace, it goes on live. The settings also
+      // say whether the trace's lines are checked against the arguments of the guest's calls.
+      const script = new Script(trace, () => panel.defaults, true, () => panel.ignoreArgs);
       script.onLeave = (left) => this.left(panel, left);
       s.script = script;
       s.callLines = [];
@@ -623,16 +618,17 @@ export class ComponentApp extends LitElement {
         print: (stream, text) => panel.print(stream, text),
         report: (err) => console.error(err),
       });
-      if (s !== this.session || run !== s.runs) {
+      if (!isCurrent()) {
         return;
       }
       driver.registry.addEventListener('change', () => this.requestUpdate());
       s.driver = driver;
-      s.ctx = driver.ctx;
       s.status = 'ready';
-      s.generation++;
       this.interfacesOpen = true;
     } catch (err) {
+      if (!isCurrent()) {
+        return;
+      }
       console.error(err);
       s.status = 'failed';
       s.error = err;
@@ -642,6 +638,9 @@ export class ComponentApp extends LitElement {
       // Applied imports close the dialog; show the beginning of the exports.
       this.editingImports = false;
       await this.updateComplete;
+      if (!isCurrent()) {
+        return;
+      }
       this.openMatches();
       this.componentPane?.scrollTo({ top: 0 });
       await this.replayTrace(s, run);
