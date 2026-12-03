@@ -492,7 +492,7 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
     }
   };
   const imports = log.imports();
-  const calls = log.current().filter((e): e is CallEntry => e.kind === 'call' && e.record !== undefined);
+  const calls = log.recordedCalls();
   // The labels of the imports and calls, whose lines show the instances they made.
   const made = new Set([...imports.map((i) => i.record.label), ...calls.map((c) => c.label), 'new mock']);
   const items: Array<{ seq: number; write: () => void }> = [
@@ -501,10 +501,10 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
     ...log.instances.filter(({ seq, instance }) => seq >= log.since && !made.has(instance.origin))
       .map(({ seq, instance }) => ({ seq, write: () => lines.push({ text: `//! ${instance.origin} = #${instance.id}` }) })),
   ];
-  const writeCall = (call: CallEntry, script?: CallLine) => {
+  const writeCall = (call: CallEntry & { record: CallRecord }, script?: CallLine) => {
     lines.push(...(script?.comments ?? []).map((text) => ({ text, entry: call })));
     lines.push({ text: callText(call.label, callResult(call) ?? (call.status === 'pending' ? script?.result : undefined), [script?.comment, call.failed ? `! ${call.output}` : undefined]), entry: call });
-    const record = call.record!;
+    const { record } = call;
     if (record.kind === 'host') {
       return;
     }

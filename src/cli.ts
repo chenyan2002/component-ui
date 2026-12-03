@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import * as WIT from './wit';
-import { unversioned } from './call-record';
+import { callParameters, unversioned } from './call-record';
 import { implementedImports, parseAnswer, parseScript, Script, scriptHeader, ScriptLine, scriptOf, scriptText } from './answers';
 import { Answer, DEFAULTS_LEVELS, DefaultsLevel } from './answering';
 import { answeredValue, CallEntry, CallLog, ImportEntry, isOwnCall, StreamEntry } from './call-log';
@@ -103,9 +103,9 @@ function namedTypes(t: WIT.Type, found: Map<string, WIT.Type>) {
 // A function's signature as a call to it is written, e.g. `exports/x.get-a(self: borrow<x>) -> s32`.
 function signature(callee: string, func: WIT.FuncClass, types: Map<string, WIT.Type>, resource?: WIT.ResourceClass): string {
   [...func._args.map(([_, ty]) => ty), ...(func.ret ? [func.ret] : [])].forEach((ty) => namedTypes(ty, types));
-  const self = func.callKind === 'method' && resource ? [`self: borrow<${resource.witName}>`] : [];
+  const params = callParameters(func, resource).map(([name, ty]) => `${name}: ${ty.name}`);
   const ret = func.ret ? ` -> ${func.ret.name}` : '';
-  return `${callee}(${[...self, ...func._args.map(([name, ty]) => `${name}: ${ty.name}`)].join(', ')})${ret}`;
+  return `${callee}(${params.join(', ')})${ret}`;
 }
 
 async function inspect(file: string, wasiShim: boolean, print: (line: string) => void) {

@@ -109,6 +109,11 @@ export class CallLog {
     return this.entries.filter((e) => e.seq >= this.since);
   }
 
+  public recordedCalls(): Array<CallEntry & { record: CallRecord }> {
+    return this.current().filter((entry): entry is CallEntry & { record: CallRecord } =>
+      entry.kind === 'call' && entry.record !== undefined);
+  }
+
   // The imports the current component instance called, in order, under calls or not.
   public imports(): ImportEntry[] {
     return this.current().flatMap((e) => (e.kind === 'call' ? e.imports : e.kind === 'import' ? [e] : []));

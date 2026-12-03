@@ -62,11 +62,10 @@ export function qualifiedResource(resource: WIT.ResourceClass): string {
   return `${name}/${resource.witName}${iface.slice(name.length)}`;
 }
 
-// The types of a call's arguments as written, e.g. `(#borrow-x-1, 2)`: for a method of the
+// The parameters of a call as written, e.g. `(#borrow-x-1, 2)`: for a method of the
 // resource, `self` comes first.
-export function callTypes(func: WIT.FuncClass, resource?: WIT.ResourceClass): WIT.Type[] {
-  const types = func._args.map(([_, ty]) => ty);
-  return func.callKind === 'method' && resource ? [WIT.borrowOf(resource), ...types] : types;
+export function callParameters(func: WIT.FuncClass, resource?: WIT.ResourceClass): Array<[string, WIT.Type]> {
+  return func.callKind === 'method' && resource ? [['self', WIT.borrowOf(resource)], ...func._args] : func._args;
 }
 
 // Describes a call of `func`, jco's `key` on the callee, with `args`. Made before the call

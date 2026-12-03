@@ -260,7 +260,7 @@ export class ComponentApp extends LitElement {
             @log-change=${() => this.logChanged()}
             @edit-trace=${(e: CustomEvent<TraceEdit>) => this.edit(s, e.detail)}
             @show-line=${(e: CustomEvent<number>) => this.showLine(e.detail)}></console-panel>
-          <trace-pane slot="end" ?hidden=${!this.traceOpen} .source=${() => this.traceLines(s)}
+          <trace-pane slot="end" ?hidden=${!this.traceOpen} .source=${() => this.trace(s).lines}
             @trace-edited=${(e: CustomEvent<boolean>) => (this.traceEdited = e.detail)}
             .jsonLines=${() => this.jsonLines()} name=${s.fileName.replace(/\.wasm$/i, '')}
             ?disabled=${s.status === 'instantiating'} ?canUndo=${s.history.length > 0}
@@ -331,7 +331,7 @@ export class ComponentApp extends LitElement {
       case 'failed':
         return this.renderError('Instantiation failed', s.error);
       case 'ready':
-        return renderExports(s.ctx!, s.component.interfaces, search(this.search));
+        return renderExports(s.ctx!, s.driver!.exports, search(this.search));
     }
   }
 
@@ -471,23 +471,15 @@ export class ComponentApp extends LitElement {
     if (!this.traceCache) {
       const { lines } = scriptOf(panel.log, { header: s.header, callLines: s.callLines });
       const all: TraceLine[] = [...lines, ...scriptLinesText(s.script.ahead()).map((line) => ({ ...line, ahead: true }))];
-      const calls = panel.log.current().filter((e): e is CallEntry => e.kind === 'call' && e.record !== undefined);
+      const calls = new Set<CallEntry>(panel.log.recordedCalls().filter((_, index) => s.callLines[index] !== undefined));
       const replayed = (entry: CallEntry | ImportEntry) => (entry.kind === 'call'
-        ? s.callLines[calls.indexOf(entry)] !== undefined
+        ? calls.has(entry)
         : entry.answered?.by?.source.startsWith(`${TRACE}:`) === true);
       const marks = new Map<CallEntry | ImportEntry, number>();
       all.forEach(({ entry }, i) => entry && replayed(entry) && marks.set(entry, i + 1));
       this.traceCache = { lines: all, marks };
     }
     return this.traceCache;
-  }
-
-  private traceLines(s: Session): TraceLine[] {
-    return this.trace(s).lines;
-  }
-
-  private traceText(s: Session): string {
-    return scriptText(this.traceLines(s));
   }
 
   private logChanged() {
@@ -510,7 +502,7 @@ export class ComponentApp extends LitElement {
   private edit(s: Session, edit: TraceEdit) {
     let trace: ScriptLine[];
     try {
-      trace = parseScript(scriptText(editTrace(this.traceLines(s), edit)), TRACE);
+      trace = parseScript(scriptText(editTrace(this.trace(s).lines, edit)), TRACE);
     } catch (err) {
       this.consolePanel?.log.logAction('edit the trace').error(err);
       return;
@@ -533,7 +525,7 @@ export class ComponentApp extends LitElement {
   // The run's trace, which a new instance replays, e.g. with other JavaScript.
   private currentTrace(s: Session): ScriptLine[] {
     try {
-      return parseScript(this.traceText(s), TRACE);
+      return parseScript(scriptText(this.trace(s).lines), TRACE);
     } catch (err) {
       console.error(err);
       return [];
