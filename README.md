@@ -12,12 +12,11 @@ test a subcomponent before composing it with `wac`.
 - **UI widget from WIT types.** Each WIT type maps to a UI widget, so you can enter valid arguments structurally in the browser.
 - **Mock imports interactively.** Any import that hasn't been implemented is mocked: when the
   guest calls it, the console prompts for its return value, and the guest waits for your answer. This includes methods of imported/host resources, which can also be passed to exports as mock arguments.
-- **Resource table.** Tracks each resource instance by its label, as proxy-component's Γ gives
-  it: whose it is, who created it, and who holds it, as Γ binds it: bound, lent to the guest
-  for the current call, held by you outside Γ, or ended, as it moved or was dropped. What you
-  hold can be picked as arguments, and dropped from the table.
+- **Resource table.** Tracks each resource instance during its lifetime, and reports various meta data
+  about the instance: the owner, the holder, the history of the instance (which call creates it, who moves/drops the instance).
 - **Deterministic replay.** The call logs can be saved locally and replayed in the [command line](#command-line).
-  The call log of imports implemented in JavaScript and of the WASI shim are also recorded, so a replay is deterministic.
+  The recorded trace from [proxy-component](https://github.com/chenyan2002/proxy-component) can also be imported
+  to replay in the browser.
 
 ## Browser support
 

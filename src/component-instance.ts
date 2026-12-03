@@ -1,5 +1,5 @@
 import * as WIT from './wit';
-import { Answer, AnswerSource, answerPrompt, listInstances, promptContext, RESTART } from './answering';
+import { Answer, AnswerSource, answerPrompt, listInstances, promptContext, RESTART, TRAP } from './answering';
 import { CallLog } from './call-log';
 import { CallRecord } from './call-record';
 import { CallActivity, ExportsContext } from './calls';
@@ -110,6 +110,12 @@ export class ComponentInstance {
     this.options.stopped?.({ record, func, unanswered: false, reason });
   }
 
+  // Where the run differs from an answer the source gave: whether the source goes on without its
+  // answers, e.g. a live script, which the import is then answered as without one.
+  private goesOn(reason: string): boolean {
+    return this.options.answers.diverged?.(reason) ?? false;
+  }
+
   // What the happy path knows of the mocks it can make: any resource.
   private readonly context = { canMock: () => true, fresh: (r: WIT.ResourceClass) => this.registry.fresh(r) };
 
@@ -147,8 +153,9 @@ export class ComponentInstance {
     } catch {
       same = value === result;
     }
-    if (!same) {
-      this.stop(record, expected.func, `${answer.source}: the guest got ${result}, not ${value}. ${RESTART}.`);
+    const reason = `${answer.source}: the guest got ${result}, not ${value}. ${RESTART}.`;
+    if (!same && !this.goesOn(reason)) {
+      this.stop(record, expected.func, reason);
     }
   }
 
@@ -171,6 +178,11 @@ export class ComponentInstance {
     }
     if (!answer) {
       return undefined;
+    }
+    if (answer.hole) {
+      // Going on, the host's code answers, as without a recording.
+      const reason = `${answer.source}: ${code === 'wasi' ? 'the WASI shim' : 'your JavaScript'} answers ${record.callee}, which can't wait for an answer; give the line its value`;
+      return this.goesOn(reason) ? undefined : stop(reason);
     }
     if (answer.none || type === undefined) {
       // The code ran for what it does; the call returns nothing.
@@ -199,7 +211,9 @@ export class ComponentInstance {
       errors = [errorText(err)];
     }
     if (value === INVALID) {
-      return stop(`${answer.source}: ${answer.value} is no ${type.name}: ${errors.join('; ')}`);
+      const reason = `${answer.source}: ${answer.value} is no ${type.name}: ${errors.join('; ')}`;
+      // Going on, the host's code answers, as without a recording.
+      return this.goesOn(reason) ? undefined : stop(reason);
     }
     // jco returns the `ok` payload of a `result` and throws the `err` payload.
     if (thrownType(func) === undefined) {
@@ -234,20 +248,22 @@ export class ComponentInstance {
       return { label: this.registry.fresh(resource) };
     }
     const example = `e.g. #${resource.witName}-1`;
+    // Going on, the new mock takes a fresh label, as without an answer.
+    const differs = (reason: string): Constructed => (this.goesOn(reason) ? { label: this.registry.fresh(resource) } : stop(reason));
     if (answer.hole) {
-      return stop(`${answer.source}: the guest can't wait in a constructor; give the new mock's label, ${example}`);
+      return differs(`${answer.source}: the guest can't wait in a constructor; give the new mock's label, ${example}`);
     }
     if (answer.value === undefined) {
       return { trap: answer };
     }
     const label = /^#([a-zA-Z0-9-]+)$/.exec(answer.value.trim())?.[1];
     if (!label) {
-      return stop(`${answer.source}: ${answer.value} is no new ${resource.witName}; a constructor's answer is the new mock's label, ${example}`);
+      return differs(`${answer.source}: ${answer.value} is no new ${resource.witName}; a constructor's answer is the new mock's label, ${example}`);
     }
     try {
       this.registry.checkFree(resource, label, false);
     } catch (err) {
-      return stop(`${answer.source}: ${errorText(err)}`);
+      return differs(`${answer.source}: ${errorText(err)}`);
     }
     // The happy path's answer is the only one there is, so it isn't marked as a default.
     return { label, by: answer.source === 'default' ? undefined : answer };
@@ -267,7 +283,9 @@ export class ComponentInstance {
       return stop(errorText(err));
     }
     if (answer?.hole) {
-      return stop(`${answer.source}: ${record.callee} returns nothing; write the line without = ?`);
+      // Going on, it returns nothing, as it needs no answer.
+      const reason = `${answer.source}: ${record.callee} returns nothing; write the line without = ?`;
+      return this.goesOn(reason) ? undefined : stop(reason);
     }
     return answer;
   }
@@ -299,12 +317,29 @@ export class ComponentInstance {
       return;
     }
     if (answer.hole) {
+      // The form starts from the answer the line had, if it says, e.g. `= ?  // was 10`.
+      const was = /(?:^|; )was (.*)$/.exec(answer.comment ?? '')?.[1];
+      prompt.was = was;
+      if (was !== undefined && was !== TRAP) {
+        try {
+          prompt.draft = parseWave(prompt.type, was);
+        } catch {
+          // A form to fill in from the start.
+        }
+      }
       stop(true, `${answer.source} is still to be answered`);
       return;
     }
     const failed = answerPrompt(prompt, answer);
-    if (failed) {
-      stop(false, [failed, ...this.instancesFor([prompt.type], 'host')].join('; '));
+    if (!failed) {
+      return;
+    }
+    const reason = [failed, ...this.instancesFor([prompt.type], 'host')].join('; ');
+    if (answer.source !== 'default' && this.goesOn(reason)) {
+      // Answered again, as past the source's answers.
+      this.answer(record, prompt);
+    } else {
+      stop(false, reason);
     }
   }
 }

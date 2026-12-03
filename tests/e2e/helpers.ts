@@ -134,12 +134,27 @@ export async function setDefaults(page: Page, level: 'none' | 'happy') {
   await expect(dialog).not.toHaveAttribute('open');
 }
 
-// Saves the console as an answers file, and returns its name and text.
-export async function saveConsole(page: Page): Promise<[string, string]> {
-  const dialog = await consoleSettings(page);
-  const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Save logs' }).click()]);
-  const text = await (await download.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8'));
-  return [download.suggestedFilename(), text];
+// The trace pane, opened if it isn't.
+export async function tracePane(page: Page): Promise<Locator> {
+  const pane = page.locator('trace-pane');
+  if (await pane.isHidden()) {
+    await page.locator('console-panel .trace-toggle').click();
+  }
+  await expect(pane).toBeVisible();
+  return pane;
+}
+
+// Downloads a file the trace pane saves, by the button's class, and returns its name and text.
+export async function download(page: Page, button: string): Promise<[string, string]> {
+  const pane = await tracePane(page);
+  const [file] = await Promise.all([page.waitForEvent('download'), pane.locator(`wa-button.${button}`).click()]);
+  const text = await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8'));
+  return [file.suggestedFilename(), text];
+}
+
+// Saves the trace as an answers file, and returns its name and text.
+export function saveTrace(page: Page): Promise<[string, string]> {
+  return download(page, 'trace-save');
 }
 
 // What happened to the current instance of a row, e.g. `→ moved into exports.consume(#x-1)`.

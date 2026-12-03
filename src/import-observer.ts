@@ -21,9 +21,9 @@ export type Replayed = 'stop' | { by: Answer; returns?: () => any; labels?: stri
 // its objects their labels; the answer's comments stay.
 function answeredBy(code: HostCode, replayed: Replayed | undefined): Answer {
   if (replayed === undefined || replayed === 'stop') {
-    return { source: code };
+    return { source: code, host: code };
   }
-  return code === 'javascript' ? { source: code, comments: replayed.by.comments } : replayed.by;
+  return code === 'javascript' ? { source: code, comments: replayed.by.comments, host: code } : { ...replayed.by, host: code };
 }
 
 // Hooks are installed on a host object once; they report to the component instance that

@@ -1,7 +1,7 @@
 import * as WIT from './wit';
 import { CallRecord, Callee, describeCall, unversioned } from './call-record';
 import type { Answer } from './answering';
-import { ImportLog } from './log';
+import { ImportLog, ImportPrompt } from './log';
 import { initDraft, INVALID, MockFactory, parseDraft, randomize } from './draft';
 import { define, ImportObserver, isMocked, markMocked, MOCK, ownFunc } from './import-observer';
 import { stubMissingImports } from './loader';
@@ -250,14 +250,13 @@ export class ImportDialogs implements MockFactory {
     let settled: { value: any } | { err: unknown } | undefined;
     let resolve: (value: any) => void = (value) => (settled = { value });
     let reject: (err: unknown) => void = (err) => (settled = { err });
-    const draft = initDraft(type);
-    line.prompt({
+    const prompt: ImportPrompt = {
       func,
       type,
-      draft,
+      draft: initDraft(type),
       registry: this.registry,
       mock: this,
-      answer: (given = draft, by) => {
+      answer: (given = prompt.draft, by) => {
         const value = parseDraft(type, given, this.registry, this, 'host');
         if (value === INVALID) {
           return false;
@@ -273,7 +272,7 @@ export class ImportDialogs implements MockFactory {
         queueMicrotask(() => line.result(formatValue(this.registry, type, value)));
         return true;
       },
-      random: () => randomize(type, draft, this.registry, this, 'host'),
+      random: () => randomize(type, prompt.draft, this.registry, this, 'host'),
       trap: (by) => {
         // jco treats a runtime error as a trap of the component instance.
         const err = new WebAssembly.RuntimeError(`Trapped at ${call.label}`);
@@ -281,7 +280,8 @@ export class ImportDialogs implements MockFactory {
         reject(err);
         line.error(err);
       },
-    });
+    };
+    line.prompt(prompt);
     if (settled) {
       if ('err' in settled) {
         throw settled.err;

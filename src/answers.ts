@@ -2,6 +2,7 @@ import * as WIT from './wit';
 import { CallRecord } from './call-record';
 import { Answer, AnswerContext, AnswerSource, defaultAnswer, DefaultsLevel, RESTART, TRAP } from './answering';
 import { answeredValue, CallEntry, CallLog, ImportEntry } from './call-log';
+import { errorText } from './log';
 import type { FuncCall } from './trace';
 import { canonicalWave, literalEnd } from './wave';
 
@@ -256,23 +257,83 @@ export class Divergence extends Error {
   }
 }
 
+// Where a live run left its script: why, at which line if it was one, and the lines it dropped,
+// which the run didn't get to.
+export interface Left {
+  reason: string;
+  line?: ScriptLine;
+  dropped: ScriptLine[];
+}
+
 // Answers the imports from an answers file, checking each line against the run, and then from
-// the happy path. The CLI tells it about the calls it makes. Every line is checked, in order:
-// each call the run makes, each import the guest calls, answered or not, and each drop of the
-// guest's, so that the file means what the trace of the run would.
+// the happy path. The frontend tells it about the calls it makes (see `replay`). Every line is
+// checked, in order: each call the run makes, each import the guest calls, answered or not, and
+// each drop of the guest's, so that the file means what the trace of the run would.
+//
+// Where the run differs from the file, the CLI's run stops: the script throws a `Divergence`.
+// A `live` script, the UI's, goes on instead: it drops the lines the run didn't get to, says why
+// in `left`, and answers from then on as past its last line, so that the file stays a record of
+// the run.
 export class Script implements AnswerSource {
   private next = 0;
   // Just past the file's last line other than a call: the happy path applies from there on.
-  private readonly recordedEnd: number;
+  private recordedEnd: number;
   // The last answer used.
   public lastUsed?: AnswerLine;
+  // Where a live run left the script, if it did, and who is told when it does.
+  public left?: Left;
+  public onLeave?: (left: Left) => void;
+  private readonly level: () => DefaultsLevel;
 
   // The file's calls, in order.
   public readonly calls: CallLine[];
 
-  constructor(private readonly lines: ScriptLine[], private readonly level: DefaultsLevel) {
+  // `level` is the happy path's past the file's last line, or a function giving it when an
+  // import needs it, e.g. the console's current choice.
+  constructor(private lines: ScriptLine[], level: DefaultsLevel | (() => DefaultsLevel), public readonly live = false) {
     this.recordedEnd = lines.reduce((end, line, i) => (line.kind !== 'call' ? i + 1 : end), 0);
     this.calls = lines.filter((line): line is CallLine => line.kind === 'call');
+    this.level = typeof level === 'function' ? level : () => level;
+  }
+
+  // The lines the run hasn't got to yet, including the calls not made.
+  public ahead(): ScriptLine[] {
+    return this.lines.slice(this.next);
+  }
+
+  // A live run leaves the script, as it differs from it at `line`, if given: the lines from the
+  // next on are dropped. Only the first difference is kept, as the script is done with then.
+  public leave(reason: string, line?: ScriptLine) {
+    if (this.left) {
+      return;
+    }
+    this.left = { reason, line, dropped: this.lines.slice(this.next) };
+    this.lines = this.lines.slice(0, this.next);
+    this.recordedEnd = Math.min(this.recordedEnd, this.next);
+    this.onLeave?.(this.left);
+  }
+
+  // The run differs from a line already used, e.g. the shim gave the guest other handles than
+  // it says: a live script leaves, and says it goes on.
+  public diverged(reason: string): boolean {
+    if (this.live) {
+      this.leave(reason);
+    }
+    return this.live;
+  }
+
+  // Checks the run against the next line. Where it differs, a live script leaves, and `past`
+  // answers as past its last line.
+  private checked<T>(check: () => T, past: () => T): T {
+    if (!this.live) {
+      return check();
+    }
+    try {
+      return check();
+    } catch (err) {
+      this.leave(errorText(err), err instanceof Divergence ? err.line : this.lines[this.next]);
+      return past();
+    }
   }
 
   // The file's next line, while the run is within it.
@@ -342,10 +403,8 @@ export class Script implements AnswerSource {
   // constructor's resource: the file's answer, or the happy path's past its last line. A function
   // without a result has nothing to answer, but its line is checked all the same.
   public answer(record: CallRecord, func: WIT.FuncClass, context: AnswerContext, type = func.ret): Answer | undefined {
-    if (this.peek()) {
-      return answerOf(this.take(record, func));
-    }
-    return defaultAnswer(type, context, this.level);
+    const past = () => defaultAnswer(type, context, this.level());
+    return this.peek() ? this.checked(() => answerOf(this.take(record, func)), past) : past();
   }
 
   // A call the host's own code answers, the shim or the user's JavaScript: the file's line for
@@ -353,7 +412,7 @@ export class Script implements AnswerSource {
   // the guest gets the shim's call's answer in place of the shim's, and the new objects the code
   // returns take the answer's labels.
   public recorded(record: CallRecord, func: WIT.FuncClass): Answer | undefined {
-    return this.peek() ? answerOf(this.take(record, func)) : undefined;
+    return this.peek() ? this.checked(() => answerOf(this.take(record, func)), () => undefined) : undefined;
   }
 
   // The guest dropped its handle on a host object, `record`, e.g. `drop #y-3`: the file's line
@@ -363,12 +422,14 @@ export class Script implements AnswerSource {
     if (!line) {
       return undefined;
     }
-    if (line.kind !== 'drop' || `#${line.label}` !== record.self) {
-      const has = line.kind === 'drop' ? `drop #${line.label}` : line.kind === 'answer' ? `the answer for ${line.callee}` : 'the next call';
-      throw new Divergence(line, `the guest dropped ${record.self}, but the file has ${has} here`);
-    }
-    this.next++;
-    return { source: line.source, comments: line.comments, comment: line.comment };
+    return this.checked(() => {
+      if (line.kind !== 'drop' || `#${line.label}` !== record.self) {
+        const has = line.kind === 'drop' ? `drop #${line.label}` : line.kind === 'answer' ? `the answer for ${line.callee}` : 'the next call';
+        throw new Divergence(line, `the guest dropped ${record.self}, but the file has ${has} here`);
+      }
+      this.next++;
+      return { source: line.source, comments: line.comments, comment: line.comment };
+    }, () => undefined);
   }
 }
 
@@ -406,10 +467,12 @@ export interface ScriptOptions {
   rest?: Array<{ text: string; line?: CallLine }>;
 }
 
-// A line of an answers file, and whether it is a hole, an answer still to give.
+// A line of an answers file, and whether it is a hole, an answer still to give. A run's lines say
+// which entry of its log they are of, their comments included, e.g. for the UI to edit them.
 export interface ScriptText {
   text: string;
   hole?: boolean;
+  entry?: CallEntry | ImportEntry;
 }
 
 // The lines of an answers file that reproduces the run of a log: its calls; each import the guest
@@ -439,8 +502,8 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
       .map(({ seq, instance }) => ({ seq, write: () => lines.push({ text: `//! ${instance.origin} = #${instance.id}` }) })),
   ];
   const writeCall = (call: CallEntry, script?: CallLine) => {
-    lines.push(...(script?.comments ?? []).map((text) => ({ text })));
-    lines.push({ text: callText(call.label, callResult(call) ?? (call.status === 'pending' ? script?.result : undefined), [script?.comment, call.failed ? `! ${call.output}` : undefined]) });
+    lines.push(...(script?.comments ?? []).map((text) => ({ text, entry: call })));
+    lines.push({ text: callText(call.label, callResult(call) ?? (call.status === 'pending' ? script?.result : undefined), [script?.comment, call.failed ? `! ${call.output}` : undefined]), entry: call });
     const record = call.record!;
     if (record.kind === 'host') {
       return;
@@ -459,7 +522,8 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
   const writeImport = (entry: ImportEntry) => {
     const { record } = entry;
     if (entry.prompt) {
-      lines.push({ text: `${record.label} = ${HOLE}  // expects ${entry.prompt.type.name}`, hole: true });
+      const was = entry.prompt.was === undefined ? '' : `; was ${entry.prompt.was}`;
+      lines.push({ text: answerText(record.label, HOLE, `expects ${entry.prompt.type.name}${was}`), hole: true, entry });
       return;
     }
     if (entry.status === 'pending') {
@@ -468,12 +532,12 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
     }
     // The answer, unless it was the user's: e.g. a file's line, with its comments.
     const answer = entry.answered?.by;
-    lines.push(...(answer?.comments ?? []).map((text) => ({ text })));
+    lines.push(...(answer?.comments ?? []).map((text) => ({ text, entry })));
     // The UI's own calls on the host, e.g. a mock's method, are the guest's only in its file.
     const traced = entry.parent?.record?.kind !== 'host';
     if (record.callKind === 'drop') {
       // The guest's drop, e.g. `drop #y-3`.
-      lines.push({ text: `${record.label}${answer?.comment ? `  // ${answer.comment}` : ''}` });
+      lines.push({ text: answerText(record.label, undefined, answer?.comment), entry });
       if (traced) {
         trace.push({ ImportDrop: { handle: record.self! } });
       }
@@ -483,7 +547,7 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
     const value = entry.answered?.trapped ? TRAP : answeredValue(entry) || undefined;
     // The happy path's answer is marked as such.
     const comment = [answer?.source === 'default' ? 'default' : answer?.comment, entry.note].filter(Boolean).join('; ');
-    lines.push({ text: `${record.label}${value === undefined ? '' : ` = ${value}`}${comment ? `  // ${comment}` : ''}` });
+    lines.push({ text: answerText(record.label, value, comment), entry });
     if (traced) {
       trace.push({ ImportArgs: { method: record.callee, args: record.args } });
       if (value !== TRAP) {
@@ -512,9 +576,31 @@ function callResult(call: CallEntry): string | undefined {
   return call.record?.callKind === 'drop' ? undefined : call.output || '()';
 }
 
-function callText(call: string, result: string | undefined, notes: Array<string | undefined>): string {
+export function callText(call: string, result: string | undefined, notes: Array<string | undefined>): string {
   const comment = notes.filter(Boolean).join('; ');
   return `> ${call}${result === undefined ? '' : ` = ${result}`}${comment ? `  // ${comment}` : ''}`;
+}
+
+// A line answering an import, e.g. `f(1) = 2`, a call of one that returns nothing, `f(1)`, or
+// the guest's drop, `drop #y-3`, with its comment.
+function answerText(call: string, value: string | undefined, comment: string | undefined): string {
+  return `${call}${value === undefined ? '' : ` = ${value}`}${comment ? `  // ${comment}` : ''}`;
+}
+
+// The lines as an answers file writes them, without a run, e.g. a trace's, or the lines a run
+// hasn't got to yet: `parseScript` reads them back as the same lines.
+export function scriptLinesText(lines: ScriptLine[]): ScriptText[] {
+  return lines.flatMap((line): ScriptText[] => {
+    const comments = line.comments.map((text) => ({ text }));
+    if (line.kind === 'call') {
+      return [...comments, { text: callText(line.call, line.result, [line.comment]) }];
+    }
+    if (line.kind === 'drop') {
+      return [...comments, { text: answerText(`drop #${line.label}`, undefined, line.comment) }];
+    }
+    const value = line.none ? undefined : line.hole ? HOLE : line.value ?? TRAP;
+    return [...comments, { text: answerText(`${line.callee}(${line.args})`, value, line.comment), hole: line.hole }];
+  });
 }
 
 export function scriptText(lines: ScriptText[]): string {

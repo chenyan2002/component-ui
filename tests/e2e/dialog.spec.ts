@@ -1,7 +1,7 @@
 import { expect, Page, test } from '@playwright/test';
 import {
-  answerImport, applyImports, arg, call, callEntry, choices, choose, chosen, consoleSettings, expectCall, funcCard, importPrompt, loadExample,
-  picker, row, rows, saveConsole, setDefaults,
+  answerImport, applyImports, arg, call, callEntry, choices, choose, chosen, expectCall, funcCard, importPrompt, loadExample,
+  picker, row, rows, saveTrace, setDefaults,
 } from './helpers';
 
 // Loads the resource example with `stub` as the implementation of its `imports` interface,
@@ -169,7 +169,7 @@ test('Save writes the console as an answers file the CLI replays, with the happy
   await expect(add.locator('.log-default')).toHaveText('// default');
   // The guest waits on the next import, which the file has as an answer still to give.
   await expect(importPrompt(page)).toBeVisible();
-  const [name, text] = await saveConsole(page);
+  const [name, text] = await saveTrace(page);
   expect(name).toBe('resource.answers.txt');
   expect(text.split('\n').slice(2)).toEqual([
     '> exports.test-imports()',
@@ -182,15 +182,14 @@ test('Save writes the console as an answers file the CLI replays, with the happy
     '',
   ]);
   expect(text).toMatch(/^\/\/! saved from component-ui's console; replay with: component-ui call resource\.wasm --answers resource\.answers\.txt$/m);
-  // Clear and restart, in the settings too, empties the console and starts a new instance, so
-  // the guest no longer waits, and the next run starts over, as a saved one does.
-  const dialog = await consoleSettings(page);
-  await dialog.getByRole('button', { name: 'Clear and restart' }).click();
+  // The trace pane's Clear empties the console and starts a new instance, so the guest no longer
+  // waits, and the next run starts over, as a saved one does.
+  await page.locator('trace-pane wa-button.trace-clear').click();
   await expect(page.locator('console-panel .console-empty')).toBeVisible();
   await expect(importPrompt(page)).toHaveCount(0);
   await expect(row(page, 'y-2')).toHaveCount(0);
   await call(funcCard(page, 'test-imports'));
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
-  const [, again] = await saveConsole(page);
+  const [, again] = await saveTrace(page);
   expect(again.split('\n').slice(2, 5)).toEqual(['> exports.test-imports()', 'new imports/y(10) = #y-1', 'imports/y.get-a(#borrow-y-1) = 10']);
 });

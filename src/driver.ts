@@ -2,7 +2,7 @@ import * as WIT from './wit';
 import { AnswerSource, TRAP } from './answering';
 import { CallEntry, CallLog } from './call-log';
 import { callTypes } from './call-record';
-import { allCallables, Callable, ExportCallables, exportCallables, heldResources } from './callables';
+import { allCallables, Callable, ExportCallables, exportCallables, heldResources, interfaceCallables } from './callables';
 import { call, drop, ExportsContext } from './calls';
 import { ComponentInstance, Stopped } from './component-instance';
 import { draftErrors, Giver, INVALID, parseDraft } from './draft';
@@ -33,36 +33,63 @@ function splitCall(text: string): [string, string] {
 // A call's result isn't the one expected of it, e.g. by an answers file's `> call = result` line.
 export class ResultDiffers extends Error {}
 
+// How a driver's instance is answered: `importCode` implements imports in JavaScript, by package
+// as jco names them, and `answers` answers the others; `print` takes the guest's output, which
+// goes to the log by default.
+export interface DriverOptions {
+  answers: AnswerSource;
+  importCode?: Record<string, string>;
+  print?: (stream: 'stdout' | 'stderr', text: string) => void;
+  // Reports an error a call failed with, e.g. a trap's stack; by default nowhere, as the log has
+  // its frames.
+  report?: (err: unknown) => void;
+}
+
 export class Driver {
-  // The calls, the imports the guest made during them, and its output, in order.
-  public readonly log = new CallLog();
   private instance!: ComponentInstance;
   private readonly exports: ExportCallables;
-  // The functions of the exports and of the resources they use, by callee.
+  // The functions of the exports and of the resources they use, by callee; and of the imports.
   private readonly callables: Map<string, Callable>;
+  private readonly imports: Map<string, Callable>;
   private stopped?: (stopped: Stopped) => void;
 
-  private constructor(public readonly component: LoadedComponent) {
+  // `log` is where the calls, the imports the guest made during them, and its output go, in order.
+  private constructor(public readonly component: LoadedComponent, public readonly log: CallLog) {
     this.exports = exportCallables(component.interfaces);
     this.callables = byCallee(allCallables(this.exports.interfaces, this.exports.hostResources));
+    this.imports = byCallee(allCallables(component.imports.map(interfaceCallables)));
   }
 
-  // Loads and instantiates a component. `importCode` implements imports in JavaScript, by
-  // package as jco names them, e.g. `docs:adder/add`; the others are mocked, answered by `answers`, including WASI's
-  // without `wasiShim`.
+  // The type of what an import returns, by callee as the log shows it, e.g. `imports/y.get-a`: a
+  // constructor's new resource, or the function's result, if it has one.
+  public importType(callee: string): WIT.Type | undefined {
+    const callable = this.imports.get(callee);
+    if (callable?.target.type === 'constructor') {
+      return WIT.ownedOf(callable.target.resource);
+    }
+    return callable?.func.ret;
+  }
+
+  // Loads and instantiates a component, with a log of its own. `importCode` implements imports in
+  // JavaScript, by package as jco names them, e.g. `docs:adder/add`; the others are mocked,
+  // answered by `answers`, including WASI's without `wasiShim`.
   public static async start(
     platform: Platform, bytes: Uint8Array, answers: AnswerSource, importCode: Record<string, string>, wasiShim: boolean,
   ): Promise<Driver> {
-    const driver = new Driver(await loadComponent(platform, bytes, wasiShim));
+    return Driver.create(platform, await loadComponent(platform, bytes, wasiShim), new CallLog(), { answers, importCode });
+  }
+
+  // Instantiates a loaded component, logging in `log`, e.g. the UI's console's.
+  public static async create(platform: Platform, component: LoadedComponent, log: CallLog, options: DriverOptions): Promise<Driver> {
+    const driver = new Driver(component, log);
     // The guest can't wait while it is instantiated: an import left without an answer traps it.
     let stop: Stopped | undefined;
     driver.stopped = (stopped) => (stop ??= stopped);
     try {
-      driver.instance = await ComponentInstance.create(platform, driver.component, driver.log, {
-        importCode, answers,
+      driver.instance = await ComponentInstance.create(platform, component, log, {
+        ...options,
         stopped: (stopped) => driver.stopped?.(stopped),
-        // A trap's frames are in the log.
-        report: () => {},
+        report: options.report ?? (() => {}),
       });
     } catch (err) {
       throw stop ? new Error(`${stop.reason}, which the guest called while it was instantiated`) : err;
@@ -76,7 +103,8 @@ export class Driver {
     return this.instance.registry;
   }
 
-  private get ctx(): ExportsContext {
+  // What the UI's forms call the exports with.
+  public get ctx(): ExportsContext {
     return this.instance.ctx;
   }
 
@@ -88,8 +116,9 @@ export class Driver {
   // Runs a call written as the console shows it, e.g. `exports/x.get-a(#borrow-x-1)`, until what
   // it did is all in the log. Returns what stopped it, if an import's answer did; then the guest
   // stays suspended in the call. With `expected`, its result in WAVE or `!trap`, throws
-  // `ResultDiffers` if the call's isn't that, labels included.
-  public async run(text: string, expected?: string): Promise<Stopped | undefined> {
+  // `ResultDiffers` if the call's isn't that, labels included. With `waitForAnswers`, as the UI
+  // runs, an import without an answer doesn't stop the call, which waits for the user's.
+  public async run(text: string, expected?: string, waitForAnswers = false): Promise<Stopped | undefined> {
     // Drops an instance, e.g. `drop #x-1`, as the UI's resource table does: only one the UI holds,
     // not one that moved into a call, say, which the log shows already.
     const dropped = /^drop #(\S+)$/.exec(text.trim());
@@ -119,7 +148,8 @@ export class Driver {
     const [callee, argText] = splitCall(text);
     const { target, key, func } = this.resolve(callee);
     const args = this.parseArgs(func, target.type === 'func' ? undefined : target.resource, argText);
-    const stopped = new Promise<Stopped>((resolve) => (this.stopped = resolve));
+    const nextStop = () => new Promise<Stopped>((resolve) => (this.stopped = resolve));
+    let stopped = nextStop();
     let differs: string | undefined;
     const done = call(this.ctx, target, key, func, args, expected).then((why) => {
       differs = why;
@@ -128,6 +158,10 @@ export class Driver {
     let stop: Stopped | undefined;
     try {
       stop = await Promise.race([done, stopped]);
+      while (stop?.unanswered && waitForAnswers) {
+        stopped = nextStop();
+        stop = await Promise.race([done, stopped]);
+      }
     } finally {
       this.stopped = undefined;
     }

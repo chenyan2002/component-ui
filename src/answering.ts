@@ -21,6 +21,9 @@ export interface Answer {
   value?: string;
   hole?: boolean;
   none?: boolean;
+  // The host's own code that answered, if it did: the user's JavaScript or the WASI shim, which
+  // answer again in a replay, so that the answer can't be asked for.
+  host?: 'javascript' | 'wasi';
   // What the answers file wrote along with it: the comments before it and after it.
   comments?: string[];
   comment?: string;
@@ -58,6 +61,11 @@ export interface AnswerSource {
   // The guest dropped its handle on a host object: the line recorded of it, if any. Throws where
   // the run differs.
   dropped?(record: CallRecord): Answer | undefined;
+  // The run differs from an answer it already gave, in a way the source doesn't check itself, e.g.
+  // the value isn't of the type, or the shim gave the guest other handles than recorded. Says
+  // whether the source goes on without its answers, as a live script does, rather than the run
+  // stopping.
+  diverged?(reason: string): boolean;
 }
 
 // What the happy path can know of the resources an answer could return.

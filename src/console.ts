@@ -1,12 +1,13 @@
 import { html, LitElement, nothing, TemplateResult } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
-import { scriptOf, scriptText } from './answers';
+import * as WIT from './wit';
 import { DefaultsLevel } from './answering';
-import { CallLog, ImportEntry, isOwnCall, LogItem, StreamEntry } from './call-log';
+import { CallEntry, CallLog, ImportEntry, isOwnCall, LogItem, StreamEntry } from './call-log';
 import { FormContext, renderField, typeName } from './form';
 import { collapsedFrames } from './frames';
 import { ImportPrompt } from './log';
+import { TraceEdit } from './trace-edit';
 
 // The choices of how imports are answered, as the CLI's `--defaults` levels.
 const LEVELS: Array<{ level: DefaultsLevel; label: string; description: TemplateResult }> = [
@@ -26,6 +27,17 @@ function storedDefaults(): DefaultsLevel {
   return LEVELS.find((l) => l.level === level)?.level ?? 'happy';
 }
 
+// What the console knows of the session's trace, which its entries are lines of: the pane's line of
+// an entry that came from the trace, e.g. a replayed call or answer; the type an import returns,
+// if any, which an answer asked again is of; and whether entries can be edited, which they can't
+// while the trace pane has edits not run. The app makes the edits, on the `edit-trace` event, whose
+// `detail` is the edit, and shows a line on `show-line`, whose `detail` is its number.
+export interface ConsoleTrace {
+  line(entry: CallEntry | ImportEntry): number | undefined;
+  type(entry: ImportEntry): WIT.Type | undefined;
+  editable: boolean;
+}
+
 // Marks an import that the happy path answered, or the host's own code, e.g. the user's
 // JavaScript, which the console can't change.
 function renderDefault(entry: ImportEntry | undefined) {
@@ -42,10 +54,6 @@ function renderFrames(frames: string[]) {
 export class ConsolePanel extends LitElement {
   @query('.console') accessor list!: HTMLElement;
   @query('.console-log') accessor content!: HTMLElement;
-  // The header of the answers file Save writes, e.g. the component's name; none to offer no Save.
-  @property({ attribute: false }) accessor saveHeader: string[] | undefined = undefined;
-  // The file name Save writes.
-  public saveName = 'answers.txt';
   // Whether the preview2 shim provides WASI; the app owns it, and restarts the component with the
   // `wasi-shim` event's `detail`.
   @property({ type: Boolean }) accessor wasiShim = true;
@@ -58,9 +66,15 @@ export class ConsolePanel extends LitElement {
     if (added) {
       this.follow = true;
     }
-    // The console renders the log.
+    // The console renders the log, and the trace pane writes it.
     this.requestUpdate();
+    this.dispatchEvent(new Event('log-change', { bubbles: true }));
   });
+  // Whether the trace pane is open; the app owns it, and toggles it on the `toggle-trace` event.
+  @property({ type: Boolean }) accessor traceOpen = false;
+  @property({ attribute: false }) accessor trace: ConsoleTrace | undefined = undefined;
+  // The entry whose menu of changes is open.
+  @state() accessor menuFor: ImportEntry | undefined = undefined;
   // Whether the console keeps its end in view as it grows: until the user scrolls up, and again
   // once they scroll back down or a new entry is added.
   private follow = true;
@@ -77,8 +91,17 @@ export class ConsolePanel extends LitElement {
     return this;
   }
 
+  // A click elsewhere, or Escape, closes the menu of changes.
+  private readonly closeMenu = (e: Event) => {
+    if (this.menuFor && (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest?.('.log-menu.open'))) {
+      this.menuFor = undefined;
+    }
+  };
+
   connectedCallback() {
     super.connectedCallback();
+    document.addEventListener('click', this.closeMenu);
+    document.addEventListener('keydown', this.closeMenu);
     if (this.hasUpdated) {
       this.resizes.observe(this.content);
     }
@@ -86,6 +109,8 @@ export class ConsolePanel extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    document.removeEventListener('click', this.closeMenu);
+    document.removeEventListener('keydown', this.closeMenu);
     this.resizes.disconnect();
   }
 
@@ -101,9 +126,8 @@ export class ConsolePanel extends LitElement {
     localStorage.setItem(DEFAULTS_KEY, level);
   }
 
-  // How imports are answered, where WASI comes from, and saving or clearing the log; saving
-  // writes an answers file. Clearing restarts the component, which the app does on the `restart`
-  // event, so that a saved run starts where its instance does.
+  // How imports are answered, and where WASI comes from. The trace pane saves the log, as an
+  // answers file, and clears it.
   private renderSettings() {
     return html`<wa-dialog
       label="Console settings"
@@ -122,8 +146,8 @@ export class ConsolePanel extends LitElement {
         </wa-radio>`)}
       </wa-radio-group>
       <p class="muted">
-        A default answer is final, as the guest goes on with it at once. It is marked <code>// default</code>,
-        and Save writes it, for the CLI to replay.
+        A default answer is final, as the guest goes on with it at once. It is marked <code>// default</code>
+        in the trace, for the CLI to replay.
       </p>
       <wa-switch class="console-wasi-shim" .checked=${live(this.wasiShim)} @change=${(e: Event) => {
         this.dispatchEvent(new CustomEvent('wasi-shim', { detail: (e.target as HTMLInputElement).checked, bubbles: true }));
@@ -131,39 +155,12 @@ export class ConsolePanel extends LitElement {
         WASI from the shim
         <div slot="hint" class="console-defaults-description">
           The preview2 shim provides WASI with real clocks and random numbers, and shows stdout and stderr.
-          Its calls are logged and saved, and the CLI's replay of a saved run gives the guest the same
+          Its calls are logged and traced, and a replay of the trace gives the guest the same
           answers. Without it, WASI imports are mocked like any other. Changing it restarts the
-          component.
+          component, replaying the trace.
         </div>
       </wa-switch>
-      <div slot="footer" class="func-actions">
-        <wa-button appearance="plain" title="Clear the logs and start a new instance of the component, so that Save writes a run from its start"
-          ?disabled=${this.log.entries.length === 0} @click=${() => {
-            this.dispatchEvent(new CustomEvent('restart', { bubbles: true }));
-            this.settingsOpen = false;
-          }}>Clear and restart</wa-button>
-        ${this.saveHeader === undefined ? nothing : html`<wa-button
-          title="Save the calls and the answers to imports as an answers file, which the CLI replays"
-          ?disabled=${this.log.entries.length === 0} @click=${() => {
-            this.save();
-            this.settingsOpen = false;
-          }}>
-          <wa-icon slot="start" name="file-arrow-down"></wa-icon>
-          Save logs
-        </wa-button>`}
-      </div>
     </wa-dialog>`;
-  }
-
-  // Downloads the log as an answers file, which the CLI replays.
-  private save() {
-    const text = scriptText(scriptOf(this.log, { header: this.saveHeader ?? [] }).lines);
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = this.saveName;
-    link.click();
-    URL.revokeObjectURL(url);
   }
 
   protected firstUpdated() {
@@ -209,6 +206,11 @@ export class ConsolePanel extends LitElement {
       <div class="panel-header">
         <span class="panel-title"><wa-icon name="terminal"></wa-icon> Console</span>
         <span class="panel-actions">
+          <wa-button size="s" appearance=${this.traceOpen ? 'filled' : 'plain'} class="trace-toggle"
+            title=${this.traceOpen ? 'Hide the trace' : 'Show the trace: the run as an answers file, to edit and run again'}
+            @click=${() => this.dispatchEvent(new CustomEvent('toggle-trace', { bubbles: true }))}>
+            <wa-icon name="file-lines" label="Trace"></wa-icon>
+          </wa-button>
           <wa-button size="s" appearance="plain" title="Console settings" @click=${() => (this.settingsOpen = true)}>
             <wa-icon name="gear" label="Console settings"></wa-icon>
           </wa-button>
@@ -234,6 +236,8 @@ export class ConsolePanel extends LitElement {
         <code>${entry.record.label}</code>
         ${!entry.output ? nothing : html`<span class="log-import-output">= <code>${entry.output}</code></span>`}
         ${renderDefault(entry)}
+        ${this.renderMark(entry)}
+        ${this.renderMenu(entry)}
       </div>`}
       ${same ? nothing : renderFrames(entry.frames)}
 
@@ -274,6 +278,39 @@ export class ConsolePanel extends LitElement {
     this.requestUpdate();
   }
 
+  // Where an entry that came from the trace is in it, e.g. `// trace:12`, which shows the line.
+  private renderMark(entry: CallEntry | ImportEntry) {
+    const line = this.trace?.line(entry);
+    return line === undefined ? nothing : html`<button class="log-trace-mark" title="Show this line in the trace"
+      @click=${() => this.dispatchEvent(new CustomEvent('show-line', { detail: line, bubbles: true }))}>// trace:${line}</button>`;
+  }
+
+  // The menu of an import whose answer can be asked again, which the trace runs again to. The host's
+  // own code answers again in a replay, e.g. the user's JavaScript or the shim, and the guest can't
+  // wait in a constructor, so theirs can't.
+  private renderMenu(entry: ImportEntry) {
+    const { record } = entry;
+    const host = entry.answered?.by?.host;
+    if (!this.trace?.editable || entry.status === 'pending' || record.callKind === 'drop' || record.callKind === 'constructor'
+      || host !== undefined || this.trace.type(entry) === undefined) {
+      return nothing;
+    }
+    const open = this.menuFor === entry;
+    return html`<span class=${open ? 'log-menu open' : 'log-menu'}>
+      <button class="log-menu-trigger" title="Change this in the trace" aria-haspopup="menu" aria-expanded=${open}
+        @click=${() => (this.menuFor = open ? undefined : entry)}><wa-icon name="ellipsis" label="Change"></wa-icon></button>
+      ${!open ? nothing : html`<div class="log-menu-list" role="menu">
+        <button role="menuitem" class="log-menu-item"
+          title="Run the trace again up to here, and answer this again, keeping the lines after it while the guest's calls match them"
+          @click=${() => {
+            this.menuFor = undefined;
+            // The replay waits here, with the import's form, which starts from the old answer.
+            this.dispatchEvent(new CustomEvent<TraceEdit>('edit-trace', { detail: { entry, value: '?' }, bubbles: true }));
+          }}>Change answer</button>
+      </div>`}
+    </span>`;
+  }
+
   private renderEntry(entry: LogItem) {
     if (entry.kind === 'import') {
       return html`<div class="log-entry import">${this.renderImport(entry)}</div>`;
@@ -294,6 +331,7 @@ export class ConsolePanel extends LitElement {
       <div class="log-call">
         <span class="log-prompt">›</span>
         <code>${entry.label}</code>
+        ${this.renderMark(entry)}
         <span class=${waiting ? 'log-meta waiting' : 'log-meta'}>${meta}</span>
       </div>
       ${imports.length > 0
