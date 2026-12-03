@@ -606,8 +606,9 @@ export class ComponentApp extends LitElement {
       s.appliedCode = { ...code };
       // Mocked imports get the trace's answers, then the happy path's at the level of the
       // console's settings, if there is one, and are answered in the console otherwise; the guest
-      // waits for the answer. Where the run leaves the trace, it goes on live.
-      const script = new Script(trace, () => panel.defaults, true);
+      // waits for the answer. Where the run leaves the trace, it goes on live. The settings also
+      // say whether the trace's lines are checked against the arguments of the guest's calls.
+      const script = new Script(trace, () => panel.defaults, true, () => panel.ignoreArgs);
       script.onLeave = (left) => this.left(panel, left);
       s.script = script;
       s.callLines = [];

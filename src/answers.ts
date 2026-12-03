@@ -28,14 +28,15 @@ import { canonicalWave, literalEnd } from './wave';
 //   failed.
 // - `import(args) = value` answers an import, with WAVE of the type it returns, or `!trap` to trap
 //   the guest. It names the call with its arguments, as the console shows it, so that an answer
-//   the guest doesn't need next stops the run rather than answer the wrong call. A method's
+//   the guest doesn't need next stops the run rather than answer the wrong call, unless the
+//   replay ignores the arguments (`--ignore-import-args`), and `--save` writes the guest's. A method's
 //   first argument is the instance it is called on, e.g. `#borrow-y-1`. A constructor of a mocked
 //   resource is answered with the label the new mock takes, e.g. `new imports/y(10) = #y-2`.
 //   A call of an import that returns nothing has no `= …`, e.g. `imports/y.set-a(#borrow-y-2,
 //   20)`: it needs no answer, but it is a line all the same, which the guest's call must match.
 // - `drop #y-3` is the guest dropping its handle on a host object, e.g. once the answer above is
 //   given and the guest is done with `#y-3`. A replay checks it too: the guest's drops are calls
-//   of the host like any other.
+//   of the host like any other, unless the replay ignores the arguments, which ignores drops.
 // - `= ?` is an answer still to be given, which stops the run there.
 // - A handle is a label, as proxy-component's Γ gives it. Where the host passes a new host
 //   resource, a call's argument or an answer, a label no live instance has is a new mock under
@@ -284,16 +285,24 @@ export class Script implements AnswerSource {
   public left?: Left;
   public onLeave?: (left: Left) => void;
   private readonly level: () => DefaultsLevel;
+  private readonly ignoreArgs: () => boolean;
 
   // The file's calls, in order.
   public readonly calls: CallLine[];
 
   // `level` is the happy path's past the file's last line, or a function giving it when an
-  // import needs it, e.g. the console's current choice.
-  constructor(private lines: ScriptLine[], level: DefaultsLevel | (() => DefaultsLevel), public readonly live = false) {
+  // import needs it, e.g. the console's current choice. With `ignoreArgs`, or where it gives
+  // true, an import's line answers the guest's call of the same import whatever its arguments,
+  // and the file's drops are ignored, e.g. after the guest changed what it passes; the run, and
+  // so the file it saves, has the guest's arguments and drops.
+  constructor(
+    private lines: ScriptLine[], level: DefaultsLevel | (() => DefaultsLevel), public readonly live = false,
+    ignoreArgs: boolean | (() => boolean) = false,
+  ) {
     this.recordedEnd = lines.reduce((end, line, i) => (line.kind !== 'call' ? i + 1 : end), 0);
     this.calls = lines.filter((line): line is CallLine => line.kind === 'call');
     this.level = typeof level === 'function' ? level : () => level;
+    this.ignoreArgs = typeof ignoreArgs === 'function' ? ignoreArgs : () => ignoreArgs;
   }
 
   // The lines the run hasn't got to yet, including the calls not made.
@@ -338,13 +347,25 @@ export class Script implements AnswerSource {
 
   // The file's next line, while the run is within it.
   private peek(): ScriptLine | undefined {
+    this.skipDrops();
     return this.next < this.recordedEnd ? this.lines[this.next] : undefined;
+  }
+
+  // Ignoring the arguments, the file's drops are ignored too: the guest may drop more or fewer
+  // handles, or others, and the file it saves has its drops.
+  private skipDrops() {
+    if (this.ignoreArgs()) {
+      while (this.lines[this.next]?.kind === 'drop') {
+        this.next++;
+      }
+    }
   }
 
   // Before running a call: the file's line for it, if it has one. Lines before it that the
   // guest didn't get to mean its calls changed. Without call lines, the calls are the command
   // line's, and the other lines one sequence across them.
   public beginCall(call: string): CallLine | undefined {
+    this.skipDrops();
     const line = this.lines[this.next];
     if (line?.kind === 'call') {
       this.next++;
@@ -385,7 +406,7 @@ export class Script implements AnswerSource {
     if (line.callee !== record.callee) {
       throw new Divergence(line, `the answer is for ${line.callee}, but the guest called ${record.label}`);
     }
-    if (!sameArgs(func, line.args, record)) {
+    if (!this.ignoreArgs() && !sameArgs(func, line.args, record)) {
       throw new Divergence(line, `the answer is for ${line.callee}(${line.args}), but the guest called ${record.label}`);
     }
     if (line.none && func.ret && func.callKind !== 'constructor') {
@@ -419,7 +440,7 @@ export class Script implements AnswerSource {
   // for it, which must be next, unless the run is past the file's last.
   public dropped(record: CallRecord): Answer | undefined {
     const line = this.peek();
-    if (!line) {
+    if (!line || this.ignoreArgs()) {
       return undefined;
     }
     return this.checked(() => {

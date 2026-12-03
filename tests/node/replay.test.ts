@@ -113,6 +113,38 @@ test('a live replay goes on past a result that differs, and past an answer that 
   assert.ok(wrong.text.endsWith('imports/y.get-a(#borrow-y-2) = ?  // expects s32\n'), wrong.text);
 });
 
+test('a replay that ignores the arguments of imports answers the guest\'s calls with the lines of the same imports', async () => {
+  const edits: Array<[string, RegExp]> = [
+    [RECORDED.replace('imports/y.set-a(#borrow-y-2, 20)', 'imports/y.set-a(#borrow-y-2, 99)'),
+      /trace:\d+: the answer is for imports\/y\.set-a\(#borrow-y-2, 99\), but the guest called imports\/y\.set-a\(#borrow-y-2, 20\)/],
+    // Drops are ignored: other, missing or extra ones.
+    [RECORDED.replace(/^drop #y-3$/m, 'drop #y-9'), /trace:\d+: the guest dropped #y-3, but the file has drop #y-9 here/],
+    [RECORDED.replace(/^drop #y-3\n/m, ''), /trace:\d+: the guest dropped #y-3, but the file has the answer for new imports\/y here/],
+    [RECORDED.replace(/^drop #y-3\n/m, 'drop #y-3\ndrop #y-2\n'), /trace:\d+: the guest called new imports\/y\(1\), but the file has it drop #y-2 here/],
+    [RECORDED.replace(/^drop #y-7\n/m, 'drop #y-7\ndrop #y-8\n'), /trace:\d+: the guest didn't drop #y-8 before the next call, drop #x-1/],
+  ];
+  for (const [edited, reason] of edits) {
+    assert.notEqual(edited, RECORDED);
+    const checked = await run(RESOURCE, script(edited), Y);
+    assert.match(checked.outcome!.stopped?.reason ?? checked.outcome!.diverged ?? '', reason);
+    // The run, and so its trace, has the guest's arguments, live or not; the setting is read as
+    // the import is answered.
+    let ignore = false;
+    for (const s of [new Script(parseScript(edited, 'trace'), 'happy', false, true), new Script(parseScript(edited, 'trace'), 'happy', true, () => ignore)]) {
+      ignore = true;
+      const ignored = await run(RESOURCE, s, Y);
+      assert.equal(ignored.outcome!.diverged, undefined);
+      assert.equal(ignored.outcome!.stopped, undefined);
+      assert.equal(s.left, undefined);
+      assert.equal(ignored.text, RECORDED);
+    }
+  }
+  // Another import still differs.
+  const other = RECORDED.replace('imports/y.set-a(#borrow-y-2, 20)', 'imports/y.get-a(#borrow-y-2) = 1');
+  const differs = await run(RESOURCE, new Script(parseScript(other, 'trace'), 'happy', false, true), Y);
+  assert.match(differs.outcome!.stopped?.reason ?? '', /the answer is for imports\/y\.get-a, but the guest called imports\/y\.set-a/);
+});
+
 test('a live replay uses a fresh label when the constructor answer is invalid', async () => {
   // A new mock takes a fresh label in its place; past the trace, the guest waits for an s32.
   const constructs = script(RECORDED.replace('new imports/y(10) = #y-2', 'new imports/y(10) = 5'), true);

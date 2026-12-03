@@ -437,6 +437,23 @@ test('answers must give their arguments, and --defaults none answers nothing', (
   assert.match(host.out, /stopped: No answer for fastly:compute\/http-req\/request@0\.1\.0\.new\(\)/);
 });
 
+test('--ignore-import-args answers the guest\'s calls whatever their arguments, and --save writes the guest\'s', () => {
+  const edited = file('args.txt', RECORDED.text.replace('imports/y.set-a(#borrow-y-2, 20)', 'imports/y.set-a(#borrow-y-2, 99)'));
+  // Drops are ignored, and written as the guest's: missing, extra or other ones.
+  const dropped = file('drops.txt', RECORDED.text.replace(/^drop #y-3\n/m, '').replace(/^drop #y-6$/m, 'drop #y-9\ndrop #y-2'));
+  assert.equal(cli('call', RESOURCE, '--answers', dropped).code, 1);
+  assert.equal(cli('call', RESOURCE, '--answers', dropped, '--ignore-import-args', '--save', dropped).code, 0);
+  const checked = cli('call', RESOURCE, '--answers', edited);
+  assert.equal(checked.code, 1);
+  assert.match(checked.out, /stopped: .*args\.txt:\d+: the answer is for imports\/y\.set-a\(#borrow-y-2, 99\), but the guest called imports\/y\.set-a\(#borrow-y-2, 20\)/);
+  const ignored = cli('call', RESOURCE, '--answers', edited, '--ignore-import-args', '--save', edited);
+  assert.equal(ignored.code, 0, ignored.out);
+  // But for the header, as the recording had Y in JavaScript.
+  const body = (text: string) => text.replace(/^\/\/!.*\n/gm, '');
+  assert.equal(body(readFileSync(edited, 'utf8')), body(RECORDED.text));
+  assert.equal(body(readFileSync(dropped, 'utf8')), body(RECORDED.text));
+});
+
 test('calls can drop the instances the UI holds, and pass new mocks under labels of their own', () => {
   const dropped = join(dir, 'dropped.txt');
   const drop = cli('call', RESOURCE, 'new exports/x(5)', 'drop #x-1', '--save', dropped);

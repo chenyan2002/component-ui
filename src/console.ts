@@ -11,16 +11,19 @@ import { TraceEdit } from './trace-edit';
 
 // The choices of how imports are answered, as the CLI's `--defaults` levels.
 const LEVELS: Array<{ level: DefaultsLevel; label: string; description: TemplateResult }> = [
-  { level: 'none', label: 'Answer every result', description: html`Every mocked import with a result shows a form for it.` },
+  { level: 'none', label: 'Answer every result', description: html`Every mocked import requires a user input.` },
   {
     level: 'happy', label: 'Fill in obvious results',
-    description: html`An import returning a <code>result</code> gets <code>ok</code>, and one returning a resource a new
-      mock; the others show a form.`,
+    description: html`An import returning a <code>result</code> gets <code>ok</code>, and one returning a resource gets a new
+      mock; the others require user input.`,
   },
 ];
 
 // Where the console's choice of how imports are answered is kept.
 const DEFAULTS_KEY = 'component-ui.defaults';
+
+// Where the console's choice of ignoring imports' arguments in a replay is kept.
+const IGNORE_ARGS_KEY = 'component-ui.ignore-import-args';
 
 function storedDefaults(): DefaultsLevel {
   const level = localStorage.getItem(DEFAULTS_KEY);
@@ -61,6 +64,11 @@ export class ConsolePanel extends LitElement {
   // as the CLI's `--defaults` does past its answers file. The app answers by it (see
   // `defaultsSource`), and the console prompts the user for the rest.
   @state() accessor defaults: DefaultsLevel = storedDefaults();
+  // Whether a replay of the trace ignores the arguments of imports, as the CLI's
+  // `--ignore-import-args` does: an import's line answers the guest's call of it whatever it
+  // passes, the trace's drops are ignored, and the trace takes the guest's arguments and drops. The app's script reads it as it answers.
+  // On by default, unlike the CLI's.
+  @state() accessor ignoreArgs = localStorage.getItem(IGNORE_ARGS_KEY) !== 'false';
   @state() accessor settingsOpen = false;
   public readonly log = new CallLog((added) => {
     if (added) {
@@ -127,7 +135,7 @@ export class ConsolePanel extends LitElement {
     localStorage.setItem(DEFAULTS_KEY, level);
   }
 
-  // How imports are answered, and where WASI comes from. The trace pane saves the log, as an
+  // How imports are answered, whether a replay checks their arguments, and where WASI comes from. The trace pane saves the log, as an
   // answers file, and clears it.
   private renderSettings() {
     return html`<wa-dialog
@@ -146,20 +154,19 @@ export class ConsolePanel extends LitElement {
           ${label}<div class="muted console-defaults-description">${description}</div>
         </wa-radio>`)}
       </wa-radio-group>
-      <p class="muted">
-        A default answer is final, as the guest goes on with it at once. It is marked <code>// default</code>
-        in the trace, for the CLI to replay.
-      </p>
+      <p class="muted">The auto-filled answers are marked <code>// default</code> in the trace.</p>
+      <wa-switch class="console-ignore-args" .checked=${live(this.ignoreArgs)} @change=${(e: Event) => {
+        this.ignoreArgs = (e.target as HTMLInputElement).checked;
+        localStorage.setItem(IGNORE_ARGS_KEY, String(this.ignoreArgs));
+      }}>
+        Ignore import arguments in a replay
+        <div slot="hint" class="console-defaults-description">When enabled, replay checks only the import's name.</div>
+      </wa-switch>
       <wa-switch class="console-wasi-shim" .checked=${live(this.wasiShim)} @change=${(e: Event) => {
         this.dispatchEvent(new CustomEvent('wasi-shim', { detail: (e.target as HTMLInputElement).checked, bubbles: true }));
       }}>
         WASI from the shim
-        <div slot="hint" class="console-defaults-description">
-          The preview2 shim provides WASI with real clocks and random numbers, and shows stdout and stderr.
-          Its calls are logged and traced, and a replay of the trace gives the guest the same
-          answers. Without it, WASI imports are mocked like any other. Changing it restarts the
-          component, replaying the trace.
-        </div>
+        <div slot="hint" class="console-defaults-description">When disabled, WASI imports are also mocked.</div>
       </wa-switch>
     </wa-dialog>`;
   }
