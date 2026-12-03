@@ -33,33 +33,46 @@ function splitCall(text: string): [string, string] {
 // A call's result isn't the one expected of it, e.g. by an answers file's `> call = result` line.
 export class ResultDiffers extends Error {}
 
+// How a driver's instance is answered: `importCode` implements imports in JavaScript, by package
+// as jco names them, and `answers` answers the others; `print` takes the guest's output, which
+// goes to the log by default.
+export interface DriverOptions {
+  answers: AnswerSource;
+  importCode?: Record<string, string>;
+  print?: (stream: 'stdout' | 'stderr', text: string) => void;
+}
+
 export class Driver {
-  // The calls, the imports the guest made during them, and its output, in order.
-  public readonly log = new CallLog();
   private instance!: ComponentInstance;
   private readonly exports: ExportCallables;
   // The functions of the exports and of the resources they use, by callee.
   private readonly callables: Map<string, Callable>;
   private stopped?: (stopped: Stopped) => void;
 
-  private constructor(public readonly component: LoadedComponent) {
+  // `log` is where the calls, the imports the guest made during them, and its output go, in order.
+  private constructor(public readonly component: LoadedComponent, public readonly log: CallLog) {
     this.exports = exportCallables(component.interfaces);
     this.callables = byCallee(allCallables(this.exports.interfaces, this.exports.hostResources));
   }
 
-  // Loads and instantiates a component. `importCode` implements imports in JavaScript, by
-  // package as jco names them, e.g. `docs:adder/add`; the others are mocked, answered by `answers`, including WASI's
-  // without `wasiShim`.
+  // Loads and instantiates a component, with a log of its own. `importCode` implements imports in
+  // JavaScript, by package as jco names them, e.g. `docs:adder/add`; the others are mocked,
+  // answered by `answers`, including WASI's without `wasiShim`.
   public static async start(
     platform: Platform, bytes: Uint8Array, answers: AnswerSource, importCode: Record<string, string>, wasiShim: boolean,
   ): Promise<Driver> {
-    const driver = new Driver(await loadComponent(platform, bytes, wasiShim));
+    return Driver.create(platform, await loadComponent(platform, bytes, wasiShim), new CallLog(), { answers, importCode });
+  }
+
+  // Instantiates a loaded component, logging in `log`, e.g. the UI's console's.
+  public static async create(platform: Platform, component: LoadedComponent, log: CallLog, options: DriverOptions): Promise<Driver> {
+    const driver = new Driver(component, log);
     // The guest can't wait while it is instantiated: an import left without an answer traps it.
     let stop: Stopped | undefined;
     driver.stopped = (stopped) => (stop ??= stopped);
     try {
-      driver.instance = await ComponentInstance.create(platform, driver.component, driver.log, {
-        importCode, answers,
+      driver.instance = await ComponentInstance.create(platform, component, log, {
+        ...options,
         stopped: (stopped) => driver.stopped?.(stopped),
         // A trap's frames are in the log.
         report: () => {},

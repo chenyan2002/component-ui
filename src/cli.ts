@@ -3,12 +3,11 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import * as WIT from './wit';
 import { unversioned } from './call-record';
-import {
-  CallLine, Divergence, implementedImports, parseAnswer, parseScript, Script, scriptHeader, ScriptLine, scriptOf, scriptText,
-} from './answers';
+import { implementedImports, parseAnswer, parseScript, Script, scriptHeader, ScriptLine, scriptOf, scriptText } from './answers';
 import { Answer, DEFAULTS_LEVELS, DefaultsLevel } from './answering';
 import { answeredValue, CallEntry, CallLog, ImportEntry, isOwnCall, StreamEntry } from './call-log';
-import { Driver, ResultDiffers, Stopped } from './driver';
+import { Driver, Stopped } from './driver';
+import { replay } from './replay';
 import { errorText } from './log';
 import { collapsedFrames } from './frames';
 import { JSPI_SUPPORTED, loadComponent } from './loader';
@@ -324,64 +323,8 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
   for (const custom of Object.keys(importCode).filter((pkg) => !driver.component.customImports.includes(pkg))) {
     throw new UsageError(`The component imports no ${custom}; it imports ${driver.component.customImports.join(', ')}`);
   }
-  let stopped: Stopped | undefined;
-  // Why the run stopped where the guest's calls differ from the answers, e.g. after an edit.
-  let diverged: string | undefined;
-  // The file's lines of the calls made, for their comments.
-  const callLines: Array<CallLine | undefined> = [];
-  // A call that failed, e.g. trapped, leaving answers it would have used: that is why the run
-  // differs from the file, not a change of the guest's calls.
-  let failed: CallEntry | undefined;
-  const failedBefore = (line: ScriptLine) => `${failed!.label} failed, with ${failed!.output}, before using the answers from ${line.source} on. `
-    + 'Fix the answer that made it fail, e.g. the last it used, or remove the answers it didn\'t use, and run again.';
-  const diverge = (err: unknown) => {
-    const line = err instanceof Divergence ? err.line : undefined;
-    if (failed && line) {
-      diverged = failedBefore(line);
-    } else {
-      diverged = (err as Error).message;
-      failed = undefined;
-    }
-  };
-  for (const { text, line } of calls) {
-    try {
-      script.beginCall(text);
-    } catch (err) {
-      diverge(err);
-      break;
-    }
-    callLines.push(line);
-    const before = driver.lastFailure();
-    try {
-      stopped = await driver.run(text, line?.result);
-    } catch (err) {
-      if (!(err instanceof ResultDiffers)) {
-        throw err;
-      }
-      // A call that failed before it used its answers says so, rather than that it failed.
-      failed = driver.lastFailure() !== before ? driver.lastFailure() : undefined;
-      const unused = script.unused();
-      if (failed && unused) {
-        diverged = failedBefore(unused);
-      } else {
-        failed = undefined;
-        diverged = `${line!.source}: ${err.message}. If the guest changed, remove the result from the line, or remove this line and the ones after it, and run again.`;
-      }
-      break;
-    }
-    failed = driver.lastFailure() !== before ? driver.lastFailure() : undefined;
-    if (stopped) {
-      break;
-    }
-  }
-  if (!stopped && !diverged) {
-    try {
-      script.finish();
-    } catch (err) {
-      diverge(err);
-    }
-  }
-  const { lines: saving, trace } = scriptOf(driver.log, { header, callLines, rest: calls.slice(callLines.length) });
+  const { stopped, diverged, failed, callLines, rest } = await replay(driver, script, calls);
+  const { lines: saving, trace } = scriptOf(driver.log, { header, callLines, rest });
   const from = values.all ? undefined : values.from !== undefined ? fromSource(values.from, files) : script.lastUsed?.source;
   printRun(runLines(driver.log), print, from);
   // The imports whose JavaScript wasn't called, as an argument was a mock, which their notes say.
