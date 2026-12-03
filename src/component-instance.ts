@@ -110,6 +110,12 @@ export class ComponentInstance {
     this.options.stopped?.({ record, func, unanswered: false, reason });
   }
 
+  // Where the run differs from an answer the source gave: whether the source goes on without its
+  // answers, e.g. a live script, which the import is then answered as without one.
+  private goesOn(reason: string): boolean {
+    return this.options.answers.diverged?.(reason) ?? false;
+  }
+
   // What the happy path knows of the mocks it can make: any resource.
   private readonly context = { canMock: () => true, fresh: (r: WIT.ResourceClass) => this.registry.fresh(r) };
 
@@ -147,8 +153,9 @@ export class ComponentInstance {
     } catch {
       same = value === result;
     }
-    if (!same) {
-      this.stop(record, expected.func, `${answer.source}: the guest got ${result}, not ${value}. ${RESTART}.`);
+    const reason = `${answer.source}: the guest got ${result}, not ${value}. ${RESTART}.`;
+    if (!same && !this.goesOn(reason)) {
+      this.stop(record, expected.func, reason);
     }
   }
 
@@ -199,7 +206,9 @@ export class ComponentInstance {
       errors = [errorText(err)];
     }
     if (value === INVALID) {
-      return stop(`${answer.source}: ${answer.value} is no ${type.name}: ${errors.join('; ')}`);
+      const reason = `${answer.source}: ${answer.value} is no ${type.name}: ${errors.join('; ')}`;
+      // Going on, the host's code answers, as without a recording.
+      return this.goesOn(reason) ? undefined : stop(reason);
     }
     // jco returns the `ok` payload of a `result` and throws the `err` payload.
     if (thrownType(func) === undefined) {
@@ -240,14 +249,16 @@ export class ComponentInstance {
     if (answer.value === undefined) {
       return { trap: answer };
     }
+    // Going on, the new mock takes a fresh label, as without an answer.
+    const differs = (reason: string): Constructed => (this.goesOn(reason) ? { label: this.registry.fresh(resource) } : stop(reason));
     const label = /^#([a-zA-Z0-9-]+)$/.exec(answer.value.trim())?.[1];
     if (!label) {
-      return stop(`${answer.source}: ${answer.value} is no new ${resource.witName}; a constructor's answer is the new mock's label, ${example}`);
+      return differs(`${answer.source}: ${answer.value} is no new ${resource.witName}; a constructor's answer is the new mock's label, ${example}`);
     }
     try {
       this.registry.checkFree(resource, label, false);
     } catch (err) {
-      return stop(`${answer.source}: ${errorText(err)}`);
+      return differs(`${answer.source}: ${errorText(err)}`);
     }
     // The happy path's answer is the only one there is, so it isn't marked as a default.
     return { label, by: answer.source === 'default' ? undefined : answer };
@@ -303,8 +314,15 @@ export class ComponentInstance {
       return;
     }
     const failed = answerPrompt(prompt, answer);
-    if (failed) {
-      stop(false, [failed, ...this.instancesFor([prompt.type], 'host')].join('; '));
+    if (!failed) {
+      return;
+    }
+    const reason = [failed, ...this.instancesFor([prompt.type], 'host')].join('; ');
+    if (answer.source !== 'default' && this.goesOn(reason)) {
+      // Answered again, as past the source's answers.
+      this.answer(record, prompt);
+    } else {
+      stop(false, reason);
     }
   }
 }

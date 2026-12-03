@@ -58,6 +58,11 @@ export interface AnswerSource {
   // The guest dropped its handle on a host object: the line recorded of it, if any. Throws where
   // the run differs.
   dropped?(record: CallRecord): Answer | undefined;
+  // The run differs from an answer it already gave, in a way the source doesn't check itself, e.g.
+  // the value isn't of the type, or the shim gave the guest other handles than recorded. Says
+  // whether the source goes on without its answers, as a live script does, rather than the run
+  // stopping.
+  diverged?(reason: string): boolean;
 }
 
 // What the happy path can know of the resources an answer could return.

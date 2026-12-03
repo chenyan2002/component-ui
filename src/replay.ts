@@ -3,7 +3,9 @@ import { CallEntry } from './call-log';
 import { Driver, ResultDiffers, Stopped } from './driver';
 
 // Replays calls on a driver, with the imports answered from a `Script`, checking each line of it
-// in order: the one replay of a run that the frontends share.
+// in order: the one replay of a run that the frontends share. Where the run differs from the
+// script, the CLI's stops; a live script's, the UI's, leaves the script and goes on, without its
+// calls not made yet.
 
 // A call to make, as the console shows it, and the answers file's line of it, if any.
 export interface ReplayCall {
@@ -15,7 +17,8 @@ export interface ReplayCall {
 export interface ReplayOutcome {
   // The import that stopped the run, as it had no answer, or one that failed.
   stopped?: Stopped;
-  // Why the run stopped where the guest's calls differ from the answers, e.g. after an edit.
+  // Why the run stopped where the guest's calls differ from the answers, e.g. after an edit; for
+  // a live script, why it left the script, which the run went on without (see `Script.left`).
   diverged?: string;
   // A call that failed, e.g. trapped, leaving answers it would have used: that is why the run
   // differs from the file, not a change of the guest's calls.
@@ -42,6 +45,13 @@ export async function replay(driver: Driver, script: Script, calls: ReplayCall[]
       diverged = (err as Error).message;
       failed = undefined;
     }
+    leave(line);
+  };
+  // A live script goes on without the lines from `line` on.
+  const leave = (line?: ScriptLine) => {
+    if (script.live) {
+      script.leave(diverged!, line);
+    }
   };
   for (const { text, line } of calls) {
     try {
@@ -63,13 +73,20 @@ export async function replay(driver: Driver, script: Script, calls: ReplayCall[]
       const unused = script.unused();
       if (failed && unused) {
         diverged = failedBefore(unused);
+        leave(unused);
       } else {
         failed = undefined;
         diverged = `${line!.source}: ${err.message}. If the guest changed, remove the result from the line, or remove this line and the ones after it, and run again.`;
+        leave(line);
       }
       break;
     }
     failed = driver.lastFailure() !== before ? driver.lastFailure() : undefined;
+    // A live script the guest's calls left, which the call went on without.
+    if (script.left) {
+      diverged = script.left.reason;
+      break;
+    }
     if (stopped) {
       break;
     }
