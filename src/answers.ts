@@ -467,10 +467,12 @@ export interface ScriptOptions {
   rest?: Array<{ text: string; line?: CallLine }>;
 }
 
-// A line of an answers file, and whether it is a hole, an answer still to give.
+// A line of an answers file, and whether it is a hole, an answer still to give. A run's lines say
+// which entry of its log they are of, their comments included, e.g. for the UI to edit them.
 export interface ScriptText {
   text: string;
   hole?: boolean;
+  entry?: CallEntry | ImportEntry;
 }
 
 // The lines of an answers file that reproduces the run of a log: its calls; each import the guest
@@ -500,8 +502,8 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
       .map(({ seq, instance }) => ({ seq, write: () => lines.push({ text: `//! ${instance.origin} = #${instance.id}` }) })),
   ];
   const writeCall = (call: CallEntry, script?: CallLine) => {
-    lines.push(...(script?.comments ?? []).map((text) => ({ text })));
-    lines.push({ text: callText(call.label, callResult(call) ?? (call.status === 'pending' ? script?.result : undefined), [script?.comment, call.failed ? `! ${call.output}` : undefined]) });
+    lines.push(...(script?.comments ?? []).map((text) => ({ text, entry: call })));
+    lines.push({ text: callText(call.label, callResult(call) ?? (call.status === 'pending' ? script?.result : undefined), [script?.comment, call.failed ? `! ${call.output}` : undefined]), entry: call });
     const record = call.record!;
     if (record.kind === 'host') {
       return;
@@ -520,7 +522,8 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
   const writeImport = (entry: ImportEntry) => {
     const { record } = entry;
     if (entry.prompt) {
-      lines.push({ text: answerText(record.label, HOLE, `expects ${entry.prompt.type.name}`), hole: true });
+      const was = entry.prompt.was === undefined ? '' : `; was ${entry.prompt.was}`;
+      lines.push({ text: answerText(record.label, HOLE, `expects ${entry.prompt.type.name}${was}`), hole: true, entry });
       return;
     }
     if (entry.status === 'pending') {
@@ -529,12 +532,12 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
     }
     // The answer, unless it was the user's: e.g. a file's line, with its comments.
     const answer = entry.answered?.by;
-    lines.push(...(answer?.comments ?? []).map((text) => ({ text })));
+    lines.push(...(answer?.comments ?? []).map((text) => ({ text, entry })));
     // The UI's own calls on the host, e.g. a mock's method, are the guest's only in its file.
     const traced = entry.parent?.record?.kind !== 'host';
     if (record.callKind === 'drop') {
       // The guest's drop, e.g. `drop #y-3`.
-      lines.push({ text: answerText(record.label, undefined, answer?.comment) });
+      lines.push({ text: answerText(record.label, undefined, answer?.comment), entry });
       if (traced) {
         trace.push({ ImportDrop: { handle: record.self! } });
       }
@@ -544,7 +547,7 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
     const value = entry.answered?.trapped ? TRAP : answeredValue(entry) || undefined;
     // The happy path's answer is marked as such.
     const comment = [answer?.source === 'default' ? 'default' : answer?.comment, entry.note].filter(Boolean).join('; ');
-    lines.push({ text: answerText(record.label, value, comment) });
+    lines.push({ text: answerText(record.label, value, comment), entry });
     if (traced) {
       trace.push({ ImportArgs: { method: record.callee, args: record.args } });
       if (value !== TRAP) {
@@ -573,7 +576,7 @@ function callResult(call: CallEntry): string | undefined {
   return call.record?.callKind === 'drop' ? undefined : call.output || '()';
 }
 
-function callText(call: string, result: string | undefined, notes: Array<string | undefined>): string {
+export function callText(call: string, result: string | undefined, notes: Array<string | undefined>): string {
   const comment = notes.filter(Boolean).join('; ');
   return `> ${call}${result === undefined ? '' : ` = ${result}`}${comment ? `  // ${comment}` : ''}`;
 }

@@ -20,6 +20,8 @@ test a subcomponent before composing it with `wac`.
   as it goes. Edit it, or paste, open or drop one, or a [proxy-component](https://github.com/chenyan2002/proxy-component)
   JSON Lines trace, and Run replays it on a new instance, checking every call, import and drop.
   Where the trace has no answer, the console asks; where the run leaves it, the run goes on live.
+  An earlier import's answer can be changed from the console: the trace runs again up to it, asks
+  for the answer there, and keeps the lines after it while the guest's calls still match them.
   Saved, it replays in the [command line](#command-line) too. The calls of imports implemented in
   JavaScript and of the WASI shim are recorded as well, so a replay is deterministic.
 

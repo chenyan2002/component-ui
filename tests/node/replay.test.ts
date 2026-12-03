@@ -10,6 +10,7 @@ import { loadComponent } from '../../src/loader';
 import { nodePlatform } from '../../src/platform-node';
 import { replay, ReplayCall } from '../../src/replay';
 import { parseTrace } from '../../src/trace';
+import { editTrace, TraceEdit, TraceLine } from '../../src/trace-edit';
 import { parseWave } from '../../src/wave';
 import * as WIT from '../../src/wit';
 
@@ -112,7 +113,7 @@ test('a live replay goes on past a result that differs, and past an answer that 
   assert.ok(wrong.text.endsWith('imports/y.get-a(#borrow-y-2) = ?  // expects s32\n'), wrong.text);
 });
 
-test('a live replay goes on past a constructor\'s answer that isn\'t a label, and a WASI answer that isn\'t of the type', async () => {
+test('a live replay goes on past a constructor\'s answer that isn\'t a label, a WASI answer that isn\'t of the type, and a hole the shim answers', async () => {
   // A new mock takes a fresh label in its place; past the trace, the guest waits for an s32.
   const constructs = script(RECORDED.replace('new imports/y(10) = #y-2', 'new imports/y(10) = 5'), true);
   const constructed = await run(RESOURCE, constructs);
@@ -131,6 +132,14 @@ test('a live replay goes on past a constructor\'s answer that isn\'t a label, an
   assert.equal(shim.outcome?.stopped, undefined);
   assert.equal(call(shim.driver, 'greet("Ada")')?.output, '"greeted Ada"');
   assert.equal(shim.text, recorded);
+  // A hole the shim answers can't wait: the CLI's run stops, saying so, and a live one goes on.
+  const holed = recorded.replace('= ok(1000000)', '= ?');
+  assert.match((await run(PRINTER, script(holed))).outcome?.stopped?.reason ?? '', /the WASI shim answers .*, which can't wait for an answer/);
+  const asked = script(holed, true);
+  const shimmed = await run(PRINTER, asked);
+  assert.match(asked.left!.reason, /the WASI shim answers .*, which can't wait for an answer/);
+  assert.equal(call(shimmed.driver, 'greet("Ada")')?.output, '"greeted Ada"');
+  assert.equal(shimmed.text, recorded);
 });
 
 test('a replay at a hole has the lines after it ahead: the CLI\'s stops, and a live one goes on once answered', async () => {
@@ -179,4 +188,20 @@ test('the happy path past a script\'s lines takes the level as it is when an imp
   assert.equal(s.answer(record, func, context), undefined);
   level = 'happy';
   assert.deepEqual(s.answer(record, func, context), { source: 'default', value: 'ok' });
+});
+
+test('the console\'s edit of a trace: an answer, or a hole that asks again, noting the old answer', async () => {
+  const { driver } = await run(RESOURCE, script(RECORDED), Y);
+  const lines: TraceLine[] = scriptOf(driver.log, { header: [] }).lines;
+  const calls = driver.log.entries.filter((e): e is CallEntry => e.kind === 'call');
+  const imports = calls.find((c) => c.label === 'exports.test-imports()')!;
+  const getA = imports.imports.find((i) => i.record.label === 'imports/y.get-a(#borrow-y-2)')!;
+  const edited = (edit: TraceEdit) => scriptText(editTrace(lines, edit));
+  // The line takes the answer, which drops the happy path's note; the lines after it stay.
+  assert.equal(edited({ entry: getA, value: '11' }), RECORDED.replace('imports/y.get-a(#borrow-y-2) = 10', 'imports/y.get-a(#borrow-y-2) = 11'));
+  assert.equal(edited({ entry: getA, value: '?' }), RECORDED.replace('imports/y.get-a(#borrow-y-2) = 10', 'imports/y.get-a(#borrow-y-2) = ?  // was 10'));
+  // Asked again, the note of the old answer is the last one's.
+  const again = lines.map((line) => (line.entry === getA ? { ...line, text: 'imports/y.get-a(#borrow-y-2) = 11  // was 10' } : line));
+  assert.equal(scriptText(editTrace(again, { entry: getA, value: '?' })), RECORDED.replace('imports/y.get-a(#borrow-y-2) = 10', 'imports/y.get-a(#borrow-y-2) = ?  // was 11'));
+  assert.throws(() => edited({ entry: getA, value: '' }), /Expected a value after =/);
 });

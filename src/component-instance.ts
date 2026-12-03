@@ -1,5 +1,5 @@
 import * as WIT from './wit';
-import { Answer, AnswerSource, answerPrompt, listInstances, promptContext, RESTART } from './answering';
+import { Answer, AnswerSource, answerPrompt, listInstances, promptContext, RESTART, TRAP } from './answering';
 import { CallLog } from './call-log';
 import { CallRecord } from './call-record';
 import { CallActivity, ExportsContext } from './calls';
@@ -179,6 +179,11 @@ export class ComponentInstance {
     if (!answer) {
       return undefined;
     }
+    if (answer.hole) {
+      // Going on, the host's code answers, as without a recording.
+      const reason = `${answer.source}: ${code === 'wasi' ? 'the WASI shim' : 'your JavaScript'} answers ${record.callee}, which can't wait for an answer; give the line its value`;
+      return this.goesOn(reason) ? undefined : stop(reason);
+    }
     if (answer.none || type === undefined) {
       // The code ran for what it does; the call returns nothing.
       return { by: answer };
@@ -312,6 +317,16 @@ export class ComponentInstance {
       return;
     }
     if (answer.hole) {
+      // The form starts from the answer the line had, if it says, e.g. `= ?  // was 10`.
+      const was = /(?:^|; )was (.*)$/.exec(answer.comment ?? '')?.[1];
+      prompt.was = was;
+      if (was !== undefined && was !== TRAP) {
+        try {
+          prompt.draft = parseWave(prompt.type, was);
+        } catch {
+          // A form to fill in from the start.
+        }
+      }
       stop(true, `${answer.source} is still to be answered`);
       return;
     }

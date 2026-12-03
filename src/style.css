@@ -459,18 +459,78 @@ trace-pane {
 trace-pane {
   border-left: var(--wa-border-width-s) solid var(--wa-color-surface-border);
 }
-.trace-text {
+/* The text over bands that mark its lines, beside a gutter numbering them, all at one line height. */
+.trace-editor {
+  --trace-line: 1.25rem;
+  --trace-pad: var(--wa-space-xs);
   flex: 1;
   min-height: 0;
+  display: flex;
+  font-family: var(--wa-font-family-code);
+  font-size: var(--wa-font-size-s);
+  line-height: var(--trace-line);
+}
+.trace-gutter {
+  overflow: hidden;
+  flex-shrink: 0;
+  min-width: 3ch;
+  padding: var(--trace-pad) var(--wa-space-xs);
+  text-align: right;
+  color: var(--wa-color-text-quiet);
+  border-right: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  user-select: none;
+}
+.trace-rows > div,
+.trace-bands > div {
+  height: var(--trace-line);
+}
+.trace-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.trace-bands {
+  position: absolute;
+  top: var(--trace-pad);
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+.trace-text {
+  position: relative;
+  width: 100%;
+  height: 100%;
   resize: none;
   border: none;
   outline: none;
-  padding: var(--wa-space-xs) var(--wa-space-m);
+  padding: var(--trace-pad) var(--wa-space-m);
   background: transparent;
   color: inherit;
-  font-family: var(--wa-font-family-code);
-  font-size: var(--wa-font-size-s);
+  font: inherit;
+  line-height: var(--trace-line);
   white-space: pre;
+}
+/* The lines the run hasn't got to, the hole it waits at, and the line that doesn't parse. */
+.trace-bands > .ahead {
+  background: var(--wa-color-neutral-fill-quiet);
+}
+.trace-rows > .ahead {
+  opacity: 0.5;
+}
+.trace-bands > .hole {
+  background: var(--wa-color-warning-fill-quiet);
+}
+.trace-rows > .hole {
+  color: var(--wa-color-warning-on-quiet);
+  font-weight: var(--wa-font-weight-semibold);
+}
+.trace-bands > .error {
+  background: var(--wa-color-danger-fill-quiet);
+}
+.trace-rows > .error {
+  color: var(--wa-color-danger-on-quiet);
+  font-weight: var(--wa-font-weight-semibold);
 }
 .trace-edited {
   font-size: var(--wa-font-size-xs);
@@ -569,6 +629,69 @@ trace-pane {
   margin-bottom: var(--wa-space-s);
 }
 /* An answer the happy path gave, at the end of its line. */
+.log-trace-mark {
+  all: unset;
+  margin-left: var(--wa-space-xs);
+  font-family: var(--wa-font-family-code);
+  font-size: var(--wa-font-size-xs);
+  color: var(--wa-color-brand-on-quiet);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.log-trace-mark:hover,
+.log-trace-mark:focus-visible {
+  text-decoration: underline;
+}
+/* The menu of changes to an entry shows where the pointer is, and while it is open. */
+.log-menu {
+  position: relative;
+  visibility: hidden;
+}
+.log-call:hover > .log-menu,
+.log-menu.open {
+  visibility: visible;
+}
+.log-menu-trigger {
+  all: unset;
+  display: inline-flex;
+  padding: 0 var(--wa-space-2xs);
+  border-radius: var(--wa-border-radius-s);
+  color: var(--wa-color-text-quiet);
+  font-size: var(--wa-font-size-xs);
+  cursor: pointer;
+}
+.log-menu-trigger:hover,
+.log-menu-trigger:focus-visible,
+.log-menu.open > .log-menu-trigger {
+  background: var(--wa-color-neutral-fill-quiet);
+}
+.log-menu-list {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 10rem;
+  padding: var(--wa-space-2xs) 0;
+  border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  border-radius: var(--wa-border-radius-m);
+  background: var(--wa-color-surface-raised);
+  box-shadow: var(--wa-shadow-m);
+}
+.log-menu-item {
+  all: unset;
+  padding: var(--wa-space-2xs) var(--wa-space-m);
+  font-family: var(--wa-font-family-body);
+  font-size: var(--wa-font-size-s);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.log-menu-item:hover:not([disabled]),
+.log-menu-item:focus-visible {
+  background: var(--wa-color-neutral-fill-quiet);
+}
 .log-default {
   margin-left: var(--wa-space-xs);
   font-family: var(--wa-font-family-code);

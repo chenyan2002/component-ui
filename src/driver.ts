@@ -2,7 +2,7 @@ import * as WIT from './wit';
 import { AnswerSource, TRAP } from './answering';
 import { CallEntry, CallLog } from './call-log';
 import { callTypes } from './call-record';
-import { allCallables, Callable, ExportCallables, exportCallables, heldResources } from './callables';
+import { allCallables, Callable, ExportCallables, exportCallables, heldResources, interfaceCallables } from './callables';
 import { call, drop, ExportsContext } from './calls';
 import { ComponentInstance, Stopped } from './component-instance';
 import { draftErrors, Giver, INVALID, parseDraft } from './draft';
@@ -48,14 +48,26 @@ export interface DriverOptions {
 export class Driver {
   private instance!: ComponentInstance;
   private readonly exports: ExportCallables;
-  // The functions of the exports and of the resources they use, by callee.
+  // The functions of the exports and of the resources they use, by callee; and of the imports.
   private readonly callables: Map<string, Callable>;
+  private readonly imports: Map<string, Callable>;
   private stopped?: (stopped: Stopped) => void;
 
   // `log` is where the calls, the imports the guest made during them, and its output go, in order.
   private constructor(public readonly component: LoadedComponent, public readonly log: CallLog) {
     this.exports = exportCallables(component.interfaces);
     this.callables = byCallee(allCallables(this.exports.interfaces, this.exports.hostResources));
+    this.imports = byCallee(allCallables(component.imports.map(interfaceCallables)));
+  }
+
+  // The type of what an import returns, by callee as the log shows it, e.g. `imports/y.get-a`: a
+  // constructor's new resource, or the function's result, if it has one.
+  public importType(callee: string): WIT.Type | undefined {
+    const callable = this.imports.get(callee);
+    if (callable?.target.type === 'constructor') {
+      return WIT.ownedOf(callable.target.resource);
+    }
+    return callable?.func.ret;
   }
 
   // Loads and instantiates a component, with a log of its own. `importCode` implements imports in

@@ -9,11 +9,13 @@ import {
 } from './answers';
 import { browserPlatform, readWasm } from './platform-browser';
 import { ExportsContext } from './calls';
-import { ConsolePanel } from './console';
+import { CallEntry, ImportEntry } from './call-log';
+import { ConsolePanel, ConsoleTrace } from './console';
 import './console';
 import { Driver } from './driver';
 import { replay } from './replay';
 import { traceText as jsonLines } from './trace';
+import { editTrace, TraceEdit, TraceLine } from './trace-edit';
 import { TRACE, TracePane } from './trace-pane';
 import './trace-pane';
 import { renderExports, search } from './exports-view';
@@ -101,8 +103,11 @@ export class ComponentApp extends LitElement {
   @state() accessor example = '';
   @query('console-panel') accessor consolePanel!: ConsolePanel | null;
   @query('trace-pane') accessor tracePane!: TracePane | null;
-  // Whether the trace pane shows beside the console.
+  // Whether the trace pane shows beside the console, and has edits not run.
   @state() accessor traceOpen = false;
+  @state() accessor traceEdited = false;
+  // The run's trace, and the lines of the entries that came from it, until the log changes.
+  private traceCache: { lines: TraceLine[]; marks: Map<CallEntry | ImportEntry, number> } | undefined;
   @query('#wasmFileInput') accessor fileInput!: HTMLInputElement;
   @query('.component-pane') accessor componentPane!: HTMLElement | null;
   // Whether the dialog implementing imports in JavaScript is open.
@@ -249,11 +254,14 @@ export class ComponentApp extends LitElement {
       <aside slot="end" class="pane console-pane">
         <wa-split-panel class=${classMap({ 'console-split': true, 'no-trace': !this.traceOpen })}
           position=${this.traceOpen ? 55 : 100} ?disabled=${!this.traceOpen}>
-          <console-panel slot="start" .wasiShim=${this.wasiShim} .traceOpen=${this.traceOpen}
+          <console-panel slot="start" .wasiShim=${this.wasiShim} .traceOpen=${this.traceOpen} .trace=${this.consoleTrace(s)}
             @wasi-shim=${(e: CustomEvent<boolean>) => this.setWasiShim(e.detail)}
             @toggle-trace=${() => (this.traceOpen = !this.traceOpen)}
-            @log-change=${() => this.traceOpen && this.tracePane?.requestUpdate()}></console-panel>
-          <trace-pane slot="end" ?hidden=${!this.traceOpen} .source=${() => this.traceText(s)}
+            @log-change=${() => this.logChanged()}
+            @edit-trace=${(e: CustomEvent<TraceEdit>) => this.edit(s, e.detail)}
+            @show-line=${(e: CustomEvent<number>) => this.showLine(e.detail)}></console-panel>
+          <trace-pane slot="end" ?hidden=${!this.traceOpen} .source=${() => this.traceLines(s)}
+            @trace-edited=${(e: CustomEvent<boolean>) => (this.traceEdited = e.detail)}
             .jsonLines=${() => this.jsonLines()} name=${s.fileName.replace(/\.wasm$/i, '')}
             ?disabled=${s.status === 'instantiating'} ?canUndo=${s.history.length > 0}
             @run=${(e: CustomEvent<ScriptLine[]>) => this.rerun(s, e.detail)}
@@ -453,14 +461,68 @@ export class ComponentApp extends LitElement {
     }
   }
 
-  // The trace of the run: what it did, as an answers file, then the lines it hasn't got to.
-  private traceText(s: Session): string {
+  // The trace of the run: what it did, as an answers file, then the lines it hasn't got to; and
+  // the lines of the entries that came from it, e.g. a replayed call, or an answer of the trace's.
+  private trace(s: Session): NonNullable<ComponentApp['traceCache']> {
     const panel = this.consolePanel;
     if (!panel || !s.script) {
-      return '';
+      return { lines: [], marks: new Map() };
     }
-    const { lines } = scriptOf(panel.log, { header: s.header, callLines: s.callLines });
-    return scriptText([...lines, ...scriptLinesText(s.script.ahead())]);
+    if (!this.traceCache) {
+      const { lines } = scriptOf(panel.log, { header: s.header, callLines: s.callLines });
+      const all: TraceLine[] = [...lines, ...scriptLinesText(s.script.ahead()).map((line) => ({ ...line, ahead: true }))];
+      const calls = panel.log.current().filter((e): e is CallEntry => e.kind === 'call' && e.record !== undefined);
+      const replayed = (entry: CallEntry | ImportEntry) => (entry.kind === 'call'
+        ? s.callLines[calls.indexOf(entry)] !== undefined
+        : entry.answered?.by?.source.startsWith(`${TRACE}:`) === true);
+      const marks = new Map<CallEntry | ImportEntry, number>();
+      all.forEach(({ entry }, i) => entry && replayed(entry) && marks.set(entry, i + 1));
+      this.traceCache = { lines: all, marks };
+    }
+    return this.traceCache;
+  }
+
+  private traceLines(s: Session): TraceLine[] {
+    return this.trace(s).lines;
+  }
+
+  private traceText(s: Session): string {
+    return scriptText(this.traceLines(s));
+  }
+
+  private logChanged() {
+    this.traceCache = undefined;
+    if (this.traceOpen) {
+      this.tracePane?.requestUpdate();
+    }
+  }
+
+  // What the console knows of the trace, to mark and edit its entries.
+  private consoleTrace(s: Session): ConsoleTrace {
+    return {
+      line: (entry) => this.trace(s).marks.get(entry),
+      type: (entry) => s.driver?.importType(entry.record.callee),
+      editable: !this.traceEdited && s.status === 'ready',
+    };
+  }
+
+  // Runs the trace with an edit of the console's, keeping the lines after it.
+  private edit(s: Session, edit: TraceEdit) {
+    let trace: ScriptLine[];
+    try {
+      trace = parseScript(scriptText(editTrace(this.traceLines(s), edit)), TRACE);
+    } catch (err) {
+      this.consolePanel?.log.logAction('edit the trace').error(err);
+      return;
+    }
+    this.rerun(s, trace);
+  }
+
+  // Shows a line of the trace, e.g. that of a console entry.
+  private async showLine(n: number) {
+    this.traceOpen = true;
+    await this.updateComplete;
+    this.tracePane?.showLine(n);
   }
 
   // The run as proxy-component's JSON Lines, as the CLI's --trace writes it.
@@ -545,6 +607,7 @@ export class ComponentApp extends LitElement {
       await this.updateComplete;
       const panel = this.consolePanel!;
       panel.log.clear();
+      this.traceCache = undefined;
       this.setHeader(s, code);
       s.appliedCode = { ...code };
       // Mocked imports get the trace's answers, then the happy path's at the level of the

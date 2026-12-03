@@ -1,9 +1,11 @@
 import { html, LitElement, nothing } from 'lit';
+import { PropertyValues } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
 import { parseScript, ScriptLine, scriptLinesText, scriptText } from './answers';
 import { errorText } from './log';
 import { isTrace, parseTrace } from './trace';
+import { TraceLine } from './trace-edit';
 
 // The session's trace, an answers file: the run so far, then the lines it hasn't got to. It
 // follows the run until the user edits it, or opens or pastes a trace; then Run replays the text,
@@ -11,7 +13,12 @@ import { isTrace, parseTrace } from './trace';
 // the answers file of the same lines. The app owns the runs, on these events:
 // - `run`, whose `detail` is the lines, numbered as the pane's, e.g. `trace:3`;
 // - `clear`, to run an empty trace, starting over;
-// - `undo`, to run the trace the last run replaced.
+// - `undo`, to run the trace the last run replaced;
+// - `trace-edited`, whose `detail` says whether the pane has edits not run, e.g. for the console,
+//   which doesn't edit the trace meanwhile.
+//
+// A gutter numbers the lines, as messages do, e.g. `trace:3`, and marks the lines the run hasn't
+// got to, the hole it waits at, and the line that doesn't parse.
 
 // Where the lines of the pane are written, in messages, e.g. `trace:3`.
 export const TRACE = 'trace';
@@ -39,7 +46,7 @@ function download(name: string, text: string, type: string) {
 export class TracePane extends LitElement {
   // The run's trace, as the pane shows it while it follows the run, and as proxy-component's
   // JSON Lines, which Export writes.
-  @property({ attribute: false }) accessor source: () => string = () => '';
+  @property({ attribute: false }) accessor source: () => TraceLine[] = () => [];
   @property({ attribute: false }) accessor jsonLines: () => string = () => '';
   // The component's file name without `.wasm`, which the files saved are named after.
   @property() accessor name = 'trace';
@@ -51,6 +58,12 @@ export class TracePane extends LitElement {
   @state() accessor problem: string | undefined = undefined;
   @query('textarea') accessor textarea!: HTMLTextAreaElement;
   @query('input[type=file]') accessor fileInput!: HTMLInputElement;
+  @query('.trace-gutter .trace-rows') accessor gutter!: HTMLElement;
+  @query('.trace-bands') accessor bands!: HTMLElement;
+  // Whether the text is scrolled to its end, which it then keeps in view as the run grows; and
+  // the line of the hole the run waits at, which is scrolled to once.
+  private atEnd = true;
+  private hole?: number;
 
   protected createRenderRoot() {
     return this;
@@ -65,6 +78,37 @@ export class TracePane extends LitElement {
   // Shows a trace to run, e.g. one opened or dropped, in place of the run's.
   public open(text: string) {
     this.onInput(text);
+  }
+
+  // Selects line `n`, e.g. that of a console entry, and scrolls it into view.
+  public showLine(n: number) {
+    const text = this.textarea.value;
+    let start = 0;
+    for (let i = 1; i < n && start >= 0; i++) {
+      start = text.indexOf('\n', start) + 1 || -1;
+    }
+    if (start < 0) {
+      return;
+    }
+    const end = text.indexOf('\n', start);
+    this.textarea.focus({ preventScroll: true });
+    this.textarea.setSelectionRange(start, end < 0 ? text.length : end);
+    this.scrollToLine(n);
+  }
+
+  // Scrolls line `n` to the middle.
+  private scrollToLine(n: number) {
+    const height = parseFloat(getComputedStyle(this.textarea).lineHeight);
+    this.textarea.scrollTop = Math.max(0, (n - 1) * height - this.textarea.clientHeight / 2);
+    this.onScroll();
+  }
+
+  // The gutter and the marks scroll with the text.
+  private onScroll() {
+    const { scrollTop, scrollHeight, clientHeight } = this.textarea;
+    this.atEnd = scrollHeight - scrollTop - clientHeight < 4;
+    this.gutter.style.transform = `translateY(${-scrollTop}px)`;
+    this.bands.style.transform = `translateY(${-scrollTop}px)`;
   }
 
   // The user's text, a JSON Lines trace converted, and checked.
@@ -91,7 +135,7 @@ export class TracePane extends LitElement {
   private run() {
     let lines: ScriptLine[];
     try {
-      lines = parseScript(this.edited ?? this.source(), TRACE);
+      lines = parseScript(this.edited ?? scriptText(this.source()), TRACE);
     } catch (err) {
       this.problem = errorText(err);
       return;
@@ -107,15 +151,51 @@ export class TracePane extends LitElement {
     this.dispatchEvent(new CustomEvent(event, { bubbles: true }));
   }
 
-  protected updated() {
-    // Following the run, its end stays in view.
-    if (this.edited === undefined) {
+  protected updated(changed: PropertyValues<this>) {
+    // Following the run, the hole it waits at comes into view, and otherwise its end, unless it
+    // was scrolled up to read.
+    const hole = this.edited === undefined ? this.source().findIndex((line) => line.hole) + 1 || undefined : undefined;
+    if (hole !== undefined && hole !== this.hole) {
+      this.scrollToLine(hole);
+    } else if (this.edited === undefined && this.atEnd && hole === undefined) {
       this.textarea.scrollTop = this.textarea.scrollHeight;
+    }
+    this.hole = hole;
+    this.onScroll();
+    if (changed.has('edited') && (changed.get('edited') === undefined) !== (this.edited === undefined)) {
+      this.dispatchEvent(new CustomEvent<boolean>('trace-edited', { detail: this.edited !== undefined, bubbles: true }));
     }
   }
 
+  // The lines, numbered, and marked: when following the run, those it hasn't got to, and the hole
+  // it waits at; when edited, the line that doesn't parse.
+  private renderEditor(text: string, run: TraceLine[] | undefined) {
+    const rows = text.split('\n');
+    const error = Number(/^trace:(\d+):/.exec(this.problem ?? '')?.[1]);
+    const mark = (i: number) => {
+      if (run) {
+        return run[i]?.hole ? 'hole' : run[i]?.ahead ? 'ahead' : '';
+      }
+      return i + 1 === error ? 'error' : '';
+    };
+    const marks = rows.map((_, i) => mark(i));
+    return html`<div class="trace-editor">
+      <div class="trace-gutter" aria-hidden="true">
+        <div class="trace-rows">${rows.map((_, i) => html`<div class=${marks[i]}>${i + 1}</div>`)}</div>
+      </div>
+      <div class="trace-body">
+        <div class="trace-bands" aria-hidden="true">${marks.map((m) => html`<div class=${m}></div>`)}</div>
+        <textarea class="trace-text" spellcheck="false" wrap="off" aria-label="Trace"
+          placeholder="The calls and the answers to imports appear here as the run goes on. Paste, open or drop an answers file or a proxy-component trace to replay it."
+          .value=${live(text)} @input=${(e: Event) => this.onInput((e.target as HTMLTextAreaElement).value)}
+          @scroll=${() => this.onScroll()}></textarea>
+      </div>
+    </div>`;
+  }
+
   protected render() {
-    const text = this.edited ?? this.source();
+    const run = this.edited === undefined ? this.source() : undefined;
+    const text = this.edited ?? scriptText(run!);
     const edited = this.edited !== undefined;
     return html`
       <div class="panel-header">
@@ -156,9 +236,7 @@ export class TracePane extends LitElement {
           </wa-button>
         </span>
       </div>
-      <textarea class="trace-text" spellcheck="false" aria-label="Trace"
-        placeholder="The calls and the answers to imports appear here as the run goes on. Paste, open or drop an answers file or a proxy-component trace to replay it."
-        .value=${live(text)} @input=${(e: Event) => this.onInput((e.target as HTMLTextAreaElement).value)}></textarea>
+      ${this.renderEditor(text, run)}
       ${this.problem === undefined ? nothing : html`<div class="trace-problem">${this.problem}</div>`}
     `;
   }

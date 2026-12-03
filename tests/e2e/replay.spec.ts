@@ -190,3 +190,100 @@ test('a trace dropped on the page opens in the pane, to run', async ({ page }) =
   await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
   expect(await trace(page).inputValue()).toBe(recorded);
 });
+
+// Changes an entry of the console, by the `.log-call` row it shows, with an item of its menu.
+async function change(row: Locator, item: 'Change answer') {
+  await row.hover();
+  await row.locator('.log-menu-trigger').click();
+  await row.locator('.log-menu-item', { hasText: item }).click();
+}
+
+// The row of an import in the console, the first whose label is `label`.
+function importRow(page: Page, label: string): Locator {
+  return page.locator('.log-import > .log-call').filter({ has: page.locator(':scope > code', { hasText: label }) }).first();
+}
+
+function callRow(page: Page, label: string): Locator {
+  return callEntry(page, label).locator(':scope > .log-call');
+}
+
+// The line `n` of the trace pane.
+async function traceLine(page: Page, n: number): Promise<string> {
+  return (await trace(page).inputValue()).split('\n')[n - 1];
+}
+
+test('the trace\'s calls and answers are marked with their lines, which the marks select in the pane', async ({ page }) => {
+  const recorded = await record(page);
+  await page.reload();
+  await loadExample(page, 'resource.wasm');
+  await openTrace(page);
+  await runTrace(page, recorded);
+  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
+  const lines = recorded.split('\n');
+  const constructed = lines.indexOf('new imports/y(10) = #y-1') + 1;
+  const mark = importRow(page, 'new imports/y(10)').locator('.log-trace-mark');
+  await expect(mark).toHaveText(`// trace:${constructed}`);
+  await expect(callRow(page, 'exports.test-imports()').locator('.log-trace-mark')).toHaveText(`// trace:${lines.indexOf('> exports.test-imports() = ok') + 1}`);
+  // Answers given in the console aren't the trace's.
+  await call(funcCard(page, 'test-imports'));
+  await expect(importPrompt(page)).toBeVisible();
+  await expect(page.locator('.log-import > .log-call', { hasText: 'new imports/y(10)' })).toHaveCount(2);
+  await expect(page.locator('.log-import > .log-call', { hasText: 'new imports/y(10)' }).locator('.log-trace-mark')).toHaveCount(1);
+  // A mark selects its line.
+  await page.locator('console-panel .trace-toggle').click();
+  await expect(trace(page)).toBeHidden();
+  await mark.click();
+  await expect(trace(page)).toBeFocused();
+  expect(await trace(page).evaluate((t: HTMLTextAreaElement) => t.value.slice(t.selectionStart, t.selectionEnd))).toBe('new imports/y(10) = #y-1');
+  // The gutter numbers the lines, and marks the hole the run waits at.
+  await expect(page.locator('trace-pane .trace-rows > div').nth(constructed - 1)).toHaveText(String(constructed));
+  await expect(page.locator('trace-pane .trace-rows > .hole')).toHaveCount(1);
+});
+
+test('Change answer asks at the import again, from the old answer, keeping the lines after it while the guest\'s calls match', async ({ page }) => {
+  const recorded = await record(page);
+  // The JavaScript answers for itself, so its answers can't be asked again; nor can calls be.
+  const getA = importRow(page, 'imports/y.get-a(#borrow-y-1)');
+  await expect(page.locator('.log-menu')).toHaveCount(0);
+  // Mocks answer from the trace, but the guest can't wait in a constructor.
+  await applyImports(page, { imports: '// none' });
+  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
+  await expect(getA.locator('.log-menu')).toHaveCount(1);
+  await expect(importRow(page, 'new imports/y(10)').locator('.log-menu')).toHaveCount(0);
+  await expect(callRow(page, 'exports.test-imports()').locator('.log-menu')).toHaveCount(0);
+  // The run waits at the import, whose line notes the old answer, which the form starts from.
+  const line = recorded.split('\n').indexOf('imports/y.get-a(#borrow-y-1) = 10') + 1;
+  await change(getA, 'Change answer');
+  await expect(callEntry(page, 'exports.test-imports()').locator('.log-meta')).toHaveText('waiting for an import');
+  await expect(importPrompt(page).locator('input')).toHaveValue('10');
+  expect(await traceLine(page, line)).toBe('imports/y.get-a(#borrow-y-1) = ?  // expects s32; was 10');
+  // The lines after it are still the trace's.
+  expect(await traceLine(page, line + 1)).toBe('imports/y.set-a(#borrow-y-1, 20)');
+  // The old answer, as the form starts with it: the rest of the trace answers the rest.
+  await answerImport(page, 'imports/y.get-a(#borrow-y-1)');
+  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
+  await expect(leftNotice(page)).toHaveCount(0);
+  expect(body(await trace(page).inputValue())).toBe(body(recorded));
+  // Another: the guest's assertion traps, which isn't what the trace has after the line, so the
+  // trace takes the new results from there.
+  await change(getA, 'Change answer');
+  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('11'));
+  await expectCall(page, 'exports.test-imports()', 'error', /unreachable/);
+  await expect(leftNotice(page).locator('.log-call code')).toHaveText(`the trace is updated with the new results after line ${line}`);
+  expect(await traceLine(page, line)).toBe('imports/y.get-a(#borrow-y-1) = 11');
+  // Undo goes back to the trace before the edit.
+  await page.locator('trace-pane .trace-undo').click();
+  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
+  expect(body(await trace(page).inputValue())).toBe(body(recorded));
+});
+
+test('the console doesn\'t edit the trace while the pane has edits not run', async ({ page }) => {
+  await record(page);
+  await applyImports(page, { imports: '// none' });
+  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
+  await expect(page.locator('.log-menu')).not.toHaveCount(0);
+  await trace(page).fill(`${await trace(page).inputValue()}// a note\n`);
+  await expect(page.locator('.log-menu')).toHaveCount(0);
+  await page.locator('trace-pane wa-button', { hasText: 'Revert' }).click();
+  await expect(page.locator('.log-menu')).not.toHaveCount(0);
+});

@@ -21,6 +21,9 @@ export interface Answer {
   value?: string;
   hole?: boolean;
   none?: boolean;
+  // The host's own code that answered, if it did: the user's JavaScript or the WASI shim, which
+  // answer again in a replay, so that the answer can't be asked for.
+  host?: 'javascript' | 'wasi';
   // What the answers file wrote along with it: the comments before it and after it.
   comments?: string[];
   comment?: string;

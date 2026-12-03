@@ -22,7 +22,11 @@ export interface ImportPrompt {
   // The import, and the type of the value it returns.
   func: WIT.FuncClass;
   type: WIT.Type;
+  // What the form shows, which `answer` returns by default; it may be replaced, e.g. with an old
+  // answer to start from.
   draft: Draft;
+  // The answer the import had, which a hole asking again notes, e.g. `= ?  // was 10`.
+  was?: string;
   registry: ResourceRegistry;
   mock: MockFactory;
   // Returns the value in `draft`, by default the prompt's own, unless it is invalid; whether it

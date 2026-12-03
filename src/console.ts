@@ -1,11 +1,13 @@
 import { html, LitElement, nothing, TemplateResult } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
+import * as WIT from './wit';
 import { DefaultsLevel } from './answering';
-import { CallLog, ImportEntry, isOwnCall, LogItem, StreamEntry } from './call-log';
+import { CallEntry, CallLog, ImportEntry, isOwnCall, LogItem, StreamEntry } from './call-log';
 import { FormContext, renderField, typeName } from './form';
 import { collapsedFrames } from './frames';
 import { ImportPrompt } from './log';
+import { TraceEdit } from './trace-edit';
 
 // The choices of how imports are answered, as the CLI's `--defaults` levels.
 const LEVELS: Array<{ level: DefaultsLevel; label: string; description: TemplateResult }> = [
@@ -23,6 +25,17 @@ const DEFAULTS_KEY = 'component-ui.defaults';
 function storedDefaults(): DefaultsLevel {
   const level = localStorage.getItem(DEFAULTS_KEY);
   return LEVELS.find((l) => l.level === level)?.level ?? 'happy';
+}
+
+// What the console knows of the session's trace, which its entries are lines of: the pane's line of
+// an entry that came from the trace, e.g. a replayed call or answer; the type an import returns,
+// if any, which an answer asked again is of; and whether entries can be edited, which they can't
+// while the trace pane has edits not run. The app makes the edits, on the `edit-trace` event, whose
+// `detail` is the edit, and shows a line on `show-line`, whose `detail` is its number.
+export interface ConsoleTrace {
+  line(entry: CallEntry | ImportEntry): number | undefined;
+  type(entry: ImportEntry): WIT.Type | undefined;
+  editable: boolean;
 }
 
 // Marks an import that the happy path answered, or the host's own code, e.g. the user's
@@ -59,6 +72,9 @@ export class ConsolePanel extends LitElement {
   });
   // Whether the trace pane is open; the app owns it, and toggles it on the `toggle-trace` event.
   @property({ type: Boolean }) accessor traceOpen = false;
+  @property({ attribute: false }) accessor trace: ConsoleTrace | undefined = undefined;
+  // The entry whose menu of changes is open.
+  @state() accessor menuFor: ImportEntry | undefined = undefined;
   // Whether the console keeps its end in view as it grows: until the user scrolls up, and again
   // once they scroll back down or a new entry is added.
   private follow = true;
@@ -75,8 +91,17 @@ export class ConsolePanel extends LitElement {
     return this;
   }
 
+  // A click elsewhere, or Escape, closes the menu of changes.
+  private readonly closeMenu = (e: Event) => {
+    if (this.menuFor && (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest?.('.log-menu.open'))) {
+      this.menuFor = undefined;
+    }
+  };
+
   connectedCallback() {
     super.connectedCallback();
+    document.addEventListener('click', this.closeMenu);
+    document.addEventListener('keydown', this.closeMenu);
     if (this.hasUpdated) {
       this.resizes.observe(this.content);
     }
@@ -84,6 +109,8 @@ export class ConsolePanel extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    document.removeEventListener('click', this.closeMenu);
+    document.removeEventListener('keydown', this.closeMenu);
     this.resizes.disconnect();
   }
 
@@ -209,6 +236,8 @@ export class ConsolePanel extends LitElement {
         <code>${entry.record.label}</code>
         ${!entry.output ? nothing : html`<span class="log-import-output">= <code>${entry.output}</code></span>`}
         ${renderDefault(entry)}
+        ${this.renderMark(entry)}
+        ${this.renderMenu(entry)}
       </div>`}
       ${same ? nothing : renderFrames(entry.frames)}
 
@@ -249,6 +278,39 @@ export class ConsolePanel extends LitElement {
     this.requestUpdate();
   }
 
+  // Where an entry that came from the trace is in it, e.g. `// trace:12`, which shows the line.
+  private renderMark(entry: CallEntry | ImportEntry) {
+    const line = this.trace?.line(entry);
+    return line === undefined ? nothing : html`<button class="log-trace-mark" title="Show this line in the trace"
+      @click=${() => this.dispatchEvent(new CustomEvent('show-line', { detail: line, bubbles: true }))}>// trace:${line}</button>`;
+  }
+
+  // The menu of an import whose answer can be asked again, which the trace runs again to. The host's
+  // own code answers again in a replay, e.g. the user's JavaScript or the shim, and the guest can't
+  // wait in a constructor, so theirs can't.
+  private renderMenu(entry: ImportEntry) {
+    const { record } = entry;
+    const host = entry.answered?.by?.host;
+    if (!this.trace?.editable || entry.status === 'pending' || record.callKind === 'drop' || record.callKind === 'constructor'
+      || host !== undefined || this.trace.type(entry) === undefined) {
+      return nothing;
+    }
+    const open = this.menuFor === entry;
+    return html`<span class=${open ? 'log-menu open' : 'log-menu'}>
+      <button class="log-menu-trigger" title="Change this in the trace" aria-haspopup="menu" aria-expanded=${open}
+        @click=${() => (this.menuFor = open ? undefined : entry)}><wa-icon name="ellipsis" label="Change"></wa-icon></button>
+      ${!open ? nothing : html`<div class="log-menu-list" role="menu">
+        <button role="menuitem" class="log-menu-item"
+          title="Run the trace again up to here, and answer this again, keeping the lines after it while the guest's calls match them"
+          @click=${() => {
+            this.menuFor = undefined;
+            // The replay waits here, with the import's form, which starts from the old answer.
+            this.dispatchEvent(new CustomEvent<TraceEdit>('edit-trace', { detail: { entry, value: '?' }, bubbles: true }));
+          }}>Change answer</button>
+      </div>`}
+    </span>`;
+  }
+
   private renderEntry(entry: LogItem) {
     if (entry.kind === 'import') {
       return html`<div class="log-entry import">${this.renderImport(entry)}</div>`;
@@ -269,6 +331,7 @@ export class ConsolePanel extends LitElement {
       <div class="log-call">
         <span class="log-prompt">›</span>
         <code>${entry.label}</code>
+        ${this.renderMark(entry)}
         <span class=${waiting ? 'log-meta waiting' : 'log-meta'}>${meta}</span>
       </div>
       ${imports.length > 0
