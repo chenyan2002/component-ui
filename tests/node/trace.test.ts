@@ -1,18 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { isTrace, parseTrace } from '../../src/trace';
 
-// The start of proxy-component's tests/fixtures/proxy-run/lend.trace.
+// The first call of proxy-component's lend.trace, and a drop of the counter it lends.
 const LEND = [
-  '{"ExportArgs":{"method":"test:guest/api@0.1.0.run","args":["{x: 2, y: 0, label: none}","#borrow-c"]}}',
-  '{"ImportArgs":{"method":"test:host/types/counter@0.1.0.add","args":["#borrow-c","2"]}}',
-  '{"ImportRet":{"method":"test:host/types/counter@0.1.0.add","ret":null}}',
-  '{"ImportArgs":{"method":"test:host/types@0.1.0.open","args":["\\"tmp\\""]}}',
-  '{"ImportRet":{"method":"test:host/types@0.1.0.open","ret":"ok(#t)"}}',
-  '{"ImportDrop":{"handle":"#t"}}',
-  '{"ImportArgs":{"method":"test:host/types/counter@0.1.0.get","args":["#borrow-c"]}}',
-  '{"ImportRet":{"method":"test:host/types/counter@0.1.0.get","ret":"7"}}',
-  '{"ExportRet":{"method":"test:guest/api@0.1.0.run","ret":"[7, 0, 0, 0]"}}',
+  ...readFileSync('tests/fixtures/proxy-run/lend.trace', 'utf8').split('\n').slice(0, 9),
   '{"ExportDrop":{"handle":"#c"}}',
 ].join('\n');
 

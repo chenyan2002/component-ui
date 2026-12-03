@@ -246,6 +246,30 @@ test('--trace writes the run as proxy-component\'s JSON Lines, which replays as 
   assert.match(args.out, /^stopped: .*args\.jsonl:\d+: the answer is for imports\/y\.set-a\(#borrow-y-2, 21\), but the guest called imports\/y\.set-a\(#borrow-y-2, 20\)/m);
 });
 
+test('proxy-component\'s traces replay as they are, and write themselves again', () => {
+  // Its tests/fixtures/proxy-run, copied over (see its README).
+  const PROXY_RUN = 'tests/fixtures/proxy-run';
+  const guest = `${PROXY_RUN}/guest.wasm`;
+  const again = join(dir, 'proxy-run.jsonl');
+  // `lend.trace` lends `run` a host counter, which the replay mocks under the trace's label.
+  const lend = readFileSync(`${PROXY_RUN}/lend.trace`, 'utf8');
+  const lent = cli('call', guest, '--answers', `${PROXY_RUN}/lend.trace`, '--trace', again);
+  assert.equal(lent.code, 0, lent.out);
+  // It was written by hand, with a `none` field that WAVE leaves out.
+  assert.equal(readFileSync(again, 'utf8'), lend.replace(/, label: none/g, ''));
+  // What proxy-component recorded: sessions made, moved, lent and dropped, the imports of their
+  // destructors, and two resources named `counter`.
+  const record = readFileSync(`${PROXY_RUN}/record.trace`, 'utf8');
+  const recorded = cli('call', guest, '--answers', `${PROXY_RUN}/record.trace`, '--trace', again);
+  assert.equal(recorded.code, 0, recorded.out);
+  assert.equal(readFileSync(again, 'utf8'), record);
+  // And checked as strictly as component-ui's own.
+  const edited = file('proxy-run-edited.jsonl', record.replace('counter@0.1.0.get","ret":"3"', 'counter@0.1.0.get","ret":"4"'));
+  const differs = cli('call', guest, '--answers', edited);
+  assert.equal(differs.code, 1, differs.out);
+  assert.match(differs.out, /^stopped: .*proxy-run-edited\.jsonl:\d+: it returned 3, not 4\./m);
+});
+
 test('WASI is recorded with the shim or without, and either file replays with both', () => {
   const saved = join(dir, 'shim.txt');
   const { code, out } = cli('call', PRINTER, 'greet("Ada")', '--save', saved);
