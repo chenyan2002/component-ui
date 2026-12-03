@@ -1,10 +1,10 @@
-import type { AnswerLine, CallLine, DropLine, ScriptLine } from './answers';
+import type { AnswerLine, CallLine, ScriptLine } from './answers';
 
 // proxy-component's traces (`crates/trace`): JSON Lines of `FuncCall`, as serde writes an
 // externally tagged enum, e.g. `{"ImportRet":{"method":"m","ret":"7"}}`. Values are WAVE, with
 // handles as labels, as answers files write them. A trace is an answers file without comments,
 // holes or defaults: `--answers` reads it into the same lines, which the same `Script` replays,
-// and `--trace` writes the lines of a run as one (see docs/gamma.md).
+// and `--trace` writes the lines of a run as one.
 //
 // - `> f(args) = result` is `ExportArgs` and, once it returned, `ExportRet`; `ret` is null for
 //   `()`. A call that trapped, or hadn't returned, has no `ExportRet`, so it isn't checked.
@@ -21,8 +21,6 @@ export type FuncCall =
   | { ExportDrop: { handle: string } }
   | { ImportDrop: { handle: string } };
 
-const TAGS = ['ExportArgs', 'ExportRet', 'ImportArgs', 'ImportRet', 'ExportDrop', 'ImportDrop'];
-
 // Whether a file is a trace: its first line that isn't blank is JSON.
 export function isTrace(text: string): boolean {
   return /^\s*\{/.test(text.split(/\r?\n/).find((line) => line.trim() !== '') ?? '');
@@ -31,6 +29,17 @@ export function isTrace(text: string): boolean {
 function isStrings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
+
+// Whether the body of each entry has the fields of its kind: a string, or null if optional.
+const text = (body: any, key: string, optional = false) => typeof body?.[key] === 'string' || (optional && body?.[key] == null);
+const VALID: Record<string, (body: any) => boolean> = {
+  ExportArgs: (body) => text(body, 'method') && isStrings(body.args),
+  ExportRet: (body) => text(body, 'method', true) && text(body, 'ret', true),
+  ImportArgs: (body) => text(body, 'method', true) && isStrings(body.args),
+  ImportRet: (body) => text(body, 'method', true) && text(body, 'ret', true),
+  ExportDrop: (body) => text(body, 'handle'),
+  ImportDrop: (body) => text(body, 'handle'),
+};
 
 // The entry of a line, checked against the schema.
 function parseEntry(line: string, fail: (message: string) => Error): FuncCall {
@@ -41,20 +50,10 @@ function parseEntry(line: string, fail: (message: string) => Error): FuncCall {
     throw fail(`invalid JSON: ${(err as Error).message}`);
   }
   const tag = entry && typeof entry === 'object' ? Object.keys(entry) : [];
-  if (tag.length !== 1 || !TAGS.includes(tag[0])) {
-    throw fail(`expected one of ${TAGS.join(', ')}`);
+  if (tag.length !== 1 || !Object.prototype.hasOwnProperty.call(VALID, tag[0])) {
+    throw fail(`expected one of ${Object.keys(VALID).join(', ')}`);
   }
-  const body = entry[tag[0]];
-  const text = (key: string, optional: boolean) => (typeof body?.[key] === 'string' || (optional && body?.[key] == null));
-  const valid: Record<string, () => boolean> = {
-    ExportArgs: () => text('method', false) && isStrings(body.args),
-    ImportArgs: () => text('method', true) && isStrings(body.args),
-    ExportRet: () => text('method', true) && text('ret', true),
-    ImportRet: () => text('method', true) && text('ret', true),
-    ExportDrop: () => text('handle', false),
-    ImportDrop: () => text('handle', false),
-  };
-  if (!valid[tag[0]]()) {
+  if (!VALID[tag[0]](entry[tag[0]])) {
     throw fail(`invalid ${tag[0]}`);
   }
   return entry as FuncCall;
@@ -123,8 +122,7 @@ export function parseTrace(text: string, file: string): ScriptLine[] {
       }
       answer = undefined;
     } else {
-      const drop: DropLine = { kind: 'drop', source, comments: [], label: labelOf(entry.ImportDrop.handle, fail) };
-      lines.push(drop);
+      lines.push({ kind: 'drop', source, comments: [], label: labelOf(entry.ImportDrop.handle, fail) });
     }
   });
   return lines;

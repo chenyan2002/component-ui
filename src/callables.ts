@@ -21,7 +21,7 @@ export interface ResourceCallables {
   callables: Callable[];
 }
 
-export interface InterfaceCallables {
+interface InterfaceCallables {
   iface: WIT.InterfaceClass;
   funcs: Callable[];
   // The resources it defines; those it `use`s, under its own name or another, e.g. `pollable as
@@ -37,7 +37,7 @@ export interface ExportCallables {
 
 // The functions of a resource: its constructor and statics, called through `iface`, which a call
 // to an imported resource doesn't need, then its methods. Without `iface`, only its methods.
-export function resourceCallables(resource: WIT.ResourceClass, iface?: WIT.InterfaceClass): Callable[] {
+function resourceCallables(resource: WIT.ResourceClass, iface?: WIT.InterfaceClass): Callable[] {
   const name = qualifiedResource(resource);
   const statics = iface === undefined ? [] : resource.get_static_funcs().map(([key, func]): Callable => ({
     callee: func.callKind === 'constructor' ? `new ${name}` : `${name}.${func.displayName(key)}`,

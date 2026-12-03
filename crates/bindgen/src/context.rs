@@ -1,4 +1,4 @@
-//! `local:bindgen/gamma`: proxy-component's Γ, for component-ui (see docs/gamma.md). Each
+//! `local:bindgen/gamma`: proxy-component's Γ, for component-ui. Each
 //! function is a direct call into the `gamma` crate, which applies the rules; this file only
 //! converts types and turns errors into their messages.
 use std::cell::RefCell;

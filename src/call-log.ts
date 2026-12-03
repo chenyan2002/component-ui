@@ -8,7 +8,7 @@ import { Instance } from './resources';
 // them, and its output, in order. The UI's console shows it, and the CLI prints it and writes it
 // as an answers file.
 
-export type Status = 'pending' | 'ok' | 'error';
+type Status = 'pending' | 'ok' | 'error';
 
 interface Entry {
   // The order of entries, and of the instances created, in the log.
@@ -65,7 +65,7 @@ export interface StreamEntry extends Entry {
 export type LogItem = CallEntry | ImportEntry | StreamEntry;
 
 // An instance created, e.g. a mock an answer returned, by its place in the log.
-export interface InstanceItem extends Entry {
+interface InstanceItem extends Entry {
   instance: Instance;
 }
 
@@ -78,10 +78,7 @@ export function isOwnCall(call: CallEntry, entry: ImportEntry): boolean {
 // The value an answered import returned, as an answers file writes it; undefined unless it was
 // answered and returned. Its new mocks show by the labels Γ bound them to, which a replay binds.
 export function answeredValue(entry: ImportEntry): string | undefined {
-  if (!entry.answered || entry.answered.trapped || entry.status !== 'ok' || entry.output === undefined) {
-    return undefined;
-  }
-  return entry.output;
+  return entry.answered && !entry.answered.trapped && entry.status === 'ok' ? entry.output : undefined;
 }
 
 export class CallLog {
@@ -105,6 +102,16 @@ export class CallLog {
   // Starts the part of a new component instance, e.g. after the UI instantiated the component again.
   public begin() {
     this.since = this.seq;
+  }
+
+  // The current component instance's part of the log.
+  public current(): LogItem[] {
+    return this.entries.filter((e) => e.seq >= this.since);
+  }
+
+  // The imports the current component instance called, in order, under calls or not.
+  public imports(): ImportEntry[] {
+    return this.current().flatMap((e) => (e.kind === 'call' ? e.imports : e.kind === 'import' ? [e] : []));
   }
 
   // The last call that hasn't returned, which the imports the guest calls belong to.

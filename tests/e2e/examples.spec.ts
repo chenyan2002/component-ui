@@ -2,8 +2,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
   answerImport, applyImports, arg, call, callEntries, callEntry, choices, choose, expectCall, funcCard, importPrompt, loadExample,
-  openImports, picker, resource, row, uploadFixture,
-  streamEntries,
+  openHostResources, openImports, picker, resource, row, setDefaults, streamEntries, uploadFixture,
 } from './helpers';
 
 const PUBLIC_DIR = path.join(import.meta.dirname, '..', '..', 'public');
@@ -109,6 +108,7 @@ test('record-imports: instantiates with the Fastly interfaces it wraps', async (
 
 test('kv-store: host resources created in the UI are passed to handle', async ({ page }) => {
   await uploadFixture(page, 'kv-store.wasm');
+  await setDefaults(page, 'none');
   await applyImports(page, {
     'fastly:compute/http-req': [
       'export class Request {',
@@ -124,10 +124,7 @@ test('kv-store: host resources created in the UI are passed to handle', async ({
   // `Request` and `Pollable` (as `body`) are imported, so their functions run on the stubs. They
   // show together, each named with the interface that defines it.
   // They show first, collapsed. Names too long to fit show in full on hover.
-  const hostResources = page.locator('wa-details.interface').first();
-  await expect(hostResources.locator(':scope > .section-summary code')).toHaveText('host resources');
-  await expect(hostResources).not.toHaveAttribute('open');
-  await hostResources.locator(':scope > .section-summary').click();
+  const hostResources = await openHostResources(page);
   await expect(hostResources.locator('wa-details.resource .section-summary code'))
     .toHaveText(['fastly:compute/async-io/pollable@0.1.0', 'fastly:compute/http-req/request@0.1.0']);
   await expect(hostResources.locator('wa-details.resource .section-summary code').first())
@@ -174,8 +171,8 @@ test('kv-store: host resources created in the UI are passed to handle', async ({
 
 test('kv-store: a host resource function the UI calls prompts in the call entry, not again under it', async ({ page }) => {
   await uploadFixture(page, 'kv-store.wasm');
-  const hostResources = page.locator('wa-details.interface').first();
-  await hostResources.locator(':scope > .section-summary').click();
+  await setDefaults(page, 'none');
+  await openHostResources(page);
   const pollable = resource(page, 'fastly:compute/async-io/pollable@0.1.0');
   await pollable.locator('.section-summary').click();
   // Without a stub for `Pollable`, `new-ready` is mocked.
@@ -287,8 +284,7 @@ test('wasi-http: renders the handler and its resources', async ({ page }) => {
   // Methods take the instance as `self`: a live one, or a new mock of the host resource.
   await expect(choices(picker(arg(funcCard(page, 'path-with-query'), 0)))).toHaveText(['New mock incoming-request']);
   // Host resources are collapsed until opened.
-  const hostResources = page.locator('wa-details.interface').first();
-  await hostResources.locator(':scope > .section-summary').click();
+  const hostResources = await openHostResources(page);
   await expect(hostResources.locator('.section-summary code', { hasText: 'wasi:http/types/response-outparam@0.2.3' })).toBeVisible();
 });
 

@@ -7,7 +7,7 @@ interface DraftBase {
   // Set when Random filled this value, so the next Random may replace it.
   auto?: boolean;
 }
-export interface NullDraft extends DraftBase { kind: 'null' }
+interface NullDraft extends DraftBase { kind: 'null' }
 // Strings, numbers and resource ids are edited as text.
 export interface TextDraft extends DraftBase { kind: 'text'; text: string }
 export interface BoolDraft extends DraftBase { kind: 'bool'; checked: boolean }
@@ -39,9 +39,9 @@ export interface MockFactory {
 export type Giver = 'ui' | 'host';
 
 // The instances a resource draft can select, own or a `borrow`, as Γ's rule for the host
-// sending it allows (see docs/gamma.md): at a Move or Borrow, the guest's resources the host
-// holds; at a Bind or Lend, the host objects the UI holds, when it passes them to an export. A
-// host object an import returns to the guest is always a new one, a mock.
+// sending it allows: at a Move or Borrow, the guest's resources the host holds; at a Bind or
+// Lend, the host objects the UI holds, when it passes them to an export. A host object an import
+// returns to the guest is always a new one, a mock.
 export function instanceChoices(t: IDL.ResourceClass, registry: ResourceRegistry, giver: Giver, borrow = false): Instance[] {
   const rule = registry.hostRule(t, borrow);
   if (rule === 'move' || rule === 'borrow') {
@@ -80,6 +80,15 @@ function parseHex(text: string): Uint8Array {
 // The bytes of a draft; throws if they are invalid hex.
 export function bytesOf(d: BytesDraft): Uint8Array {
   return d.encoding === 'text' ? new TextEncoder().encode(d.text) : parseHex(d.text);
+}
+
+// The draft of bytes, as the user would enter them: as text if they are UTF-8, else hex.
+export function bytesDraft(bytes: Uint8Array): BytesDraft {
+  try {
+    return { kind: 'bytes', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), encoding: 'text' };
+  } catch {
+    return { kind: 'bytes', text: toHex(bytes), encoding: 'hex' };
+  }
 }
 
 // Converts the text to the other encoding, keeping the bytes. Bytes that aren't UTF-8 stay hex.
@@ -207,9 +216,6 @@ class Randomize extends IDL.Visitor<Draft, void> {
   public visitResource(t: IDL.ResourceClass, d: Draft): void {
     this.handle(t, d, false);
   }
-  public visitOwned(t: IDL.OwnedClass, _ty: IDL.Type, d: Draft): void {
-    this.handle(t.resource, d, false);
-  }
   public visitBorrow(t: IDL.BorrowClass, _ty: IDL.Type, d: Draft): void {
     this.handle(t.resource, d, true);
   }
@@ -288,7 +294,7 @@ export function randomize(t: IDL.Type, d: Draft, registry: ResourceRegistry, moc
 }
 
 // Converts to the JS representation jco expects: `number` up to 32 bits, `bigint` above.
-function toInteger(bits: number, signed: boolean, value: bigint): number | bigint {
+export function toInteger(bits: number, signed: boolean, value: bigint): number | bigint {
   const min = signed ? -(1n << BigInt(bits - 1)) : 0n;
   const max = signed ? (1n << BigInt(bits - 1)) - 1n : (1n << BigInt(bits)) - 1n;
   if (value < min || value > max) {
@@ -306,7 +312,7 @@ function parseInteger(bits: number, signed: boolean, text: string): number | big
 }
 
 // Floats that are no numbers, as WAVE writes them.
-const SPECIAL_FLOATS = new Map([['nan', NaN], ['inf', Infinity], ['-inf', -Infinity]]);
+export const SPECIAL_FLOATS = new Map([['nan', NaN], ['inf', Infinity], ['-inf', -Infinity]]);
 
 // Converts a draft into the JS value jco expects. Invalid drafts get an `error`
 // and yield INVALID; every field is visited so all errors show at once.
@@ -363,9 +369,6 @@ class Parse extends IDL.Visitor<Draft, any> {
   public visitResource(t: IDL.ResourceClass, d: Draft): any {
     return this.handle(t, d, false);
   }
-  public visitOwned(t: IDL.OwnedClass, _ty: IDL.Type, d: Draft): any {
-    return this.handle(t.resource, d, false);
-  }
   public visitBorrow(t: IDL.BorrowClass, _ty: IDL.Type, d: Draft): any {
     return this.handle(t.resource, d, true);
   }
@@ -384,7 +387,7 @@ class Parse extends IDL.Visitor<Draft, any> {
       this.use(label, borrow);
       const instance = this.registry.boundTo(t, label);
       if (!instance) {
-        const known = this.registry.get(label);
+        const known = this.registry.instance(label);
         throw new Error(known && known.state !== 'live' ? `#${label} was ${known.fate}` : `#${label} is not bound`);
       }
       return instance.obj;
@@ -395,7 +398,7 @@ class Parse extends IDL.Visitor<Draft, any> {
   private make(t: IDL.ResourceClass, label: string, borrow: boolean): object {
     if (label !== NEW_MOCK) {
       this.use(label, borrow);
-      const instance = this.registry.get(label);
+      const instance = this.registry.instance(label);
       if (this.giver === 'ui' && instance && this.registry.uiHeld(t).includes(instance)) {
         return instance.obj;
       }

@@ -156,9 +156,6 @@ class Render extends IDL.Visitor<RenderData, Rendered> {
   public visitResource(t: IDL.ResourceClass, data: RenderData): Rendered {
     return this.handle(t, data, false);
   }
-  public visitOwned(t: IDL.OwnedClass, _ty: IDL.Type, data: RenderData): Rendered {
-    return this.handle(t.resource, data, false);
-  }
   public visitBorrow(t: IDL.BorrowClass, _ty: IDL.Type, data: RenderData): Rendered {
     return this.handle(t.resource, data, true);
   }

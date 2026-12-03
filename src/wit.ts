@@ -296,7 +296,7 @@ export class RecClass extends Type<any> {
 export type CallKind = 'func' | 'constructor' | 'static' | 'method';
 export class FuncClass extends Type<any> {
     // `_witName` is the name in the component, e.g. `[method]request.get-method`.
-    constructor(public readonly _args: Array<[string, Type]>, public readonly _ret: Type[], public readonly _kind: string = '', public readonly _witName: string = '') {
+    constructor(public readonly _args: Array<[string, Type]>, public readonly ret: Type | undefined, public readonly _kind: string = '', public readonly _witName: string = '') {
         super();
     }
     public accept<D, R>(v: Visitor<D, R>, d: D): R {
@@ -312,7 +312,7 @@ export class FuncClass extends Type<any> {
         return 'func';
     }
     get expr(): string {
-        const ret = this._ret.length > 0 ? ` -> ${this._ret[0].name}` : '';
+        const ret = this.ret ? ` -> ${this.ret.name}` : '';
         return `func(${this._args.map((a) => `${a[0]}: ${a[1].name}`).join(', ')})${ret}`;
     }
     // The name to show, as in WIT, e.g. `get-method` for `[method]request.get-method`. `key`,
@@ -360,30 +360,27 @@ function resourceName(ty: RecClass): string {
     const resource = ty.get_type();
     return resource instanceof ResourceClass ? resource.witName : ty.name;
 }
-export class OwnedClass extends Type<any> {
+// A handle of a resource, owned or borrowed.
+abstract class HandleClass extends Type<any> {
     constructor(public readonly _ty: RecClass) {
         super();
     }
-    public accept<D, R>(v: Visitor<D, R>, d: D): R {
-        return v.visitOwned(this, this._ty, d);
-    }
     get resource(): ResourceClass {
         return this._ty.get_type() as ResourceClass;
+    }
+}
+export class OwnedClass extends HandleClass {
+    public accept<D, R>(v: Visitor<D, R>, d: D): R {
+        return v.visitOwned(this, this._ty, d);
     }
     // As in WIT, where an owned handle is just the resource name.
     get expr(): string {
         return resourceName(this._ty);
     }
 }
-export class BorrowClass extends Type<any> {
-    constructor(public readonly _ty: RecClass) {
-        super();
-    }
+export class BorrowClass extends HandleClass {
     public accept<D, R>(v: Visitor<D, R>, d: D): R {
         return v.visitBorrow(this, this._ty, d);
-    }
-    get resource(): ResourceClass {
-        return this._ty.get_type() as ResourceClass;
     }
     get expr(): string {
         return `borrow<${resourceName(this._ty)}>`;
@@ -458,7 +455,8 @@ export function Enum(tags: Array<string>): EnumClass {
 export function Variant(fields: Record<string, Type>): VariantClass {
     return new VariantClass(fields);
 }
-export function Func(args: Array<[string, Type]>, ret: [] | [Type], kind: string, witName = ''): FuncClass {
+// The bindings give the result as a list, `[]` for none.
+export function Func(args: Array<[string, Type]>, [ret]: [] | [Type], kind: string, witName = ''): FuncClass {
     return new FuncClass(args, ret, kind, witName);
 }
 export function Interface(name: string, fields: Record<string, FuncClass>, vars: Record<string, Type> = {}): InterfaceClass {
@@ -476,15 +474,22 @@ export function Owned(ty: RecClass): OwnedClass {
 export function Borrow(ty: RecClass): BorrowClass {
     return new BorrowClass(ty);
 }
-const borrows = new WeakMap<ResourceClass, BorrowClass>();
-// `borrow<r>`, the type of a method's `self`.
-export function borrowOf(resource: ResourceClass): BorrowClass {
-    let borrow = borrows.get(resource);
-    if (!borrow) {
+const handles = new WeakMap<ResourceClass, { own: OwnedClass; borrow: BorrowClass }>();
+function handlesOf(resource: ResourceClass): { own: OwnedClass; borrow: BorrowClass } {
+    let types = handles.get(resource);
+    if (!types) {
         const rec = Rec();
         rec.fill(resource);
-        borrow = Borrow(rec);
-        borrows.set(resource, borrow);
+        types = { own: Owned(rec), borrow: Borrow(rec) };
+        handles.set(resource, types);
     }
-    return borrow;
+    return types;
+}
+// `borrow<r>`, the type of a method's `self`.
+export function borrowOf(resource: ResourceClass): BorrowClass {
+    return handlesOf(resource).borrow;
+}
+// `own<r>`, e.g. what a constructor returns.
+export function ownedOf(resource: ResourceClass): OwnedClass {
+    return handlesOf(resource).own;
 }

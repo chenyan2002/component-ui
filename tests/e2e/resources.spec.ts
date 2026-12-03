@@ -1,6 +1,6 @@
 import { expect, Page, test } from '@playwright/test';
 import {
-  applyImports, arg, call, callEntries, choices, choose, expectCall, fate, funcCard, loadExample, picker, resource, row,
+  applyImports, arg, call, callEntries, choices, choose, expectCall, fate, funcCard, loadExample, picker, resource, row, rows, saveConsole, Y,
 } from './helpers';
 
 test.beforeEach(async ({ page }) => {
@@ -37,7 +37,7 @@ test('owned arguments are moved and returned resources get fresh labels', async 
 
   // The result is a new instance, with a label Γ never gave before; the moved one stays.
   await expectCall(page, 'exports/x.add(#x-1, 1)', 'ok', '#x-2');
-  await expect(page.locator('resource-table tr.resource-row')).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(2);
   await expect(row(page, 'x-1').locator('wa-tag')).toHaveText('moved');
   await expect(fate(row(page, 'x-1'))).toHaveText('→ moved into exports/x.add(#x-1, 1)');
   // A guest resource the UI holds is bound in Γ; its type says whose it is.
@@ -72,7 +72,7 @@ test('owned arguments are moved and returned resources get fresh labels', async 
 test('borrowed arguments stay live, and Drop runs the destructor', async ({ page }) => {
   await construct(page, 'z', '2');
   await construct(page, 'z', '3');
-  await expect(page.locator('resource-table tr.resource-row')).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(2);
 
   const add = worldFunc(page, 'add');
   await choose(picker(arg(add, 0)), 'z-1');
@@ -133,30 +133,32 @@ test('labels are numbered across resources, and Clear ended removes ended rows',
   await row(page, 'z-3').locator('wa-button', { hasText: 'Drop' }).click();
   await expect(page.locator('resource-table .panel-title')).toContainText('1 bound · 2 ended');
   await page.locator('resource-table wa-button', { hasText: 'Clear ended' }).click();
-  await expect(page.locator('resource-table tr.resource-row')).toHaveCount(1);
+  await expect(rows(page)).toHaveCount(1);
   await expect(row(page, 'z-2')).toBeVisible();
 });
 
-test('resources the host hands to the guest are tracked until the guest drops or moves them', async ({ page }) => {
-  await applyImports(page, {
-    imports: [
-      'export class Y {',
-      '  constructor(a) { this.a = a }',
-      '  getA() { return this.a }',
-      '  setA(a) { this.a = a }',
-      '  static add(y, a) { return new Y(y.a + a) }',
-      '}',
-    ].join('\n'),
-  });
+test('resources the host hands to the guest are tracked until the guest drops or moves them, and Save records them', async ({ page }) => {
+  await applyImports(page, { imports: Y });
   await call(worldFunc(page, 'test-imports'));
   await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  const rows = page.locator('resource-table tr.resource-row');
-  await expect(rows).toHaveCount(6);
-  await expect(rows.locator('wa-tag')).toHaveText(['moved', 'dropped', 'moved', 'moved', 'dropped', 'dropped']);
+  await expect(rows(page)).toHaveCount(6);
+  await expect(rows(page).locator('wa-tag')).toHaveText(['moved', 'dropped', 'moved', 'moved', 'dropped', 'dropped']);
   await expect(row(page, 'y-1').locator(':scope > td.history > .instance-origin')).toHaveText('new imports/y(10)');
   await expect(fate(row(page, 'y-1'))).toHaveText('→ moved into imports/y.add(#y-1, 10)');
   await expect(row(page, 'y-2').locator(':scope > td.history > .instance-origin')).toHaveText('imports/y.add(#y-1, 10)');
   await expect(fate(row(page, 'y-2'))).toHaveText('→ dropped by the guest');
+  // Save records the answers of imports implemented in JavaScript, so the CLI replays them
+  // without it.
+  const [, text] = await saveConsole(page);
+  expect(text).toMatch(/^\/\/! imports implemented in JavaScript: imports$/m);
+  expect(text.split('\n').slice(2, 8)).toEqual([
+    '> exports.test-imports() = ok',
+    'new imports/y(10) = #y-1',
+    'imports/y.get-a(#borrow-y-1) = 10',
+    'imports/y.set-a(#borrow-y-1, 20)',
+    'imports/y.get-a(#borrow-y-1) = 20',
+    'imports/y.add(#y-1, 10) = #y-2',
+  ]);
 });
 
 test('Random picks a live instance for a resource argument', async ({ page }) => {

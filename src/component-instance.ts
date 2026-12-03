@@ -3,14 +3,13 @@ import { Answer, AnswerSource, answerPrompt, listInstances, promptContext, RESTA
 import { CallLog } from './call-log';
 import { CallRecord } from './call-record';
 import { CallActivity, ExportsContext } from './calls';
-import { ImportDialogs } from './dialog';
+import { Constructed, ImportDialogs } from './dialog';
 import { draftErrors, Giver, INVALID, instanceChoices, parseDraft } from './draft';
 import { HostCode, ImportObserver, Replayed } from './import-observer';
 import { errorText, ImportLog, ImportPrompt } from './log';
 import { instantiate, LoadedComponent } from './loader';
 import { Platform } from './platform';
-import { Instance, ownedType, resourcesOf, ResourceRegistry, thrownType } from './resources';
-import type { Constructed } from './dialog';
+import { resourcesOf, ResourceRegistry, thrownType } from './resources';
 import { canonicalWave, formatValue, labelsOf, parseWave } from './wave';
 
 // An instance of a component, as the UI and the CLI run it: its resource instances, the host's
@@ -27,7 +26,7 @@ export interface Stopped {
   reason: string;
 }
 
-export interface InstanceOptions {
+interface InstanceOptions {
   // Implements imports in JavaScript, by package as jco names them, e.g. `docs:adder/add`; the
   // others are mocked, answered by `answers`, including WASI's without the shim.
   importCode?: Record<string, string>;
@@ -57,11 +56,17 @@ export class ComponentInstance {
   private constructor(public readonly component: LoadedComponent, public readonly log: CallLog, private readonly options: InstanceOptions) {
     this.registry = new ResourceRegistry(component.imports);
     log.begin();
-    this.registry.onInstance = (instance) => log.instance(instance);
     this.host = new ImportObserver(this.registry, component.imports);
+    this.registry.onInstance = (instance) => {
+      // What the guest does with a host object is observed.
+      if (instance.host) {
+        this.host.hook(instance);
+      }
+      log.instance(instance);
+    };
     this.host.log = (record) => this.logImport(record);
     this.host.replay = (record, func, code, type) => this.replay(record, func, code, type);
-    this.dialogs = new ImportDialogs(this.registry, this.host, component.imports, (record) => this.logImport(record));
+    this.dialogs = new ImportDialogs(this.registry, this.host, (record) => this.logImport(record));
     this.dialogs.constructs = (record, func, resource) => this.constructs(record, func, resource);
     this.dialogs.unanswered = (record, func) => this.unanswered(record, func);
     this.host.dropped = (record) => this.dropped(record);
@@ -84,30 +89,29 @@ export class ComponentInstance {
     return instance;
   }
 
-  // The instances that could be passed as a handle of the resource, by the UI to a call or by
-  // the host in an answer, as the UI's instance picker offers them.
-  public choices(resource: WIT.ResourceClass, giver: Giver): Instance[] {
-    return instanceChoices(resource, this.registry, giver);
-  }
-
-  public canMock(resource: WIT.ResourceClass): boolean {
-    return this.dialogs.canMock(resource);
-  }
-
   // Once what the calls so far did is all in the log, e.g. the HTTP response a handler set,
   // which the host reads after the call that set it returned.
   public settled(): Promise<void> {
     return this.dialogs.settled();
   }
 
-  // The instances that could be passed as handles in values of the types, one line per resource,
-  // e.g. `instances of x: #x-1 (from new exports/x(5))`; none for a resource with none to choose.
+  // The instances that could be passed as handles in values of the types, as the UI's instance
+  // picker offers them, one line per resource, e.g. `instances of x: #x-1 (from new
+  // exports/x(5))`; none for a resource with none to choose.
   public instancesFor(types: WIT.Type[], giver: Giver): string[] {
     return resourcesOf(types).flatMap((resource) => {
-      const choices = this.choices(resource, giver);
-      return choices.length === 0 ? [] : [listInstances(this.registry, resource, choices, this.canMock(resource))];
+      const choices = instanceChoices(resource, this.registry, giver);
+      return choices.length === 0 ? [] : [listInstances(this.registry, resource, choices, this.dialogs.canMock(resource))];
     });
   }
+
+  // Stops the run at `record`, as it differs from the source.
+  private stop(record: CallRecord, func: WIT.FuncClass | undefined, reason: string) {
+    this.options.stopped?.({ record, func, unanswered: false, reason });
+  }
+
+  // What the happy path knows of the mocks it can make: any resource.
+  private readonly context = { canMock: () => true, fresh: (r: WIT.ResourceClass) => this.registry.fresh(r) };
 
   // Logs an import the guest called, under the pending call it happened in. A mocked one gets
   // its answer from the source.
@@ -144,10 +148,7 @@ export class ComponentInstance {
       same = value === result;
     }
     if (!same) {
-      this.options.stopped?.({
-        record, func: expected.func, unanswered: false,
-        reason: `${answer.source}: the guest got ${result}, not ${value}. ${RESTART}.`,
-      });
+      this.stop(record, expected.func, `${answer.source}: the guest got ${result}, not ${value}. ${RESTART}.`);
     }
   }
 
@@ -157,21 +158,21 @@ export class ComponentInstance {
   // with handles, the shim's own objects, which Γ binds to the labels the answer says, e.g.
   // `#output-stream-1`. Where the run differs, it stops, and the guest waits. `type` is what the
   // answer is of, if not the function's result, e.g. a constructor's resource.
-  private replay(record: CallRecord, func: WIT.FuncClass, code: HostCode, type = func._ret[0]): Replayed | undefined {
+  private replay(record: CallRecord, func: WIT.FuncClass, code: HostCode, type = func.ret): Replayed | undefined {
     const stop = (reason: string): Replayed => {
-      this.options.stopped?.({ record, func, unanswered: false, reason });
+      this.stop(record, func, reason);
       return 'stop';
     };
     let answer: Answer | undefined;
     try {
-      answer = this.options.answers.recorded?.(record, func, code);
+      answer = this.options.answers.recorded?.(record, func);
     } catch (err) {
       return stop(errorText(err));
     }
     if (!answer) {
       return undefined;
     }
-    if (answer.none) {
+    if (answer.none || type === undefined) {
       // The code ran for what it does; the call returns nothing.
       return { by: answer };
     }
@@ -220,13 +221,12 @@ export class ComponentInstance {
   // answer, e.g. as the file has another call there, the run stops, and the guest traps.
   private constructs(record: CallRecord, func: WIT.FuncClass, resource: WIT.ResourceClass): Constructed {
     const stop = (reason: string): Constructed => {
-      this.options.stopped?.({ record, func, unanswered: false, reason });
+      this.stop(record, func, reason);
       return { stop: reason };
     };
-    const context = { canMock: () => true, fresh: (r: WIT.ResourceClass) => this.registry.fresh(r) };
     let answer: Answer | undefined;
     try {
-      answer = this.options.answers.answer(record, func, context, ownedType(resource));
+      answer = this.options.answers.answer(record, func, this.context, WIT.ownedOf(resource));
     } catch (err) {
       return stop(errorText(err));
     }
@@ -257,13 +257,12 @@ export class ComponentInstance {
   // file's line for it: the answer, if any, or `stop` where the run differs.
   private unanswered(record: CallRecord, func: WIT.FuncClass): Answer | 'stop' | undefined {
     const stop = (reason: string) => {
-      this.options.stopped?.({ record, func, unanswered: false, reason });
+      this.stop(record, func, reason);
       return 'stop' as const;
     };
-    const context = { canMock: () => true, fresh: (r: WIT.ResourceClass) => this.registry.fresh(r) };
     let answer: Answer | undefined;
     try {
-      answer = this.options.answers.answer(record, func, context);
+      answer = this.options.answers.answer(record, func, this.context);
     } catch (err) {
       return stop(errorText(err));
     }
@@ -280,7 +279,7 @@ export class ComponentInstance {
     try {
       return this.options.answers.dropped?.(record);
     } catch (err) {
-      this.options.stopped?.({ record, unanswered: false, reason: errorText(err) });
+      this.stop(record, undefined, errorText(err));
       throw new WebAssembly.RuntimeError(errorText(err));
     }
   }

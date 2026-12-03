@@ -67,11 +67,11 @@ interface wave {
   parse: func(ty: list<type-node>, text: string) -> result<list<value-node>, string>;
 }
 
-// Γ, proxy-component's context of linear label bindings (its crates/gamma, and docs/gamma.md
-// here): it binds the labels of a run's handle values to resources, and applies the rules of
-// resources crossing between the guest and the host. Handle values are WAVE handle labels
-// without the `#`: `L` for an own handle, `borrow-L` for a borrow. Errors are the rules'
-// messages, e.g. `#c is lent; it can't be moved or dropped`.
+// Γ, proxy-component's context of linear label bindings (its crates/gamma): it binds the
+// labels of a run's handle values to resources, and applies the rules of resources crossing
+// between the guest and the host. Handle values are WAVE handle labels without the `#`: `L`
+// for an own handle, `borrow-L` for a borrow. Errors are the rules' messages, e.g. `#c is
+// lent; it can't be moved or dropped`.
 interface gamma {
   // Whose resource it is: `host` for a type in an interface the guest imports, `guest` for one
   // in an interface it exports.

@@ -1,9 +1,9 @@
-import { html, LitElement, nothing, PropertyValues } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { classMap } from 'lit/directives/class-map.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { drop, ExportsContext, watchContext } from './calls';
-import { MOCK } from './dialog';
+import { MOCK } from './import-observer';
 import { callable, Holding, holdersText, undroppable, Instance, ResourceRegistry, Status } from './resources';
 
 const STATUS_VARIANTS: Record<Status, string> = { bound: 'success', lent: 'brand', held: 'success', moved: 'warning', dropped: 'neutral' };
@@ -62,13 +62,6 @@ export class ResourceTable extends LitElement {
   disconnectedCallback() {
     super.disconnectedCallback();
     watchContext(this.ctx, this.onContextChange, false);
-  }
-
-  protected willUpdate(changed: PropertyValues<this>) {
-    if (changed.has('ctx')) {
-      watchContext(changed.get('ctx'), this.onContextChange, false);
-      watchContext(this.ctx, this.onContextChange, true);
-    }
   }
 
   protected render() {

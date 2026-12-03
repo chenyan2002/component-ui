@@ -2,10 +2,11 @@ import { generate } from '@bytecodealliance/jco/component';
 import { filesystem, sockets } from '@bytecodealliance/preview2-shim';
 import { WASIShim } from '@bytecodealliance/preview2-shim/instantiation';
 import * as WIT from './wit';
+import { unversioned } from './call-record';
 import { generateAst } from './obj/bindgen';
 import { Platform } from './platform';
 
-export type Transpiled = Awaited<ReturnType<typeof generate>>;
+type Transpiled = Awaited<ReturnType<typeof generate>>;
 
 // jco types its output files as possibly SharedArrayBuffer-backed, but they are plain ArrayBuffers.
 function fileBytes(transpiled: Transpiled, name: string): Uint8Array<ArrayBuffer> {
@@ -18,15 +19,6 @@ const TRANSPILED_NAME = 'component';
 // Interfaces implemented by the preview2 shim, keyed like jco's import specifiers (`wasi:cli/stdout`).
 const WASI_INTERFACES = new Set(Object.keys(new WASIShim().getImportObject()));
 
-// `wasi:cli/stdout@0.2.3` → `wasi:cli/stdout`.
-function unversioned(specifier: string): string {
-  return specifier.replace(/@[^/]*$/, '');
-}
-
-function isWasi(pkg: string): boolean {
-  return WASI_INTERFACES.has(unversioned(pkg));
-}
-
 // JS Promise Integration lets an import return a promise that the guest waits for, e.g. while
 // the user answers the prompt of a missing import. The app requires it.
 export const JSPI_SUPPORTED = typeof (WebAssembly as any).Suspending === 'function' && typeof (WebAssembly as any).promising === 'function';
@@ -36,19 +28,6 @@ function jcoNames(iface: WIT.InterfaceClass): string[] {
   const resourceFuncs = iface.get_resources().flatMap((resource) => Object.values(resource._fields));
   return [...Object.values(iface._fields), ...resourceFuncs]
     .map((func) => (iface.isRoot ? func._witName : `${iface._name}#${func._witName}`));
-}
-
-// Any import may wait for the user: missing ones are mocked, waiting for their results, and so are the methods
-// of mock host resources, which the UI can hand to exports. The exports that can call them
-// must be async too.
-function asyncMode(exports: WIT.InterfaceClass[], imports: WIT.InterfaceClass[]) {
-  return {
-    tag: 'jspi' as const,
-    val: {
-      imports: imports.flatMap((iface) => jcoNames(iface)),
-      exports: exports.flatMap((iface) => jcoNames(iface)),
-    },
-  };
 }
 
 export interface LoadedComponent {
@@ -64,7 +43,7 @@ export interface LoadedComponent {
 }
 
 // Receives the text the component writes to stdout and stderr, as it is written.
-export interface ComponentOutput {
+interface ComponentOutput {
   stdout(text: string): void;
   stderr(text: string): void;
 }
@@ -110,14 +89,17 @@ export async function loadComponent(platform: Platform, component: Uint8Array, w
     noTypescript: true,
     base64Cutoff: 1000000,
     instantiation: { tag: 'async' },
-    asyncMode: asyncMode(interfaces, imports),
+    // Any import may wait for the user: missing ones are mocked, waiting for their results, and
+    // so are the methods of mock host resources, which the UI can hand to exports. The exports
+    // that can call them must be async too.
+    asyncMode: { tag: 'jspi', val: { imports: imports.flatMap(jcoNames), exports: interfaces.flatMap(jcoNames) } },
   });
   return withWasiShim({ transpiled, interfaces, imports, wasiShim, customImports: [] }, wasiShim);
 }
 
 // The component with WASI from the shim, or without it, which needs no new transpilation.
 export function withWasiShim(component: LoadedComponent, wasiShim: boolean): LoadedComponent {
-  const customImports = component.transpiled.imports.filter((pkg) => !wasiShim || !isWasi(pkg));
+  const customImports = component.transpiled.imports.filter((pkg) => !wasiShim || !WASI_INTERFACES.has(unversioned(pkg)));
   return { ...component, wasiShim, customImports };
 }
 
@@ -138,7 +120,7 @@ export function stubMissingImports(pkg: string, mod: object): object {
   });
 }
 
-export interface ImportHooks {
+interface ImportHooks {
   // Completes the module for `pkg`: the user's, or for `wasi` the shim's.
   complete(pkg: string, mod: object, wasi: boolean): object;
   // Wraps the import object for `pkg`, e.g. to observe the resources it hands out.

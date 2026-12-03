@@ -1,5 +1,5 @@
 import * as WIT from './wit';
-import { BoolDraft, CaseDraft, Draft, FieldsDraft, isBytes, ListDraft, OptDraft, TextDraft, toHex } from './draft';
+import { BoolDraft, bytesDraft, CaseDraft, Draft, FieldsDraft, isBytes, ListDraft, OptDraft, SPECIAL_FLOATS, TextDraft, toInteger } from './draft';
 import { wave } from './obj/bindgen';
 import type { TypeNode, ValueNode } from './obj/interfaces/local-bindgen-wave';
 import { thrownType } from './resources';
@@ -103,12 +103,6 @@ class ToTypeNodes extends WIT.Visitor<null, number> {
   public visitResource(_t: WIT.ResourceClass, _d: null): number {
     return this.push({ tag: 'handle' });
   }
-  public visitOwned(_t: WIT.OwnedClass, _ty: WIT.Type, _d: null): number {
-    return this.push({ tag: 'handle' });
-  }
-  public visitBorrow(_t: WIT.BorrowClass, _ty: WIT.Type, _d: null): number {
-    return this.push({ tag: 'handle' });
-  }
   private child(ty: WIT.Type): number {
     return ty.accept(this, null);
   }
@@ -117,19 +111,14 @@ class ToTypeNodes extends WIT.Visitor<null, number> {
   }
 }
 
+// A JS integer as jco passes it: a number, or a bigint for 64 bits.
 function integer(bits: number, signed: boolean, v: any): number | bigint {
-  if (bits === 64) {
+  try {
     if (typeof v === 'bigint' || Number.isInteger(v)) {
-      const n = BigInt(v);
-      if (n === (signed ? BigInt.asIntN(64, n) : BigInt.asUintN(64, n))) {
-        return n;
-      }
+      return toInteger(bits, signed, BigInt(v));
     }
-  } else if (Number.isInteger(v)) {
-    const [min, max] = signed ? [-(2 ** (bits - 1)), 2 ** (bits - 1) - 1] : [0, 2 ** bits - 1];
-    if (v >= min && v <= max) {
-      return v;
-    }
+  } catch {
+    // Out of range.
   }
   throw new Error(`${v} is no ${signed ? 's' : 'u'}${bits}`);
 }
@@ -206,9 +195,6 @@ class ToValueNodes extends WIT.Visitor<any, number> {
   public visitResource(t: WIT.ResourceClass, v: any): number {
     return this.handle(v, t);
   }
-  public visitOwned(t: WIT.OwnedClass, _ty: WIT.Type, v: any): number {
-    return this.handle(v, t.resource);
-  }
   public visitBorrow(t: WIT.BorrowClass, _ty: WIT.Type, v: any): number {
     return this.handle(v, t.resource, true);
   }
@@ -258,7 +244,7 @@ export function formatArgList(registry: Labels, func: WIT.FuncClass | undefined,
 // Formats what a call returned: the value of the function's result type, empty if it has none.
 // jco returns the `ok` payload of a `result`, shown as `ok(…)`.
 export function formatResult(registry: Labels, func: WIT.FuncClass, value: any): string {
-  const [type] = func._ret;
+  const type = func.ret;
   if (!type) {
     return '';
   }
@@ -267,17 +253,11 @@ export function formatResult(registry: Labels, func: WIT.FuncClass, value: any):
 
 // Formats the `err` payload jco throws for a function returning a `result`.
 export function formatThrown(registry: Labels, func: WIT.FuncClass, payload: any): string {
-  return formatValue(registry, func._ret[0], { tag: 'err', val: payload });
+  return formatValue(registry, func.ret!, { tag: 'err', val: payload });
 }
 
 function floatText(v: number): string {
-  if (Number.isNaN(v)) {
-    return 'nan';
-  }
-  if (!Number.isFinite(v)) {
-    return v > 0 ? 'inf' : '-inf';
-  }
-  return Object.is(v, -0) ? '-0' : `${v}`;
+  return [...SPECIAL_FLOATS].find(([_, f]) => Object.is(f, v))?.[0] ?? (Object.is(v, -0) ? '-0' : `${v}`);
 }
 
 type NodeValue<K extends ValueNode['tag']> = Extract<ValueNode, { tag: K }> extends { val: infer V } ? V : never;
@@ -313,12 +293,7 @@ class ToDraft extends WIT.Visitor<number, Draft> {
   public visitVec(_t: WIT.VecClass, ty: WIT.Type, i: number): Draft {
     const items = Array.from(this.node(i, 'list'));
     if (isBytes(ty)) {
-      const bytes = Uint8Array.from(items, (item) => this.node(item, 'u8'));
-      try {
-        return { kind: 'bytes', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), encoding: 'text' };
-      } catch {
-        return { kind: 'bytes', text: toHex(bytes), encoding: 'hex' };
-      }
+      return bytesDraft(Uint8Array.from(items, (item) => this.node(item, 'u8')));
     }
     return { kind: 'list', length: `${items.length}`, items: items.map((item) => ty.accept(this, item)) } satisfies ListDraft;
   }
@@ -349,9 +324,6 @@ class ToDraft extends WIT.Visitor<number, Draft> {
   }
   public visitResource(t: WIT.ResourceClass, i: number): Draft {
     return this.handle(i, t);
-  }
-  public visitOwned(t: WIT.OwnedClass, _ty: WIT.Type, i: number): Draft {
-    return this.handle(i, t.resource);
   }
   public visitBorrow(t: WIT.BorrowClass, _ty: WIT.Type, i: number): Draft {
     return this.handle(i, t.resource, true);
@@ -386,7 +358,9 @@ class ToDraft extends WIT.Visitor<number, Draft> {
 }
 
 // The end of the string or char literal starting at `start`, just past its closing quote.
-function literalEnd(text: string, start: number): number {
+// The end of the string or char literal starting at `start`, just past its closing quote; the
+// end of the text if it isn't closed, which a parse then rejects.
+export function literalEnd(text: string, start: number): number {
   const quote = text[start];
   for (let i = start + 1; i < text.length; i++) {
     if (text[i] === '\\') {
@@ -395,7 +369,7 @@ function literalEnd(text: string, start: number): number {
       return i + 1;
     }
   }
-  throw new Error(`Unclosed ${quote} at ${start}`);
+  return text.length;
 }
 
 // The text as wasm-wave writes the value it reads, e.g. `{x: 1}` for `{ x : 1 , y: none }`, to
@@ -405,8 +379,7 @@ export function canonicalWave(t: WIT.Type, text: string): string {
   return wave.format(nodes, wave.parse(nodes, text));
 }
 
-// Whether the text is WAVE of the value but for the labels of its handles, which Γ checks
-// apart (see docs/gamma.md).
+// Whether the text is WAVE of the value but for the labels of its handles, which Γ checks apart.
 export function sameShape(t: WIT.Type, value: any, text: string): boolean {
   try {
     return canonicalWave(t, mapHandles(text, () => 'h')) === formatValue(MASKED, t, value);
@@ -434,7 +407,7 @@ export function parseWave(t: WIT.Type, text: string): Draft {
 }
 
 // Calls `fn` on each `#label` of the text outside string and char literals, replacing it.
-export function mapHandles(text: string, fn: (label: string) => string): string {
+function mapHandles(text: string, fn: (label: string) => string): string {
   let out = '';
   for (let i = 0; i < text.length;) {
     const c = text[i];

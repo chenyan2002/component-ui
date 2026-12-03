@@ -22,7 +22,7 @@ function byCallee(callables: Callable[]): Map<string, Callable> {
 }
 
 // Splits a call into what is called and its arguments, e.g. `new x` and `1, 2` for `new x(1, 2)`.
-export function splitCall(text: string): [string, string] {
+function splitCall(text: string): [string, string] {
   const open = text.indexOf('(');
   if (open < 0 || !text.trimEnd().endsWith(')')) {
     throw new Error(`Expected a call like f(1, 2), got ${text}`);
@@ -51,7 +51,7 @@ export class Driver {
   // package as jco names them, e.g. `docs:adder/add`; the others are mocked, answered by `answers`, including WASI's
   // without `wasiShim`.
   public static async start(
-    platform: Platform, bytes: Uint8Array, answers: AnswerSource, importCode: Record<string, string> = {}, wasiShim = true,
+    platform: Platform, bytes: Uint8Array, answers: AnswerSource, importCode: Record<string, string>, wasiShim: boolean,
   ): Promise<Driver> {
     const driver = new Driver(await loadComponent(platform, bytes, wasiShim));
     // The guest can't wait while it is instantiated: an import left without an answer traps it.

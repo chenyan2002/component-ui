@@ -3,7 +3,7 @@ import { CallRecord, Callee, describeCall, unversioned } from './call-record';
 import type { Answer } from './answering';
 import { ImportLog } from './log';
 import { initDraft, INVALID, MockFactory, parseDraft, randomize } from './draft';
-import { byImportName, ImportObserver, isMocked, markMocked, MOCK, ownFunc } from './import-observer';
+import { define, ImportObserver, isMocked, markMocked, MOCK, ownFunc } from './import-observer';
 import { stubMissingImports } from './loader';
 import { argHandles, dispose, involvesResources, ResourceRegistry, thrownType } from './resources';
 import { formatHandle, formatValue } from './wave';
@@ -13,16 +13,6 @@ import { sentResponse } from './wasi-http';
 // it, if any; by trapping the guest, as the answer says; or not at all, as the run stopped.
 export type Constructed = { label: string; by?: Answer } | { trap: Answer } | { stop: string };
 
-export { MOCK };
-
-// The base of the mock classes standing in for resources the user's stubs don't implement.
-// Each resource type gets its own subclass, so jco's `instanceof` checks tell them apart.
-export class MockResource {
-  constructor() {
-    (this as any)[MOCK] = true;
-  }
-}
-
 // What a host would do with a call that receives a mock, where that is worth showing in place
 // of the call's result. Keyed by unversioned interface and WIT name.
 const HOST_EFFECTS: Record<string, (args: any[]) => Promise<string>> = {
@@ -30,16 +20,11 @@ const HOST_EFFECTS: Record<string, (args: any[]) => Promise<string>> = {
   'wasi:http/types#[static]response-outparam.set': ([_outparam, response]) => sentResponse(response),
 };
 
-function define(obj: object, key: PropertyKey, value: unknown) {
-  Object.defineProperty(obj, key, { value, writable: true, configurable: true });
-}
-
 // Stands in for the imports the user's stubs don't implement, like proxy-component's dialog
 // mode: a call with a return value prompts the user for it in the console and waits for the
 // answer. Mock instances of host resources work the same way. JSPI lets the guest wait on the
 // returned promise, unless the answer is given right away.
 export class ImportDialogs implements MockFactory {
-  private readonly interfaces: Map<string, WIT.InterfaceClass[]>;
   // Generated for resource classes the user's stubs lack; their instances are all mocks.
   private readonly mockClasses = new Map<WIT.ResourceClass, Function>();
   // Subclasses of the host's classes, for mock instances of resources the host implements.
@@ -56,18 +41,15 @@ export class ImportDialogs implements MockFactory {
   constructor(
     private readonly registry: ResourceRegistry,
     private readonly host: ImportObserver,
-    interfaces: WIT.InterfaceClass[],
     private readonly log: (call: CallRecord) => ImportLog,
-  ) {
-    this.interfaces = byImportName(interfaces);
-  }
+  ) {}
 
   // Completes the module for `pkg`: the user's, or for `wasi` the shim's. Prompts stand in for
   // the functions and resource classes it lacks, and for calls that receive a mock, which the
   // host can't handle since it didn't create it.
   public complete(pkg: string, mod: any, wasi: boolean): object {
     const name = unversioned(pkg);
-    const ifaces = this.interfaces.get(name);
+    const ifaces = this.host.interfaces.get(name);
     if (!ifaces) {
       return wasi ? mod : stubMissingImports(pkg, mod);
     }
@@ -102,7 +84,7 @@ export class ImportDialogs implements MockFactory {
 
   // Imported resources can be mocked with the class jco uses for them.
   public canMock(t: WIT.ResourceClass): boolean {
-    return this.host.isImported(t) && this.host.hostClass(t) !== undefined;
+    return this.host.hostClass(t) !== undefined;
   }
 
   // A mock instance, e.g. for an export's argument or an import's result; its methods are mocked.
@@ -165,9 +147,10 @@ export class ImportDialogs implements MockFactory {
     let cls = this.mockClasses.get(resource);
     if (!cls) {
       const dialogs = this;
-      cls = class extends MockResource {
+      // A class of its own for each resource, so that jco's `instanceof` checks tell them apart.
+      cls = class {
         constructor(...args: any[]) {
-          super();
+          (this as any)[MOCK] = true;
           const ctor = ownFunc(resource._fields, 'constructor')!;
           dialogs.constructed(this, resource, ctor, dialogs.describe({ callKind: 'constructor', resource }, ctor, 'constructor', args));
         }
@@ -234,7 +217,7 @@ export class ImportDialogs implements MockFactory {
     if (note) {
       line.note(note);
     }
-    const [type] = func._ret;
+    const type = func.ret;
     if (!type) {
       const answer = this.unanswered?.(call, func);
       if (answer === 'stop') {

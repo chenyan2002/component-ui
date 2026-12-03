@@ -1,8 +1,9 @@
 import * as WIT from './wit';
+import { qualified } from './call-record';
 import { gamma } from './obj/bindgen';
 import type { Binding, ResourceType, Rule, Sender } from './obj/interfaces/local-bindgen-gamma';
 
-export type InstanceState = 'live' | 'moved' | 'dropped';
+type InstanceState = 'live' | 'moved' | 'dropped';
 
 // What the table shows of an instance, from Γ: bound, its label held by the UI (a guest
 // resource) or by the guest (a host object); lent to the guest for the current export call;
@@ -64,23 +65,22 @@ export function undroppable(instance: Instance): string | undefined {
   return callable(instance) ? undefined : 'only the guest holds it';
 }
 
-function isWorldLevel(iface: string): boolean {
-  return iface === '' || iface === WIT.ROOT_INTERFACE;
-}
-
-// The resource instances of one component instance, as Γ (see docs/gamma.md) labels them. Γ
+// The resource instances of one component instance, as Γ labels them. Γ
 // binds a label to each resource the guest holds of the host's, and to each the host holds of
 // the guest's; the rules apply where values cross between the UI or the host and the guest.
 // Emits `change` events.
 export class ResourceRegistry extends EventTarget {
-  // Called for each new host-implemented instance, to observe what the guest does with it.
-  public onHostInstance?: (instance: Instance) => void;
   // Called for each new instance, guest- or host-implemented.
   public onInstance?: (instance: Instance) => void;
 
   private readonly gamma = new gamma.Context();
   // The resources the host implements: those the imports define.
   private readonly imported: Set<WIT.ResourceClass>;
+
+  // Whether the host implements the resource, i.e. an import defines it.
+  public isImported(resource: WIT.ResourceClass): boolean {
+    return this.imported.has(resource);
+  }
   private readonly types = new Map<WIT.ResourceClass, ResourceType>();
   // Identities of the objects that have crossed, distinct among all of them.
   private readonly identities = new WeakMap<object, number>();
@@ -113,9 +113,7 @@ export class ResourceRegistry extends EventTarget {
   private ty(resource: WIT.ResourceClass): ResourceType {
     let ty = this.types.get(resource);
     if (!ty) {
-      const iface = resource._interface;
-      const name = isWorldLevel(iface) ? resource.witName : `${iface}.${resource.witName}`;
-      ty = { owner: this.imported.has(resource) ? 'host' : 'guest', name };
+      ty = { owner: this.imported.has(resource) ? 'host' : 'guest', name: qualified(resource._interface, resource.witName) };
       this.types.set(resource, ty);
     }
     return ty;
@@ -189,7 +187,8 @@ export class ResourceRegistry extends EventTarget {
   public returned(owned: Array<[WIT.ResourceClass, object]>, origin: string, labels?: string[]) {
     owned.forEach(([resource, obj], i) => {
       const expected = labels?.[i];
-      if (this.imported.has(resource) && !this.byObj.has(obj)) {
+      const known = this.byObj.has(obj);
+      if (this.imported.has(resource) && !known) {
         // A host object the guest got where the registry didn't see it.
         if (expected !== undefined) {
           this.name(obj, expected);
@@ -197,7 +196,6 @@ export class ResourceRegistry extends EventTarget {
         this.hold(resource, obj, origin);
         return;
       }
-      const known = this.byObj.has(obj);
       const instance = this.relate(resource, obj, false, 'guest', origin, expected);
       instance.ui = instance.host;
       if (known && instance.host) {
@@ -286,9 +284,6 @@ export class ResourceRegistry extends EventTarget {
     this.given.add(id);
     this.byObj.set(obj, instance);
     this.byIdentity.set(identity, instance);
-    if (host) {
-      this.onHostInstance?.(instance);
-    }
     this.onInstance?.(instance);
     this.changed();
     return instance;
@@ -354,10 +349,6 @@ export class ResourceRegistry extends EventTarget {
     return this.ty(resource).name;
   }
 
-  public get(id: string): Instance | undefined {
-    return this.byId.get(id);
-  }
-
   // The rule for a handle the host sends, own or a borrow: from the UI to an export, or from an
   // import to the guest.
   public hostRule(resource: WIT.ResourceClass, borrow: boolean): Rule {
@@ -383,21 +374,11 @@ export class ResourceRegistry extends EventTarget {
     this.names.set(obj, label);
   }
 
-  // Names the new host objects among `owned`, in order, with `labels`, e.g. the stream the shim
-  // returns in a replay, with the label the recorded run gave it.
-  public nameAll(owned: Array<[WIT.ResourceClass, object]>, labels: string[]) {
-    owned.forEach(([_, obj], i) => {
-      if (labels[i] !== undefined) {
-        this.names.set(obj, labels[i]);
-      }
-    });
-  }
-
   // The instance bound to the label at the resource's type, which the host can send back to
   // the guest (Move or Borrow).
   public boundTo(resource: WIT.ResourceClass, label: string): Instance | undefined {
     const { owner, name } = this.ty(resource);
-    const binding = this.gamma.bindings().find((b) => b.label === label && b.ty.owner === owner && b.ty.name === name);
+    const binding = this.bindings().find((b) => b.label === label && b.ty.owner === owner && b.ty.name === name);
     return binding && this.byIdentity.get(binding.id);
   }
 
@@ -528,40 +509,6 @@ export function describeInstance(registry: ResourceRegistry, instance: Instance)
 }
 
 
-// Whether a value of the type can contain resource handles.
-class HasResource extends WIT.Visitor<Set<WIT.RecClass>, boolean> {
-  public visitType<T>(_t: WIT.Type<T>, _seen: Set<WIT.RecClass>): boolean {
-    return false;
-  }
-  public visitResource(_t: WIT.ResourceClass, _seen: Set<WIT.RecClass>): boolean {
-    return true;
-  }
-  public visitOpt(_t: WIT.OptClass, ty: WIT.Type, seen: Set<WIT.RecClass>): boolean {
-    return ty.accept(this, seen);
-  }
-  public visitVec(_t: WIT.VecClass, ty: WIT.Type, seen: Set<WIT.RecClass>): boolean {
-    return ty.accept(this, seen);
-  }
-  public visitRecord(_t: WIT.RecordClass, fields: Record<string, WIT.Type>, seen: Set<WIT.RecClass>): boolean {
-    return Object.values(fields).some((ty) => ty.accept(this, seen));
-  }
-  public visitTuple(_t: WIT.TupleClass, components: WIT.Type[], seen: Set<WIT.RecClass>): boolean {
-    return components.some((ty) => ty.accept(this, seen));
-  }
-  public visitVariant(_t: WIT.VariantClass, fields: Record<string, WIT.Type>, seen: Set<WIT.RecClass>): boolean {
-    return Object.values(fields).some((ty) => ty.accept(this, seen));
-  }
-  public visitRec(t: WIT.RecClass, ty: WIT.Type, seen: Set<WIT.RecClass>): boolean {
-    if (seen.has(t)) {
-      return false;
-    }
-    seen.add(t);
-    return ty.accept(this, seen);
-  }
-}
-
-const hasResource = new HasResource();
-
 // The resources whose handles a value of the type can contain, e.g. `x` for `option<borrow<x>>`.
 class ResourcesOf extends WIT.Visitor<Set<WIT.Type>, WIT.ResourceClass[]> {
   public visitType<T>(_t: WIT.Type<T>, _seen: Set<WIT.Type>): WIT.ResourceClass[] {
@@ -608,8 +555,7 @@ export function definedResources(iface: WIT.InterfaceClass): WIT.ResourceClass[]
 
 // Whether calling the function can pass resource handles either way.
 export function involvesResources(func: WIT.FuncClass): boolean {
-  return func.callKind === 'constructor'
-    || [...func._args.map(([_, ty]) => ty), ...func._ret].some((ty) => ty.accept(hasResource, new Set()));
+  return func.callKind === 'constructor' || resourcesOf([...func._args.map(([_, ty]) => ty), ...(func.ret ? [func.ret] : [])]).length > 0;
 }
 
 // Whether the interfaces involve resource instances.
@@ -621,27 +567,29 @@ export function usesResources(interfaces: WIT.InterfaceClass[]): boolean {
 // The `ok` and `err` types of a function returning a `result`; jco returns the `ok` payload
 // and throws on `err`.
 function resultTypes(func: WIT.FuncClass): { ok?: WIT.Type; err?: WIT.Type } | undefined {
-  const [ret] = func._ret;
+  const { ret } = func;
   const inner = ret instanceof WIT.RecClass ? ret.get_type() : ret;
   return inner instanceof WIT.ResultClass ? inner._fields : undefined;
 }
 
 // The type of the JS value a call returns.
-// The type of an owned handle of the resource, e.g. what its constructor returns.
-export function ownedType(resource: WIT.ResourceClass): WIT.OwnedClass {
-  const rec = WIT.Rec();
-  rec.fill(resource);
-  return WIT.Owned(rec);
-}
-
 export function returnedType(func: WIT.FuncClass): WIT.Type | undefined {
   const result = resultTypes(func);
-  return result ? result.ok : func._ret[0];
+  return result ? result.ok : func.ret;
 }
 
 // The type of the error payload a call throws, if it returns a `result`.
 export function thrownType(func: WIT.FuncClass): WIT.Type | undefined {
   return resultTypes(func)?.err;
+}
+
+// What jco passes as the `err` of a `result` when a call throws: a `ComponentError`'s payload,
+// or anything thrown that isn't an `Error`. Undefined for an `Error`, which traps.
+export function thrownPayload(err: unknown): { value: unknown } | undefined {
+  if (typeof err === 'object' && err !== null && Object.prototype.hasOwnProperty.call(err, 'payload')) {
+    return { value: (err as { payload: unknown }).payload };
+  }
+  return err instanceof Error ? undefined : { value: err };
 }
 
 function isHandle(value: unknown): value is object {
@@ -665,7 +613,7 @@ class Handles extends WIT.Visitor<any, void> {
   }
   public visitBorrow(t: WIT.BorrowClass, _ty: WIT.Type, v: any): void {
     if (this.borrows && isHandle(v)) {
-      this.found.push([t._ty.get_type() as WIT.ResourceClass, v, true]);
+      this.found.push([t.resource, v, true]);
     }
   }
   public visitOpt(t: WIT.OptClass, ty: WIT.Type, v: any): void {

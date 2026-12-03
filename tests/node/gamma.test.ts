@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { gamma } from '../../src/obj/bindgen';
 import type { ResourceType } from '../../src/obj/interfaces/local-bindgen-gamma';
 
-// Γ is proxy-component's crates/gamma, which crates/bindgen exports (see docs/gamma.md).
+// Γ is proxy-component's crates/gamma, which crates/bindgen exports.
 
 const counter: ResourceType = { owner: 'host', name: 'test:host/types@0.1.0.counter' };
 const session: ResourceType = { owner: 'guest', name: 'test:guest/api@0.1.0.session' };

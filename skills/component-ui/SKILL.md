@@ -175,8 +175,8 @@ settings): it is the same format, so continue it with `--answers` as your own.
   has no `= result`; nor does a drop that worked, e.g. `> drop #x-1`. The lines after a call
   answer the imports it made, in order.
 - `import(args) = value` answers one call: `value` is WAVE of the type the import returns, or
-  `!trap` to trap the guest. Without `(args)`, it answers the next call to the import, whatever its
-  arguments, which is only for arguments that differ from run to run; it still answers one call.
+  `!trap` to trap the guest. The arguments are required, and checked: the guest must make that
+  call there.
 - `new imports/y(10) = #y-1` answers the guest constructing a mock: the label the new mock takes.
   It is required, in order, like any other answer; `--save` writes it, and the happy path picks a
   fresh label past the end of the file.
@@ -217,9 +217,8 @@ settings): it is the same format, so continue it with `--answers` as your own.
 
 ## Options worth knowing
 
-- `--defaults careful` answers as the default does, but needs every answer to give its arguments;
-  `--defaults none` stops at every mocked import that needs an answer, and needs the arguments
-  too. Use them when a run behaves oddly.
+- `--defaults none` stops at every mocked import that needs an answer, past the file's last, in
+  place of the happy path. Use it when a run behaves oddly.
 - `--imports <pkg>=<file.js>` implements an imported package in JavaScript, e.g. a calculator's
   `docs:adder/add`, when answering by hand gets tedious. `component-ui template app.wasm <pkg>`
   prints a module to start from. Functions and methods are named in camelCase, e.g. `getA` for

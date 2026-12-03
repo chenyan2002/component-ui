@@ -1,6 +1,7 @@
 import { expect, Page, test } from '@playwright/test';
 import {
-  answerImport, applyImports, arg, call, callEntry, choices, choose, chosen, expectCall, funcCard, importPrompt, loadExample, picker, row,
+  answerImport, applyImports, arg, call, callEntry, choices, choose, chosen, consoleSettings, expectCall, funcCard, importPrompt, loadExample,
+  picker, row, rows, saveConsole, setDefaults,
 } from './helpers';
 
 // Loads the resource example with `stub` as the implementation of its `imports` interface,
@@ -10,30 +11,6 @@ async function loadResource(page: Page, stub = '') {
   if (stub) {
     await applyImports(page, { imports: stub });
   }
-}
-
-// Opens the console's settings.
-async function consoleSettings(page: Page) {
-  await page.getByRole('button', { name: 'Console settings' }).click();
-  const dialog = page.locator('console-panel wa-dialog.console-settings');
-  await expect(dialog).toHaveAttribute('open');
-  return dialog;
-}
-
-// Chooses how the console answers imports: 'none' or 'careful', as the CLI's --defaults.
-async function setDefaults(page: Page, level: string) {
-  const dialog = await consoleSettings(page);
-  await dialog.locator(`wa-radio[value="${level}"]`).click();
-  await dialog.getByRole('button', { name: 'Close' }).click();
-  await expect(dialog).not.toHaveAttribute('open');
-}
-
-// Saves the console as an answers file, and returns its name and text.
-async function saveConsole(page: Page): Promise<[string, string]> {
-  const dialog = await consoleSettings(page);
-  const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Save logs' }).click()]);
-  const text = await (await download.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8'));
-  return [download.suggestedFilename(), text];
 }
 
 const s32 = (value: string) => async (prompt: ReturnType<typeof importPrompt>) => {
@@ -47,6 +24,8 @@ const newMock = async (prompt: ReturnType<typeof importPrompt>) => {
 
 test('a missing host resource is mocked, and its calls are mocked', async ({ page }) => {
   await loadResource(page);
+  // Every answer from the prompts, so that they show what they offer.
+  await setDefaults(page, 'none');
   await call(funcCard(page, 'test-imports'));
   const entry = callEntry(page, 'exports.test-imports()');
   await expect(entry.locator('.log-meta')).toHaveText('waiting for an import');
@@ -56,7 +35,14 @@ test('a missing host resource is mocked, and its calls are mocked', async ({ pag
   // Constructors return a new mock and void methods return right away, without an answer.
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('20'));
-  await answerImport(page, 'imports/y.add(#y-1, 10)', newMock);
+  // The guest moved y-1 into the call. A host object it gave away is never sent back: the guest
+  // couldn't tell, as it gets a new handle.
+  await answerImport(page, 'imports/y.add(#y-1, 10)', async (prompt) => {
+    await expect(choices(picker(prompt))).toHaveText(['New mock y']);
+    await newMock(prompt);
+  });
+  const add = entry.locator('.log-import', { hasText: 'imports/y.add(#y-1, 10)' });
+  await expect(add.locator('.log-import-output')).toHaveText('= #y-2');
   await answerImport(page, 'imports/y.get-a(#borrow-y-2)', s32('30'));
   await answerImport(page, 'imports/y.get-a(#borrow-y-3)', s32('1'));
   await answerImport(page, 'imports/y.get-a(#borrow-y-4)', s32('2'));
@@ -75,24 +61,8 @@ test('a missing host resource is mocked, and its calls are mocked', async ({ pag
   // The guest drops the mock it got from `add`, which the console shows where it happened.
   await expect(entry.locator('.log-import .log-call code', { hasText: /^drop #y-2$/ })).toHaveCount(1);
   await expect(row(page, 'y-2').locator('.instance-type')).toHaveText('y · mock');
-  await expect(page.locator('resource-table tr.resource-row wa-tag'))
+  await expect(rows(page).locator('wa-tag'))
     .toHaveText(['moved', 'dropped', 'moved', 'moved', 'dropped', 'dropped']);
-});
-
-test('an import returns a new mock, not a host object the guest gave away', async ({ page }) => {
-  await loadResource(page);
-  await call(funcCard(page, 'test-imports'));
-  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
-  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('20'));
-  // The guest moved y-1 into the call. A host object it gave away is never sent back, as in
-  // proxy-component: the guest couldn't tell, as it gets a new handle (see docs/gamma.md).
-  await answerImport(page, 'imports/y.add(#y-1, 10)', async (prompt) => {
-    await expect(choices(picker(prompt))).toHaveText(['New mock y']);
-    await choose(picker(prompt), { label: 'New mock y' });
-  });
-  const add = callEntry(page, 'exports.test-imports()').locator('.log-import', { hasText: 'imports/y.add(#y-1, 10)' });
-  await expect(add.locator('.log-import-output')).toHaveText('= #y-2');
-  await expect(row(page, 'y-1').locator('wa-tag')).toHaveText('moved');
 });
 
 test('a partial stub only mocks what it leaves out', async ({ page }) => {
@@ -125,6 +95,7 @@ test('Trap fails the import, and with it the call', async ({ page }) => {
 
 test('mock host resources stand in for the arguments a host would create', async ({ page }) => {
   await loadExample(page, 'wasi-http.wasm');
+  await setDefaults(page, 'none');
   // WASI HTTP has no constructors for these; the host creates them for each request. With no
   // live instances, a new mock is the only choice, so it is selected.
   const handle = funcCard(page, 'handle');
@@ -186,16 +157,16 @@ test('mock host resources stand in for the arguments a host would create', async
   await expect(row(page, 'outgoing-response-7').locator('.instance-type')).toHaveText('outgoing-response · host');
 });
 
-test('Save writes the console as an answers file the CLI replays', async ({ page }) => {
+test('Save writes the console as an answers file the CLI replays, with the happy path\'s answers marked', async ({ page }) => {
   await loadResource(page);
   await call(funcCard(page, 'test-imports'));
-  for (const [label, answer] of [
-    ['imports/y.get-a(#borrow-y-1)', s32('10')],
-    ['imports/y.get-a(#borrow-y-1)', s32('20')],
-    ['imports/y.add(#y-1, 10)', newMock],
-  ] as const) {
-    await answerImport(page, label, answer);
-  }
+  // An s32 has no happy path, so it needs an answer.
+  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
+  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('20'));
+  // A y does, as the CLI's default does: a new mock, under a fresh label.
+  const add = callEntry(page, 'exports.test-imports()').locator('.log-import', { hasText: 'imports/y.add(#y-1, 10)' });
+  await expect(add.locator('.log-import-output')).toHaveText('= #y-2');
+  await expect(add.locator('.log-default')).toHaveText('// default');
   // The guest waits on the next import, which the file has as an answer still to give.
   await expect(importPrompt(page)).toBeVisible();
   const [name, text] = await saveConsole(page);
@@ -206,7 +177,7 @@ test('Save writes the console as an answers file the CLI replays', async ({ page
     'imports/y.get-a(#borrow-y-1) = 10',
     'imports/y.set-a(#borrow-y-1, 20)',
     'imports/y.get-a(#borrow-y-1) = 20',
-    'imports/y.add(#y-1, 10) = #y-2',
+    'imports/y.add(#y-1, 10) = #y-2  // default',
     'imports/y.get-a(#borrow-y-2) = ?  // expects s32',
     '',
   ]);
@@ -222,43 +193,4 @@ test('Save writes the console as an answers file the CLI replays', async ({ page
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
   const [, again] = await saveConsole(page);
   expect(again.split('\n').slice(2, 5)).toEqual(['> exports.test-imports()', 'new imports/y(10) = #y-1', 'imports/y.get-a(#borrow-y-1) = 10']);
-});
-
-test('Save records the answers of imports implemented in JavaScript, so the CLI replays them without it', async ({ page }) => {
-  await loadResource(page, [
-    'export class Y {',
-    '  constructor(a) { this.a = a }',
-    '  getA() { return this.a }',
-    '  setA(a) { this.a = a }',
-    '  static add(y, a) { return new Y(y.a + a) }',
-    '}',
-  ].join('\n'));
-  await call(funcCard(page, 'test-imports'));
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  const [, text] = await saveConsole(page);
-  expect(text).toMatch(/^\/\/! imports implemented in JavaScript: imports$/m);
-  expect(text.split('\n').slice(2, 8)).toEqual([
-    '> exports.test-imports() = ok',
-    'new imports/y(10) = #y-1',
-    'imports/y.get-a(#borrow-y-1) = 10',
-    'imports/y.set-a(#borrow-y-1, 20)',
-    'imports/y.get-a(#borrow-y-1) = 20',
-    'imports/y.add(#y-1, 10) = #y-2',
-  ]);
-});
-
-test('defaults answer imports by the happy path, as the CLI does, and Save marks them', async ({ page }) => {
-  await loadResource(page);
-  await setDefaults(page, 'careful');
-  await call(funcCard(page, 'test-imports'));
-  // An s32 has no happy path, so it still needs an answer.
-  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
-  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('20'));
-  // A y does: a new mock, under a fresh label.
-  const add = callEntry(page, 'exports.test-imports()').locator('.log-import', { hasText: 'imports/y.add(#y-1, 10)' });
-  await expect(add.locator('.log-import-output')).toHaveText('= #y-2');
-  await expect(add.locator('.log-default')).toHaveText('// default');
-  await expect(importPrompt(page)).toBeVisible();
-  const [, text] = await saveConsole(page);
-  expect(text).toContain('imports/y.add(#y-1, 10) = #y-2  // default\n');
 });

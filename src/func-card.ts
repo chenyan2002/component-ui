@@ -9,8 +9,7 @@ import { FormContext, renderField, typeName } from './form';
 function renderSignature(name: string, func: WIT.FuncClass) {
   const args = func._args.map(([arg, type], i) =>
     html`${i > 0 ? ', ' : ''}<span class="sig-arg">${arg}</span>: ${typeName(type)}`);
-  const ret = func._ret.map((type, i) => html`${i > 0 ? ', ' : ''}${typeName(type)}`);
-  return html`<code class="signature"><span class="sig-name">${name}</span>(${args})${ret.length > 0 ? html` → ${ret}` : nothing}</code>`;
+  return html`<code class="signature"><span class="sig-name">${name}</span>(${args})${func.ret ? html` → ${typeName(func.ret)}` : nothing}</code>`;
 }
 
 // A card with the signature, argument form and call buttons of one exported function.
@@ -58,12 +57,9 @@ export class FuncCard extends LitElement {
   }
 
   protected willUpdate(changed: PropertyValues<this>) {
+    // A card's context is its component instance's, which gets cards of its own.
     if (changed.has('func')) {
       this.drafts = this.args.map(([_, type]) => initDraft(type));
-    }
-    if (changed.has('ctx')) {
-      watchContext(changed.get('ctx'), this.onContextChange, false);
-      watchContext(this.ctx, this.onContextChange, true);
     }
   }
 
