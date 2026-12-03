@@ -147,8 +147,13 @@ export class Driver {
     const [callee, argText] = splitCall(text);
     const { target, key, func } = this.resolve(callee);
     const args = this.parseArgs(func, target.type === 'func' ? undefined : target.resource, argText);
-    const nextStop = () => new Promise<Stopped>((resolve) => (this.stopped = resolve));
-    let stopped = nextStop();
+    const stopped = new Promise<Stopped>((resolve) => {
+      this.stopped = (stop) => {
+        if (!stop.unanswered || !waitForAnswers) {
+          resolve(stop);
+        }
+      };
+    });
     let differs: string | undefined;
     const done = call(this.ctx, target, key, func, args, expected).then((why) => {
       differs = why;
@@ -157,10 +162,6 @@ export class Driver {
     let stop: Stopped | undefined;
     try {
       stop = await Promise.race([done, stopped]);
-      while (stop?.unanswered && waitForAnswers) {
-        stopped = nextStop();
-        stop = await Promise.race([done, stopped]);
-      }
     } finally {
       this.stopped = undefined;
     }

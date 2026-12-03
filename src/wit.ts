@@ -455,8 +455,7 @@ export function Enum(tags: Array<string>): EnumClass {
 export function Variant(fields: Record<string, Type>): VariantClass {
     return new VariantClass(fields);
 }
-// The bindings give the result as a list, `[]` for none.
-export function Func(args: Array<[string, Type]>, [ret]: [] | [Type], kind: string, witName = ''): FuncClass {
+export function Func(args: Array<[string, Type]>, ret: Type | undefined, kind: string, witName = ''): FuncClass {
     return new FuncClass(args, ret, kind, witName);
 }
 export function Interface(name: string, fields: Record<string, FuncClass>, vars: Record<string, Type> = {}): InterfaceClass {

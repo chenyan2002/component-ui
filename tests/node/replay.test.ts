@@ -113,33 +113,37 @@ test('a live replay goes on past a result that differs, and past an answer that 
   assert.ok(wrong.text.endsWith('imports/y.get-a(#borrow-y-2) = ?  // expects s32\n'), wrong.text);
 });
 
-test('a live replay goes on past a constructor\'s answer that isn\'t a label, a WASI answer that isn\'t of the type, and a hole the shim answers', async () => {
+test('a live replay uses a fresh label when the constructor answer is invalid', async () => {
   // A new mock takes a fresh label in its place; past the trace, the guest waits for an s32.
   const constructs = script(RECORDED.replace('new imports/y(10) = #y-2', 'new imports/y(10) = 5'), true);
   const constructed = await run(RESOURCE, constructs);
   assert.match(constructs.left!.reason, /trace:\d+: 5 is no new y/);
   assert.equal(constructed.waiting?.record.label, 'imports/y.get-a(#borrow-y-2)');
   assert.match(constructed.text, /^new imports\/y\(10\) = #y-2\nimports\/y\.get-a\(#borrow-y-2\) = \? /m);
-  // The shim answers in place of the trace, and the call returns.
-  const PRINTER = readFileSync('public/printer.wasm');
-  const recorded = (await run(PRINTER, new Script([], 'happy'), {}, [{ text: 'greet("Ada")' }])).text;
-  const edited = recorded.replace('= ok(1000000)', '= ok("lots")');
-  assert.notEqual(edited, recorded);
-  assert.match((await run(PRINTER, script(edited))).outcome?.stopped?.reason ?? '', /ok\("lots"\) is no result/);
-  const wasi = script(edited, true);
-  const shim = await run(PRINTER, wasi);
-  assert.match(wasi.left!.reason, /trace:\d+: ok\("lots"\) is no result/);
-  assert.equal(shim.outcome?.stopped, undefined);
-  assert.equal(call(shim.driver, 'greet("Ada")')?.output, '"greeted Ada"');
-  assert.equal(shim.text, recorded);
-  // A hole the shim answers can't wait: the CLI's run stops, saying so, and a live one goes on.
-  const holed = recorded.replace('= ok(1000000)', '= ?');
-  assert.match((await run(PRINTER, script(holed))).outcome?.stopped?.reason ?? '', /the WASI shim answers .*, which can't wait for an answer/);
-  const asked = script(holed, true);
-  const shimmed = await run(PRINTER, asked);
-  assert.match(asked.left!.reason, /the WASI shim answers .*, which can't wait for an answer/);
-  assert.equal(call(shimmed.driver, 'greet("Ada")')?.output, '"greeted Ada"');
-  assert.equal(shimmed.text, recorded);
+});
+
+test('strict replay stops and live replay falls back to the WASI shim', async (t) => {
+  const printer = readFileSync('public/printer.wasm');
+  const greeting = 'greet("Ada")';
+  const recorded = (await run(printer, new Script([], 'happy'), {}, [{ text: greeting }])).text;
+  const cases = [
+    { name: 'invalid WASI answer', value: 'ok("lots")', reason: /trace:\d+: ok\("lots"\) is no result/ },
+    { name: 'unanswered WASI import', value: '?', reason: /the WASI shim answers .*, which can't wait for an answer/ },
+  ];
+  for (const { name, value, reason } of cases) {
+    await t.test(name, async () => {
+      const edited = recorded.replace('= ok(1000000)', `= ${value}`);
+      assert.notEqual(edited, recorded);
+      const strict = await run(printer, script(edited));
+      assert.match(strict.outcome?.stopped?.reason ?? '', reason);
+      const live = script(edited, true);
+      const shim = await run(printer, live);
+      assert.match(live.left?.reason ?? '', reason);
+      assert.equal(shim.outcome?.stopped, undefined);
+      assert.equal(call(shim.driver, greeting)?.output, '"greeted Ada"');
+      assert.equal(shim.text, recorded);
+    });
+  }
 });
 
 test('a replay at a hole has the lines after it ahead: the CLI\'s stops, and a live one goes on once answered', async () => {
@@ -182,7 +186,7 @@ test('the lines of a trace write as an answers file, which reads back as the sam
 test('the happy path past a script\'s lines takes the level as it is when an import needs it', () => {
   let level: DefaultsLevel = 'none';
   const s = new Script([], () => level);
-  const func = WIT.Func([], [WIT.Result(WIT.Null, WIT.U32)], 'func');
+  const func = WIT.Func([], WIT.Result(WIT.Null, WIT.U32), 'func');
   const context = { canMock: () => false, fresh: () => 'unused' };
   const record = { callee: 'f', label: 'f()', args: [] } as unknown as CallRecord;
   assert.equal(s.answer(record, func, context), undefined);

@@ -83,6 +83,34 @@ test('calculator: imports that fail to apply keep the dialog open, with the erro
   await expect(funcCard(page, 'eval-expression')).toBeVisible();
 });
 
+test('a stale instantiation failure leaves the newer instance ready', async ({ page }) => {
+  await loadExample(page, 'calculator.wasm');
+  await page.evaluate(async () => {
+    const app = document.querySelector('component-app') as unknown as {
+      session: unknown;
+      instantiate(session: unknown, code: Record<string, string>): Promise<void>;
+    };
+    const gate = new EventTarget();
+    Object.assign(window, { instantiationTestGate: gate });
+    const started = new Promise<void>((resolve) => gate.addEventListener('started', () => resolve(), { once: true }));
+    const stale = app.instantiate(app.session, {
+      'docs:adder/add': `
+        const gate = window.instantiationTestGate;
+        await new Promise((_, reject) => {
+          gate.addEventListener('fail', () => reject(new Error('stale failure')), { once: true });
+          gate.dispatchEvent(new Event('started'));
+        });
+      `,
+    });
+    await started;
+    await app.instantiate(app.session, {});
+    gate.dispatchEvent(new Event('fail'));
+    await stale;
+  });
+  await expect(funcCard(page, 'eval-expression')).toBeVisible();
+  await expect(page.getByText('Instantiation failed', { exact: true })).toHaveCount(0);
+});
+
 test('kv-store: instantiates with its Fastly imports answered in the console', async ({ page }) => {
   await uploadFixture(page, 'kv-store.wasm');
   await expect(page.locator('#editImportsButton')).toHaveAttribute('title', /^Implement the 21 imported interfaces /);

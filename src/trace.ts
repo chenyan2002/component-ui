@@ -31,8 +31,9 @@ function isStrings(value: unknown): value is string[] {
 }
 
 // Whether the body of each entry has the fields of its kind: a string, or null if optional.
-const text = (body: any, key: string, optional = false) => typeof body?.[key] === 'string' || (optional && body?.[key] == null);
-const VALID: Record<string, (body: any) => boolean> = {
+const text = (body: Record<string, unknown>, key: string, optional = false) =>
+  typeof body[key] === 'string' || (optional && body[key] == null);
+const VALID: Record<string, (body: Record<string, unknown>) => boolean> = {
   ExportArgs: (body) => text(body, 'method') && isStrings(body.args),
   ExportRet: (body) => text(body, 'method', true) && text(body, 'ret', true),
   ImportArgs: (body) => text(body, 'method', true) && isStrings(body.args),
@@ -53,7 +54,8 @@ function parseEntry(line: string, fail: (message: string) => Error): FuncCall {
   if (tag.length !== 1 || !Object.prototype.hasOwnProperty.call(VALID, tag[0])) {
     throw fail(`expected one of ${Object.keys(VALID).join(', ')}`);
   }
-  if (!VALID[tag[0]](entry[tag[0]])) {
+  const body = entry[tag[0]];
+  if (body === null || typeof body !== 'object' || Array.isArray(body) || !VALID[tag[0]](body)) {
     throw fail(`invalid ${tag[0]}`);
   }
   return entry as FuncCall;

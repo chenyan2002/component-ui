@@ -118,7 +118,8 @@ export class ConsolePanel extends LitElement {
     const pre = this.querySelector<HTMLElement>('.log-entry.stream:last-child pre');
     const atEnd = !pre || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 4;
     // Writes that join the last stream entry follow it if it was scrolled to its end.
-    this.streamFollow ||= this.log.print(stream, text) ? atEnd : true;
+    const joined = this.log.print(stream, text);
+    this.streamFollow ||= !joined || atEnd;
   }
 
   private setDefaults(level: DefaultsLevel) {
