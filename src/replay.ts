@@ -1,6 +1,7 @@
 import { CallLine, Divergence, Script, ScriptLine } from './answers';
 import { CallEntry } from './call-log';
 import { Driver, ResultDiffers, Stopped } from './driver';
+import { errorText } from './log';
 
 // Replays calls on a driver, with the imports answered from a `Script`, checking each line of it
 // in order: the one replay of a run that the frontends share. Where the run differs from the
@@ -29,11 +30,15 @@ export interface ReplayOutcome {
 }
 
 // Makes the calls in order, until one stops or the run differs from the script. Once all ran,
-// lines of the script left over mean the guest's calls changed.
-export async function replay(driver: Driver, script: Script, calls: ReplayCall[]): Promise<ReplayOutcome> {
+// lines of the script left over mean the guest's calls changed; without calls, they are for
+// calls to come, e.g. the UI's. A live script's run waits for the user's answers where the
+// script has none. `callLines` gets the file's lines of the calls as they are made, for a
+// frontend to show the run while it goes on.
+export async function replay(
+  driver: Driver, script: Script, calls: ReplayCall[], callLines: Array<CallLine | undefined> = [],
+): Promise<ReplayOutcome> {
   let stopped: Stopped | undefined;
   let diverged: string | undefined;
-  const callLines: Array<CallLine | undefined> = [];
   let failed: CallEntry | undefined;
   const failedBefore = (line: ScriptLine) => `${failed!.label} failed, with ${failed!.output}, before using the answers from ${line.source} on. `
     + 'Fix the answer that made it fail, e.g. the last it used, or remove the answers it didn\'t use, and run again.';
@@ -63,10 +68,18 @@ export async function replay(driver: Driver, script: Script, calls: ReplayCall[]
     callLines.push(line);
     const before = driver.lastFailure();
     try {
-      stopped = await driver.run(text, line?.result);
+      stopped = await driver.run(text, line?.result, script.live);
     } catch (err) {
       if (!(err instanceof ResultDiffers)) {
-        throw err;
+        if (!script.live) {
+          throw err;
+        }
+        // A call the run can't make, e.g. one edited into another the component doesn't have,
+        // which isn't logged: a live script goes on without it and the lines after it.
+        callLines.pop();
+        diverged = `${line?.source ?? text}: ${errorText(err)}`;
+        leave(line);
+        break;
       }
       // A call that failed before it used its answers says so, rather than that it failed.
       failed = driver.lastFailure() !== before ? driver.lastFailure() : undefined;
@@ -91,7 +104,7 @@ export async function replay(driver: Driver, script: Script, calls: ReplayCall[]
       break;
     }
   }
-  if (!stopped && !diverged) {
+  if (!stopped && !diverged && calls.length > 0) {
     try {
       script.finish();
     } catch (err) {

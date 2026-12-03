@@ -280,8 +280,9 @@ export class Script implements AnswerSource {
   private recordedEnd: number;
   // The last answer used.
   public lastUsed?: AnswerLine;
-  // Where a live run left the script, if it did.
+  // Where a live run left the script, if it did, and who is told when it does.
   public left?: Left;
+  public onLeave?: (left: Left) => void;
   private readonly level: () => DefaultsLevel;
 
   // The file's calls, in order.
@@ -309,6 +310,7 @@ export class Script implements AnswerSource {
     this.left = { reason, line, dropped: this.lines.slice(this.next) };
     this.lines = this.lines.slice(0, this.next);
     this.recordedEnd = Math.min(this.recordedEnd, this.next);
+    this.onLeave?.(this.left);
   }
 
   // The run differs from a line already used, e.g. the shim gave the guest other handles than

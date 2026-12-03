@@ -437,11 +437,49 @@ wa-radio-group.result wa-radio[value='err']:state(checked) {
   background: var(--wa-color-surface-raised);
 }
 console-panel,
-resource-table {
+resource-table,
+trace-pane {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
+}
+/* The trace beside the console, collapsed until it is opened. */
+.console-split {
+  height: 100%;
+  --min: 20rem;
+  --max: calc(100% - 16rem);
+}
+.console-split.no-trace {
+  --max: 100%;
+}
+.console-split.no-trace::part(divider) {
+  display: none;
+}
+trace-pane {
+  border-left: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+}
+.trace-text {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  border: none;
+  outline: none;
+  padding: var(--wa-space-xs) var(--wa-space-m);
+  background: transparent;
+  color: inherit;
+  font-family: var(--wa-font-family-code);
+  font-size: var(--wa-font-size-s);
+  white-space: pre;
+}
+.trace-edited {
+  font-size: var(--wa-font-size-xs);
+}
+.trace-problem {
+  padding: var(--wa-space-xs) var(--wa-space-m);
+  border-top: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  color: var(--wa-color-danger-on-quiet);
+  font-size: var(--wa-font-size-xs);
 }
 .panel-header {
   display: flex;

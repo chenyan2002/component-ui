@@ -4,13 +4,17 @@ import { classMap } from 'lit/directives/class-map.js';
 import { keyed } from 'lit/directives/keyed.js';
 import { live } from 'lit/directives/live.js';
 import { JSPI_SUPPORTED, loadComponent, LoadedComponent, withWasiShim } from './loader';
-import { implementedImports, scriptHeader } from './answers';
-import { defaultsSource } from './answering';
+import {
+  CallLine, implementedImports, Left, parseScript, Script, scriptHeader, ScriptLine, scriptLinesText, scriptOf, scriptText,
+} from './answers';
 import { browserPlatform, readWasm } from './platform-browser';
 import { ExportsContext } from './calls';
-import { ComponentInstance } from './component-instance';
 import { ConsolePanel } from './console';
 import './console';
+import { Driver } from './driver';
+import { replay } from './replay';
+import { TRACE, TracePane } from './trace-pane';
+import './trace-pane';
 import { renderExports, search } from './exports-view';
 import { importTemplate } from './import-template';
 import { errorText } from './log';
@@ -65,6 +69,13 @@ interface Session {
   generation: number;
   ctx?: ExportsContext;
   error?: unknown;
+  // The instance, and the trace it replays, which goes on live past its lines; the trace's lines
+  // of the calls made, for their comments; and how many runs started, so that one replaced by
+  // another stops.
+  driver?: Driver;
+  script?: Script;
+  callLines: Array<CallLine | undefined>;
+  runs: number;
 }
 
 function isWasm(file: File): boolean {
@@ -79,6 +90,9 @@ export class ComponentApp extends LitElement {
   @state() accessor dragging = false;
   @state() accessor example = '';
   @query('console-panel') accessor consolePanel!: ConsolePanel | null;
+  @query('trace-pane') accessor tracePane!: TracePane | null;
+  // Whether the trace pane shows beside the console.
+  @state() accessor traceOpen = false;
   @query('#wasmFileInput') accessor fileInput!: HTMLInputElement;
   @query('.component-pane') accessor componentPane!: HTMLElement | null;
   // Whether the dialog implementing imports in JavaScript is open.
@@ -223,8 +237,17 @@ export class ComponentApp extends LitElement {
         </wa-split-panel>
       </div>
       <aside slot="end" class="pane console-pane">
-        <console-panel .wasiShim=${this.wasiShim} @wasi-shim=${(e: CustomEvent<boolean>) => this.setWasiShim(e.detail)}
-          @restart=${() => this.restart(s)}></console-panel>
+        <wa-split-panel class=${classMap({ 'console-split': true, 'no-trace': !this.traceOpen })}
+          position=${this.traceOpen ? 55 : 100} ?disabled=${!this.traceOpen}>
+          <console-panel slot="start" .wasiShim=${this.wasiShim} .traceOpen=${this.traceOpen}
+            @wasi-shim=${(e: CustomEvent<boolean>) => this.setWasiShim(e.detail)}
+            @restart=${() => this.restart(s)}
+            @toggle-trace=${() => (this.traceOpen = !this.traceOpen)}
+            @log-change=${() => this.traceOpen && this.tracePane?.requestUpdate()}></console-panel>
+          <trace-pane slot="end" ?hidden=${!this.traceOpen} .source=${() => this.traceText(s)}
+            ?disabled=${s.status === 'instantiating'}
+            @run=${(e: CustomEvent<ScriptLine[]>) => this.instantiate(s, s.appliedCode, e.detail)}></trace-pane>
+        </wa-split-panel>
       </aside>
     </wa-split-panel>`;
   }
@@ -272,7 +295,7 @@ export class ComponentApp extends LitElement {
           variant="brand"
           title="Start a new instance of the component with these imports"
           ?loading=${s.status === 'instantiating'}
-          @click=${() => this.instantiate(s)}
+          @click=${() => this.instantiate(s, s.importCode, this.currentTrace(s))}
         >
           <wa-icon slot="start" name="rotate-right"></wa-icon>
           Apply and restart
@@ -375,6 +398,8 @@ export class ComponentApp extends LitElement {
         return;
       }
       this.consolePanel?.log.clear();
+      // The trace is the component's.
+      this.tracePane?.revert();
       this.search = '';
       // The editors start with the example code, or a commented-out template, but the component
       // starts without any, so its imports are mocked in the console.
@@ -383,7 +408,7 @@ export class ComponentApp extends LitElement {
       const session: Session = {
         id, name, fileName: typeof file === 'string' ? file : file.name, component, importCode, appliedCode: {}, templates,
         exportsResources: usesResources(component.interfaces),
-        status: 'instantiating', generation: 0,
+        status: 'instantiating', generation: 0, callLines: [], runs: 0,
       };
       this.session = session;
       this.editingImports = false;
@@ -402,11 +427,59 @@ export class ComponentApp extends LitElement {
     }
   }
 
-  // Clears the logs, and starts a new instance with the JavaScript applied, so that the log, and
+  // Starts a new instance with the JavaScript applied, and an empty trace, so that the log, and
   // what Save writes of it, starts where the instance does.
   private restart(s: Session) {
-    this.consolePanel?.log.clear();
     this.instantiate(s, s.appliedCode);
+  }
+
+  // The trace of the run: what it did, as an answers file, then the lines it hasn't got to.
+  private traceText(s: Session): string {
+    const panel = this.consolePanel;
+    if (!panel || !s.script) {
+      return '';
+    }
+    const { lines } = scriptOf(panel.log, { header: panel.saveHeader ?? [], callLines: s.callLines });
+    return scriptText([...lines, ...scriptLinesText(s.script.ahead())]);
+  }
+
+  // The run's trace, which a new instance replays, e.g. with other JavaScript.
+  private currentTrace(s: Session): ScriptLine[] {
+    try {
+      return parseScript(this.traceText(s), TRACE);
+    } catch (err) {
+      console.error(err);
+      return [];
+    }
+  }
+
+  // The run left its trace, and goes on live: the console says where, and why.
+  private left(panel: ConsolePanel, left: Left) {
+    const n = left.dropped.length;
+    const dropped = n === 0 ? '' : `, dropping ${n} line${n === 1 ? '' : 's'} from there,`;
+    // The CLI's advice to remove the lines is done already.
+    const reason = left.reason.replace(/: remove this line and the ones after it, and run again\.$/, '.');
+    panel.log.logAction(`left the trace${left.line ? ` at ${left.line.source}` : ''}${dropped} and went on live`).error(reason);
+  }
+
+  // Makes the trace's calls on the new instance, while the forms wait. Where the trace has no
+  // answer, the console prompts, and the replay goes on once the user answers.
+  private async replayTrace(s: Session, run: number) {
+    const { driver, script } = s;
+    if (!driver || !script || script.calls.length === 0) {
+      return;
+    }
+    const calls = script.calls.map((line) => ({ text: line.call, line }));
+    try {
+      const outcome = await driver.ctx.activity.track(() => replay(driver, script, calls, s.callLines));
+      if (run === s.runs && outcome.stopped) {
+        this.consolePanel?.log.logAction('the replay stopped').error(outcome.stopped.reason);
+      }
+    } catch (err) {
+      if (run === s.runs) {
+        this.consolePanel?.log.logAction('the replay failed').error(err);
+      }
+    }
   }
 
   // Restarts the component with WASI from the shim or not. The imports keep their JavaScript, as
@@ -418,11 +491,12 @@ export class ComponentApp extends LitElement {
     if (!s || s.component.wasiShim === wasiShim) {
       return;
     }
+    const trace = this.currentTrace(s);
     s.component = withWasiShim(s.component, wasiShim);
     s.templates = importTemplates(s.component);
     const kept = (code: Record<string, string>) => Object.fromEntries(s.component.customImports.map((pkg) => [pkg, code[pkg] ?? s.templates[pkg]]));
     s.importCode = kept(s.importCode);
-    this.instantiate(s, kept(s.appliedCode));
+    this.instantiate(s, kept(s.appliedCode), trace);
   }
 
   // What Save writes of a new instance, besides its log.
@@ -433,28 +507,38 @@ export class ComponentApp extends LitElement {
     panel.saveHeader = scriptHeader(`saved from component-ui's console; replay with: ${replay}`, implementedImports(code));
   }
 
-  // Starts a new instance of the component with `code` implementing its imports.
-  private async instantiate(s: Session, code = s.importCode) {
+  // Starts a new instance of the component with `code` implementing its imports, on a cleared
+  // console, and replays `trace` on it, e.g. the run's, with other JavaScript.
+  private async instantiate(s: Session, code = s.importCode, trace: ScriptLine[] = []) {
+    const run = ++s.runs;
     s.status = 'instantiating';
     this.requestUpdate();
     try {
       // The instance is logged in the console, which renders once the session does.
       await this.updateComplete;
       const panel = this.consolePanel!;
+      panel.log.clear();
       this.setSaveHeader(panel, s, code);
       s.appliedCode = { ...code };
-      // Mocked imports get the happy path's answer at the level of the console's settings, if
-      // there is one, and are answered in the console otherwise; the guest waits for the answer.
-      const instance = await ComponentInstance.create(browserPlatform, s.component, panel.log, {
+      // Mocked imports get the trace's answers, then the happy path's at the level of the
+      // console's settings, if there is one, and are answered in the console otherwise; the guest
+      // waits for the answer. Where the run leaves the trace, it goes on live.
+      const script = new Script(trace, () => panel.defaults, true);
+      script.onLeave = (left) => this.left(panel, left);
+      s.script = script;
+      s.callLines = [];
+      const driver = await Driver.create(browserPlatform, s.component, panel.log, {
         importCode: s.appliedCode,
-        answers: defaultsSource(() => panel.defaults),
+        answers: script,
         print: (stream, text) => panel.print(stream, text),
+        report: (err) => console.error(err),
       });
-      if (s !== this.session) {
+      if (s !== this.session || run !== s.runs) {
         return;
       }
-      instance.registry.addEventListener('change', () => this.requestUpdate());
-      s.ctx = instance.ctx;
+      driver.registry.addEventListener('change', () => this.requestUpdate());
+      s.driver = driver;
+      s.ctx = driver.ctx;
       s.status = 'ready';
       s.generation++;
       this.interfacesOpen = true;
@@ -470,6 +554,7 @@ export class ComponentApp extends LitElement {
       await this.updateComplete;
       this.openMatches();
       this.componentPane?.scrollTo({ top: 0 });
+      await this.replayTrace(s, run);
     }
   }
 

@@ -243,14 +243,14 @@ export class ComponentInstance {
       return { label: this.registry.fresh(resource) };
     }
     const example = `e.g. #${resource.witName}-1`;
+    // Going on, the new mock takes a fresh label, as without an answer.
+    const differs = (reason: string): Constructed => (this.goesOn(reason) ? { label: this.registry.fresh(resource) } : stop(reason));
     if (answer.hole) {
-      return stop(`${answer.source}: the guest can't wait in a constructor; give the new mock's label, ${example}`);
+      return differs(`${answer.source}: the guest can't wait in a constructor; give the new mock's label, ${example}`);
     }
     if (answer.value === undefined) {
       return { trap: answer };
     }
-    // Going on, the new mock takes a fresh label, as without an answer.
-    const differs = (reason: string): Constructed => (this.goesOn(reason) ? { label: this.registry.fresh(resource) } : stop(reason));
     const label = /^#([a-zA-Z0-9-]+)$/.exec(answer.value.trim())?.[1];
     if (!label) {
       return differs(`${answer.source}: ${answer.value} is no new ${resource.witName}; a constructor's answer is the new mock's label, ${example}`);
@@ -278,7 +278,9 @@ export class ComponentInstance {
       return stop(errorText(err));
     }
     if (answer?.hole) {
-      return stop(`${answer.source}: ${record.callee} returns nothing; write the line without = ?`);
+      // Going on, it returns nothing, as it needs no answer.
+      const reason = `${answer.source}: ${record.callee} returns nothing; write the line without = ?`;
+      return this.goesOn(reason) ? undefined : stop(reason);
     }
     return answer;
   }

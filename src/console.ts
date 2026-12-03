@@ -58,9 +58,12 @@ export class ConsolePanel extends LitElement {
     if (added) {
       this.follow = true;
     }
-    // The console renders the log.
+    // The console renders the log, and the trace pane writes it.
     this.requestUpdate();
+    this.dispatchEvent(new Event('log-change', { bubbles: true }));
   });
+  // Whether the trace pane is open; the app owns it, and toggles it on the `toggle-trace` event.
+  @property({ type: Boolean }) accessor traceOpen = false;
   // Whether the console keeps its end in view as it grows: until the user scrolls up, and again
   // once they scroll back down or a new entry is added.
   private follow = true;
@@ -209,6 +212,11 @@ export class ConsolePanel extends LitElement {
       <div class="panel-header">
         <span class="panel-title"><wa-icon name="terminal"></wa-icon> Console</span>
         <span class="panel-actions">
+          <wa-button size="s" appearance=${this.traceOpen ? 'filled' : 'plain'} class="trace-toggle"
+            title=${this.traceOpen ? 'Hide the trace' : 'Show the trace: the run as an answers file, to edit and run again'}
+            @click=${() => this.dispatchEvent(new CustomEvent('toggle-trace', { bubbles: true }))}>
+            <wa-icon name="file-lines" label="Trace"></wa-icon>
+          </wa-button>
           <wa-button size="s" appearance="plain" title="Console settings" @click=${() => (this.settingsOpen = true)}>
             <wa-icon name="gear" label="Console settings"></wa-icon>
           </wa-button>

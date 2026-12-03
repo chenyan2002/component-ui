@@ -40,6 +40,9 @@ export interface DriverOptions {
   answers: AnswerSource;
   importCode?: Record<string, string>;
   print?: (stream: 'stdout' | 'stderr', text: string) => void;
+  // Reports an error a call failed with, e.g. a trap's stack; by default nowhere, as the log has
+  // its frames.
+  report?: (err: unknown) => void;
 }
 
 export class Driver {
@@ -74,8 +77,7 @@ export class Driver {
       driver.instance = await ComponentInstance.create(platform, component, log, {
         ...options,
         stopped: (stopped) => driver.stopped?.(stopped),
-        // A trap's frames are in the log.
-        report: () => {},
+        report: options.report ?? (() => {}),
       });
     } catch (err) {
       throw stop ? new Error(`${stop.reason}, which the guest called while it was instantiated`) : err;
@@ -89,7 +91,8 @@ export class Driver {
     return this.instance.registry;
   }
 
-  private get ctx(): ExportsContext {
+  // What the UI's forms call the exports with.
+  public get ctx(): ExportsContext {
     return this.instance.ctx;
   }
 
@@ -101,8 +104,9 @@ export class Driver {
   // Runs a call written as the console shows it, e.g. `exports/x.get-a(#borrow-x-1)`, until what
   // it did is all in the log. Returns what stopped it, if an import's answer did; then the guest
   // stays suspended in the call. With `expected`, its result in WAVE or `!trap`, throws
-  // `ResultDiffers` if the call's isn't that, labels included.
-  public async run(text: string, expected?: string): Promise<Stopped | undefined> {
+  // `ResultDiffers` if the call's isn't that, labels included. With `waitForAnswers`, as the UI
+  // runs, an import without an answer doesn't stop the call, which waits for the user's.
+  public async run(text: string, expected?: string, waitForAnswers = false): Promise<Stopped | undefined> {
     // Drops an instance, e.g. `drop #x-1`, as the UI's resource table does: only one the UI holds,
     // not one that moved into a call, say, which the log shows already.
     const dropped = /^drop #(\S+)$/.exec(text.trim());
@@ -132,7 +136,8 @@ export class Driver {
     const [callee, argText] = splitCall(text);
     const { target, key, func } = this.resolve(callee);
     const args = this.parseArgs(func, target.type === 'func' ? undefined : target.resource, argText);
-    const stopped = new Promise<Stopped>((resolve) => (this.stopped = resolve));
+    const nextStop = () => new Promise<Stopped>((resolve) => (this.stopped = resolve));
+    let stopped = nextStop();
     let differs: string | undefined;
     const done = call(this.ctx, target, key, func, args, expected).then((why) => {
       differs = why;
@@ -141,6 +146,10 @@ export class Driver {
     let stop: Stopped | undefined;
     try {
       stop = await Promise.race([done, stopped]);
+      while (stop?.unanswered && waitForAnswers) {
+        stopped = nextStop();
+        stop = await Promise.race([done, stopped]);
+      }
     } finally {
       this.stopped = undefined;
     }
