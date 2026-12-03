@@ -16,8 +16,12 @@ test a subcomponent before composing it with `wac`.
   it: whose it is, who created it, and who holds it, as Γ binds it: bound, lent to the guest
   for the current call, held by you outside Γ, or ended, as it moved or was dropped. What you
   hold can be picked as arguments, and dropped from the table.
-- **Deterministic replay.** The call logs can be saved locally and replayed in the [command line](#command-line).
-  The call log of imports implemented in JavaScript and of the WASI shim are also recorded, so a replay is deterministic.
+- **Deterministic replay.** The trace pane, beside the console, writes the run as an answers file
+  as it goes. Edit it, or paste, open or drop one, or a [proxy-component](https://github.com/chenyan2002/proxy-component)
+  JSON Lines trace, and Run replays it on a new instance, checking every call, import and drop.
+  Where the trace has no answer, the console asks; where the run leaves it, the run goes on live.
+  Saved, it replays in the [command line](#command-line) too. The calls of imports implemented in
+  JavaScript and of the WASI shim are recorded as well, so a replay is deterministic.
 
 ## Browser support
 

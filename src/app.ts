@@ -13,6 +13,7 @@ import { ConsolePanel } from './console';
 import './console';
 import { Driver } from './driver';
 import { replay } from './replay';
+import { traceText as jsonLines } from './trace';
 import { TRACE, TracePane } from './trace-pane';
 import './trace-pane';
 import { renderExports, search } from './exports-view';
@@ -76,10 +77,19 @@ interface Session {
   script?: Script;
   callLines: Array<CallLine | undefined>;
   runs: number;
+  // The header of the trace, e.g. how the CLI replays it; and the traces that runs replaced, which
+  // Undo runs again, the last first.
+  header: string[];
+  history: ScriptLine[][];
 }
 
 function isWasm(file: File): boolean {
   return file.type === 'application/wasm' || file.name.toLowerCase().endsWith('.wasm');
+}
+
+// A file the trace pane opens: an answers file, or proxy-component's JSON Lines.
+function isTraceFile(file: File): boolean {
+  return /\.(txt|jsonl|json|trace)$/i.test(file.name);
 }
 
 @customElement('component-app')
@@ -151,7 +161,7 @@ export class ComponentApp extends LitElement {
       <div class=${classMap({ 'drop-overlay': true, visible: this.dragging })} aria-hidden="true">
         <div class="drop-target">
           <wa-icon name="file-arrow-down"></wa-icon>
-          Drop a .wasm component to load it
+          Drop a .wasm component to load it, or a trace to replay
         </div>
       </div>
     `;
@@ -241,12 +251,14 @@ export class ComponentApp extends LitElement {
           position=${this.traceOpen ? 55 : 100} ?disabled=${!this.traceOpen}>
           <console-panel slot="start" .wasiShim=${this.wasiShim} .traceOpen=${this.traceOpen}
             @wasi-shim=${(e: CustomEvent<boolean>) => this.setWasiShim(e.detail)}
-            @restart=${() => this.restart(s)}
             @toggle-trace=${() => (this.traceOpen = !this.traceOpen)}
             @log-change=${() => this.traceOpen && this.tracePane?.requestUpdate()}></console-panel>
           <trace-pane slot="end" ?hidden=${!this.traceOpen} .source=${() => this.traceText(s)}
-            ?disabled=${s.status === 'instantiating'}
-            @run=${(e: CustomEvent<ScriptLine[]>) => this.instantiate(s, s.appliedCode, e.detail)}></trace-pane>
+            .jsonLines=${() => this.jsonLines()} name=${s.fileName.replace(/\.wasm$/i, '')}
+            ?disabled=${s.status === 'instantiating'} ?canUndo=${s.history.length > 0}
+            @run=${(e: CustomEvent<ScriptLine[]>) => this.rerun(s, e.detail)}
+            @clear=${() => this.rerun(s, [])}
+            @undo=${() => this.undo(s)}></trace-pane>
         </wa-split-panel>
       </aside>
     </wa-split-panel>`;
@@ -408,7 +420,7 @@ export class ComponentApp extends LitElement {
       const session: Session = {
         id, name, fileName: typeof file === 'string' ? file : file.name, component, importCode, appliedCode: {}, templates,
         exportsResources: usesResources(component.interfaces),
-        status: 'instantiating', generation: 0, callLines: [], runs: 0,
+        status: 'instantiating', generation: 0, callLines: [], runs: 0, header: [], history: [],
       };
       this.session = session;
       this.editingImports = false;
@@ -427,10 +439,18 @@ export class ComponentApp extends LitElement {
     }
   }
 
-  // Starts a new instance with the JavaScript applied, and an empty trace, so that the log, and
-  // what Save writes of it, starts where the instance does.
-  private restart(s: Session) {
-    this.instantiate(s, s.appliedCode);
+  // Runs `trace` on a new instance with the JavaScript applied, e.g. an edited trace, or an empty
+  // one to start over. Undo runs the trace it replaces again.
+  private rerun(s: Session, trace: ScriptLine[]) {
+    s.history.push(this.currentTrace(s));
+    this.instantiate(s, s.appliedCode, trace);
+  }
+
+  private undo(s: Session) {
+    const trace = s.history.pop();
+    if (trace) {
+      this.instantiate(s, s.appliedCode, trace);
+    }
   }
 
   // The trace of the run: what it did, as an answers file, then the lines it hasn't got to.
@@ -439,8 +459,13 @@ export class ComponentApp extends LitElement {
     if (!panel || !s.script) {
       return '';
     }
-    const { lines } = scriptOf(panel.log, { header: panel.saveHeader ?? [], callLines: s.callLines });
+    const { lines } = scriptOf(panel.log, { header: s.header, callLines: s.callLines });
     return scriptText([...lines, ...scriptLinesText(s.script.ahead())]);
+  }
+
+  // The run as proxy-component's JSON Lines, as the CLI's --trace writes it.
+  private jsonLines(): string {
+    return this.consolePanel ? jsonLines(scriptOf(this.consolePanel.log, { header: [] }).trace) : '';
   }
 
   // The run's trace, which a new instance replays, e.g. with other JavaScript.
@@ -453,13 +478,15 @@ export class ComponentApp extends LitElement {
     }
   }
 
-  // The run left its trace, and goes on live: the console says where, and why.
+  // The run differs from its trace, and goes on without the rest of it: the console says that the
+  // trace takes the run's new results from there on, and why.
   private left(panel: ConsolePanel, left: Left) {
-    const n = left.dropped.length;
-    const dropped = n === 0 ? '' : `, dropping ${n} line${n === 1 ? '' : 's'} from there,`;
+    // The line before the first that differs, e.g. 5 for `trace:6`, which the trace keeps.
+    const at = Number(/:(\d+)$/.exec(left.line?.source ?? '')?.[1]);
+    const where = !at ? '' : at === 1 ? ' from its start' : ` after line ${at - 1}`;
     // The CLI's advice to remove the lines is done already.
     const reason = left.reason.replace(/: remove this line and the ones after it, and run again\.$/, '.');
-    panel.log.logAction(`left the trace${left.line ? ` at ${left.line.source}` : ''}${dropped} and went on live`).error(reason);
+    panel.log.logAction(`the trace is updated with the new results${where}`).error(reason);
   }
 
   // Makes the trace's calls on the new instance, while the forms wait. Where the trace has no
@@ -499,12 +526,12 @@ export class ComponentApp extends LitElement {
     this.instantiate(s, kept(s.appliedCode), trace);
   }
 
-  // What Save writes of a new instance, besides its log.
-  private setSaveHeader(panel: ConsolePanel, s: Session, code: Record<string, string>) {
-    panel.saveName = `${s.fileName.replace(/\.wasm$/, '')}.answers.txt`;
+  // The header of a new instance's trace: how the CLI replays it once saved.
+  private setHeader(s: Session, code: Record<string, string>) {
+    const name = `${s.fileName.replace(/\.wasm$/i, '')}.answers.txt`;
     // WASI's answers are recorded too, with the shim or without.
-    const replay = `component-ui call ${s.fileName} --answers ${panel.saveName}${s.component.wasiShim ? '' : ' --no-wasi-shim'}`;
-    panel.saveHeader = scriptHeader(`saved from component-ui's console; replay with: ${replay}`, implementedImports(code));
+    const replay = `component-ui call ${s.fileName} --answers ${name}${s.component.wasiShim ? '' : ' --no-wasi-shim'}`;
+    s.header = scriptHeader(`saved from component-ui's console; replay with: ${replay}`, implementedImports(code));
   }
 
   // Starts a new instance of the component with `code` implementing its imports, on a cleared
@@ -518,7 +545,7 @@ export class ComponentApp extends LitElement {
       await this.updateComplete;
       const panel = this.consolePanel!;
       panel.log.clear();
-      this.setSaveHeader(panel, s, code);
+      this.setHeader(s, code);
       s.appliedCode = { ...code };
       // Mocked imports get the trace's answers, then the happy path's at the level of the
       // console's settings, if there is one, and are answered in the console otherwise; the guest
@@ -558,9 +585,17 @@ export class ComponentApp extends LitElement {
     }
   }
 
-  private loadFile(file: File) {
+  // Loads a component; a file dropped may be a trace too, which opens in the trace pane, whereas
+  // the Upload button is for components.
+  private async loadFile(file: File, traces = false) {
+    if (traces && isTraceFile(file)) {
+      await this.openTrace(file);
+      return;
+    }
     if (!isWasm(file)) {
-      const err = new Error(`${file.name} is not a .wasm file.`);
+      const err = new Error(traces
+        ? `${file.name} is neither a .wasm component nor a trace, an answers file (.txt) or JSON Lines (.jsonl).`
+        : `${file.name} is not a .wasm file.`);
       if (this.session) {
         this.consolePanel?.log.logAction(`load ${file.name}`).error(err);
       } else {
@@ -570,6 +605,17 @@ export class ComponentApp extends LitElement {
     }
     this.example = '';
     this.load(file, file.name);
+  }
+
+  // Opens a trace in the pane, to run on the component loaded.
+  private async openTrace(file: File) {
+    if (!this.session) {
+      this.loadError = { title: 'Load a component first', err: new Error(`${file.name} is a trace; load its component, then drop it again.`) };
+      return;
+    }
+    this.traceOpen = true;
+    await this.updateComplete;
+    this.tracePane?.open(await file.text());
   }
 
   private onExample = (e: Event) => {
@@ -602,7 +648,7 @@ export class ComponentApp extends LitElement {
     this.dragging = false;
     const file = e.dataTransfer?.files[0];
     if (file) {
-      this.loadFile(file);
+      this.loadFile(file, true);
     }
   };
 }

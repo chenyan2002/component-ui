@@ -1,7 +1,6 @@
 import { html, LitElement, nothing, TemplateResult } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
-import { scriptOf, scriptText } from './answers';
 import { DefaultsLevel } from './answering';
 import { CallLog, ImportEntry, isOwnCall, LogItem, StreamEntry } from './call-log';
 import { FormContext, renderField, typeName } from './form';
@@ -42,10 +41,6 @@ function renderFrames(frames: string[]) {
 export class ConsolePanel extends LitElement {
   @query('.console') accessor list!: HTMLElement;
   @query('.console-log') accessor content!: HTMLElement;
-  // The header of the answers file Save writes, e.g. the component's name; none to offer no Save.
-  @property({ attribute: false }) accessor saveHeader: string[] | undefined = undefined;
-  // The file name Save writes.
-  public saveName = 'answers.txt';
   // Whether the preview2 shim provides WASI; the app owns it, and restarts the component with the
   // `wasi-shim` event's `detail`.
   @property({ type: Boolean }) accessor wasiShim = true;
@@ -104,9 +99,8 @@ export class ConsolePanel extends LitElement {
     localStorage.setItem(DEFAULTS_KEY, level);
   }
 
-  // How imports are answered, where WASI comes from, and saving or clearing the log; saving
-  // writes an answers file. Clearing restarts the component, which the app does on the `restart`
-  // event, so that a saved run starts where its instance does.
+  // How imports are answered, and where WASI comes from. The trace pane saves the log, as an
+  // answers file, and clears it.
   private renderSettings() {
     return html`<wa-dialog
       label="Console settings"
@@ -125,8 +119,8 @@ export class ConsolePanel extends LitElement {
         </wa-radio>`)}
       </wa-radio-group>
       <p class="muted">
-        A default answer is final, as the guest goes on with it at once. It is marked <code>// default</code>,
-        and Save writes it, for the CLI to replay.
+        A default answer is final, as the guest goes on with it at once. It is marked <code>// default</code>
+        in the trace, for the CLI to replay.
       </p>
       <wa-switch class="console-wasi-shim" .checked=${live(this.wasiShim)} @change=${(e: Event) => {
         this.dispatchEvent(new CustomEvent('wasi-shim', { detail: (e.target as HTMLInputElement).checked, bubbles: true }));
@@ -134,39 +128,12 @@ export class ConsolePanel extends LitElement {
         WASI from the shim
         <div slot="hint" class="console-defaults-description">
           The preview2 shim provides WASI with real clocks and random numbers, and shows stdout and stderr.
-          Its calls are logged and saved, and the CLI's replay of a saved run gives the guest the same
+          Its calls are logged and traced, and a replay of the trace gives the guest the same
           answers. Without it, WASI imports are mocked like any other. Changing it restarts the
-          component.
+          component, replaying the trace.
         </div>
       </wa-switch>
-      <div slot="footer" class="func-actions">
-        <wa-button appearance="plain" title="Clear the logs and start a new instance of the component, so that Save writes a run from its start"
-          ?disabled=${this.log.entries.length === 0} @click=${() => {
-            this.dispatchEvent(new CustomEvent('restart', { bubbles: true }));
-            this.settingsOpen = false;
-          }}>Clear and restart</wa-button>
-        ${this.saveHeader === undefined ? nothing : html`<wa-button
-          title="Save the calls and the answers to imports as an answers file, which the CLI replays"
-          ?disabled=${this.log.entries.length === 0} @click=${() => {
-            this.save();
-            this.settingsOpen = false;
-          }}>
-          <wa-icon slot="start" name="file-arrow-down"></wa-icon>
-          Save logs
-        </wa-button>`}
-      </div>
     </wa-dialog>`;
-  }
-
-  // Downloads the log as an answers file, which the CLI replays.
-  private save() {
-    const text = scriptText(scriptOf(this.log, { header: this.saveHeader ?? [] }).lines);
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = this.saveName;
-    link.click();
-    URL.revokeObjectURL(url);
   }
 
   protected firstUpdated() {

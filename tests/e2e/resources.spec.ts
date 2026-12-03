@@ -1,6 +1,6 @@
 import { expect, Page, test } from '@playwright/test';
 import {
-  applyImports, arg, call, callEntries, choices, choose, expectCall, fate, funcCard, loadExample, picker, resource, row, rows, saveConsole, Y,
+  applyImports, arg, call, callEntries, choices, choose, expectCall, fate, funcCard, loadExample, picker, resource, row, rows, saveTrace, Y,
 } from './helpers';
 
 test.beforeEach(async ({ page }) => {
@@ -149,7 +149,7 @@ test('resources the host hands to the guest are tracked until the guest drops or
   await expect(fate(row(page, 'y-2'))).toHaveText('→ dropped by the guest');
   // Save records the answers of imports implemented in JavaScript, so the CLI replays them
   // without it.
-  const [, text] = await saveConsole(page);
+  const [, text] = await saveTrace(page);
   expect(text).toMatch(/^\/\/! imports implemented in JavaScript: imports$/m);
   expect(text.split('\n').slice(2, 8)).toEqual([
     '> exports.test-imports() = ok',
