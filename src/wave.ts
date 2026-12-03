@@ -1,8 +1,16 @@
 import * as WIT from './wit';
-import { BoolDraft, CaseDraft, Draft, FieldsDraft, isBytes, ListDraft, NEW_MOCK, OptDraft, TextDraft, toHex } from './draft';
+import { BoolDraft, bytesDraft, CaseDraft, Draft, FieldsDraft, isBytes, ListDraft, OptDraft, SPECIAL_FLOATS, TextDraft, toInteger } from './draft';
 import { wave } from './obj/bindgen';
 import type { TypeNode, ValueNode } from './obj/interfaces/local-bindgen-wave';
-import { ResourceRegistry, thrownType } from './resources';
+import { thrownType } from './resources';
+
+// What formatting needs of the registry: the label of an object's handle, if it has one.
+export interface Labels {
+  idOf(obj: unknown): string | undefined;
+}
+
+// Writes every handle as `#h`, to compare values but for their labels.
+const MASKED: Labels = { idOf: () => 'h' };
 
 // Reads and writes JS values, as jco represents them, in WAVE, the WebAssembly Value Encoding:
 // https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-wave
@@ -95,12 +103,6 @@ class ToTypeNodes extends WIT.Visitor<null, number> {
   public visitResource(_t: WIT.ResourceClass, _d: null): number {
     return this.push({ tag: 'handle' });
   }
-  public visitOwned(_t: WIT.OwnedClass, _ty: WIT.Type, _d: null): number {
-    return this.push({ tag: 'handle' });
-  }
-  public visitBorrow(_t: WIT.BorrowClass, _ty: WIT.Type, _d: null): number {
-    return this.push({ tag: 'handle' });
-  }
   private child(ty: WIT.Type): number {
     return ty.accept(this, null);
   }
@@ -109,19 +111,14 @@ class ToTypeNodes extends WIT.Visitor<null, number> {
   }
 }
 
+// A JS integer as jco passes it: a number, or a bigint for 64 bits.
 function integer(bits: number, signed: boolean, v: any): number | bigint {
-  if (bits === 64) {
+  try {
     if (typeof v === 'bigint' || Number.isInteger(v)) {
-      const n = BigInt(v);
-      if (n === (signed ? BigInt.asIntN(64, n) : BigInt.asUintN(64, n))) {
-        return n;
-      }
+      return toInteger(bits, signed, BigInt(v));
     }
-  } else if (Number.isInteger(v)) {
-    const [min, max] = signed ? [-(2 ** (bits - 1)), 2 ** (bits - 1) - 1] : [0, 2 ** bits - 1];
-    if (v >= min && v <= max) {
-      return v;
-    }
+  } catch {
+    // Out of range.
   }
   throw new Error(`${v} is no ${signed ? 's' : 'u'}${bits}`);
 }
@@ -129,7 +126,7 @@ function integer(bits: number, signed: boolean, v: any): number | bigint {
 // Appends the nodes of a JS value of the type, those it contains first, and returns its index.
 // A value that doesn't match the type throws, rather than be converted as jco would.
 class ToValueNodes extends WIT.Visitor<any, number> {
-  constructor(private readonly registry: ResourceRegistry, private readonly nodes: ValueNode[]) {
+  constructor(private readonly registry: Labels, private readonly nodes: ValueNode[]) {
     super();
   }
   public visitType<T>(t: WIT.Type<T>, _v: any): number {
@@ -198,9 +195,6 @@ class ToValueNodes extends WIT.Visitor<any, number> {
   public visitResource(t: WIT.ResourceClass, v: any): number {
     return this.handle(v, t);
   }
-  public visitOwned(t: WIT.OwnedClass, _ty: WIT.Type, v: any): number {
-    return this.handle(v, t.resource);
-  }
   public visitBorrow(t: WIT.BorrowClass, _ty: WIT.Type, v: any): number {
     return this.handle(v, t.resource, true);
   }
@@ -220,12 +214,12 @@ class ToValueNodes extends WIT.Visitor<any, number> {
 
 // A resource instance by its id, e.g. `#x-1`, or `#borrow-x-1` for a borrow, including a method's
 // receiver; `#<X>` for an object the table doesn't track.
-export function formatHandle(registry: ResourceRegistry, obj: unknown, resource?: WIT.ResourceClass, borrowed = false): string {
+export function formatHandle(registry: Labels, obj: unknown, resource?: WIT.ResourceClass, borrowed = false): string {
   const id = registry.idOf(obj) ?? `<${resource?.witName ?? 'unknown'}>`;
   return `#${borrowed ? 'borrow-' : ''}${id}`;
 }
 
-export function formatValue(registry: ResourceRegistry, t: WIT.Type, value: any): string {
+export function formatValue(registry: Labels, t: WIT.Type, value: any): string {
   if (t instanceof WIT.NullClass) {
     return '_';
   }
@@ -240,7 +234,7 @@ export function formatValue(registry: ResourceRegistry, t: WIT.Type, value: any)
 }
 
 // Formats each call argument, which has the type of the function's parameter.
-export function formatArgList(registry: ResourceRegistry, func: WIT.FuncClass | undefined, args: any[]): string[] {
+export function formatArgList(registry: Labels, func: WIT.FuncClass | undefined, args: any[]): string[] {
   return args.map((arg, i) => {
     const ty = func?._args[i]?.[1];
     return ty ? formatValue(registry, ty, arg) : `${arg}`;
@@ -249,8 +243,8 @@ export function formatArgList(registry: ResourceRegistry, func: WIT.FuncClass | 
 
 // Formats what a call returned: the value of the function's result type, empty if it has none.
 // jco returns the `ok` payload of a `result`, shown as `ok(…)`.
-export function formatResult(registry: ResourceRegistry, func: WIT.FuncClass, value: any): string {
-  const [type] = func._ret;
+export function formatResult(registry: Labels, func: WIT.FuncClass, value: any): string {
+  const type = func.ret;
   if (!type) {
     return '';
   }
@@ -258,29 +252,12 @@ export function formatResult(registry: ResourceRegistry, func: WIT.FuncClass, va
 }
 
 // Formats the `err` payload jco throws for a function returning a `result`.
-export function formatThrown(registry: ResourceRegistry, func: WIT.FuncClass, payload: any): string {
-  return formatValue(registry, func._ret[0], { tag: 'err', val: payload });
+export function formatThrown(registry: Labels, func: WIT.FuncClass, payload: any): string {
+  return formatValue(registry, func.ret!, { tag: 'err', val: payload });
 }
-
-// Whether `id` can be the id of an instance of the resource, e.g. `x-1`, or `host-x-1` for the
-// host's when the guest also implements an `x`.
-function isIdOf(id: string, resource: WIT.ResourceClass): boolean {
-  const name = `${resource.witName}-`;
-  return [id, id.replace(/^host-/, '')].some((rest) => rest.startsWith(name) && /^\d+$/.test(rest.slice(name.length)));
-}
-
-// The label of a new mock, which no instance id can be: ids end in a number. `#mock-x-2` is also
-// a new mock, which is to get the id `x-2`.
-const MOCK_LABEL = 'mock';
 
 function floatText(v: number): string {
-  if (Number.isNaN(v)) {
-    return 'nan';
-  }
-  if (!Number.isFinite(v)) {
-    return v > 0 ? 'inf' : '-inf';
-  }
-  return Object.is(v, -0) ? '-0' : `${v}`;
+  return [...SPECIAL_FLOATS].find(([_, f]) => Object.is(f, v))?.[0] ?? (Object.is(v, -0) ? '-0' : `${v}`);
 }
 
 type NodeValue<K extends ValueNode['tag']> = Extract<ValueNode, { tag: K }> extends { val: infer V } ? V : never;
@@ -316,12 +293,7 @@ class ToDraft extends WIT.Visitor<number, Draft> {
   public visitVec(_t: WIT.VecClass, ty: WIT.Type, i: number): Draft {
     const items = Array.from(this.node(i, 'list'));
     if (isBytes(ty)) {
-      const bytes = Uint8Array.from(items, (item) => this.node(item, 'u8'));
-      try {
-        return { kind: 'bytes', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), encoding: 'text' };
-      } catch {
-        return { kind: 'bytes', text: toHex(bytes), encoding: 'hex' };
-      }
+      return bytesDraft(Uint8Array.from(items, (item) => this.node(item, 'u8')));
     }
     return { kind: 'list', length: `${items.length}`, items: items.map((item) => ty.accept(this, item)) } satisfies ListDraft;
   }
@@ -353,29 +325,20 @@ class ToDraft extends WIT.Visitor<number, Draft> {
   public visitResource(t: WIT.ResourceClass, i: number): Draft {
     return this.handle(i, t);
   }
-  public visitOwned(t: WIT.OwnedClass, _ty: WIT.Type, i: number): Draft {
-    return this.handle(i, t.resource);
-  }
   public visitBorrow(t: WIT.BorrowClass, _ty: WIT.Type, i: number): Draft {
     return this.handle(i, t.resource, true);
   }
-  // Selects the instance by its id. As in proxy-component, the label names the resource, and
-  // has the `borrow-` prefix exactly for a borrow: `#x-1`, or `#borrow-x-1`.
-  // `#mock` is a new mock, and so is `#mock-x-2`, which says the id it is to get, `x-2`; whether
-  // it does is for the caller to check (see src/driver.ts).
+  // Selects the instance by its label, which is opaque, as Γ's are: `#x-1`, or any other. As in
+  // proxy-component, a handle has the `borrow-` prefix exactly for a borrow, e.g. `#borrow-x-1`.
+  // Where the host makes a new resource, a label Γ hasn't bound is a new mock (see
+  // `parseDraft`).
   private handle(i: number, resource: WIT.ResourceClass, borrowed = false): Draft {
-    const label = this.node(i, 'handle');
-    const prefix = borrowed ? 'borrow-' : '';
-    // A new mock, also borrowed, e.g. `#borrow-mock-x-2`, as answers files write mocks passed to calls.
-    const mock = borrowed && label.startsWith(prefix) && !isIdOf(label.slice(prefix.length), resource) ? label.slice(prefix.length) : label;
-    if (mock === MOCK_LABEL || (mock.startsWith(`${MOCK_LABEL}-`) && !isIdOf(mock, resource) && isIdOf(mock.slice(MOCK_LABEL.length + 1), resource))) {
-      return this.text(NEW_MOCK);
+    const handle = this.node(i, 'handle');
+    const label = handle.startsWith('borrow-') ? handle.slice('borrow-'.length) : undefined;
+    if (borrowed ? label === undefined : label !== undefined) {
+      throw new Error(`Expected a handle like #${borrowed ? 'borrow-' : ''}${resource.witName}-1, got #${handle}`);
     }
-    const id = label.startsWith(prefix) ? label.slice(prefix.length) : '';
-    if (!isIdOf(id, resource)) {
-      throw new Error(`Expected a handle like #${prefix}${resource.witName}-1, got #${label}`);
-    }
-    return this.text(id);
+    return this.text(label ?? handle);
   }
   private resultCase(i: number): [string, number | undefined] {
     const result = this.node(i, 'result');
@@ -395,7 +358,9 @@ class ToDraft extends WIT.Visitor<number, Draft> {
 }
 
 // The end of the string or char literal starting at `start`, just past its closing quote.
-function literalEnd(text: string, start: number): number {
+// The end of the string or char literal starting at `start`, just past its closing quote; the
+// end of the text if it isn't closed, which a parse then rejects.
+export function literalEnd(text: string, start: number): number {
   const quote = text[start];
   for (let i = start + 1; i < text.length; i++) {
     if (text[i] === '\\') {
@@ -404,7 +369,7 @@ function literalEnd(text: string, start: number): number {
       return i + 1;
     }
   }
-  throw new Error(`Unclosed ${quote} at ${start}`);
+  return text.length;
 }
 
 // The text as wasm-wave writes the value it reads, e.g. `{x: 1}` for `{ x : 1 , y: none }`, to
@@ -412,6 +377,25 @@ function literalEnd(text: string, start: number): number {
 export function canonicalWave(t: WIT.Type, text: string): string {
   const nodes = typeNodesOf(t);
   return wave.format(nodes, wave.parse(nodes, text));
+}
+
+// Whether the text is WAVE of the value but for the labels of its handles, which Γ checks apart.
+export function sameShape(t: WIT.Type, value: any, text: string): boolean {
+  try {
+    return canonicalWave(t, mapHandles(text, () => 'h')) === formatValue(MASKED, t, value);
+  } catch {
+    return false;
+  }
+}
+
+// The labels of the handles in the text, in order.
+export function labelsOf(text: string): string[] {
+  const labels: string[] = [];
+  mapHandles(text, (label) => {
+    labels.push(label);
+    return label;
+  });
+  return labels;
 }
 
 // Reads a value of the type as the draft a user would enter, so that `parseDraft` turns it into
@@ -423,7 +407,7 @@ export function parseWave(t: WIT.Type, text: string): Draft {
 }
 
 // Calls `fn` on each `#label` of the text outside string and char literals, replacing it.
-export function mapHandles(text: string, fn: (label: string) => string): string {
+function mapHandles(text: string, fn: (label: string) => string): string {
   let out = '';
   for (let i = 0; i < text.length;) {
     const c = text[i];

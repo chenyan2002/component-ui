@@ -2,34 +2,40 @@ import * as WIT from './wit';
 import type { Answer } from './answering';
 import { CallRecord, Callee, describeCall, describeDrop, unversioned } from './call-record';
 import { ImportLog } from './log';
-import { dispose, Instance, involvesResources, ownedHandles, ResourceRegistry, returnedType, thrownType } from './resources';
+import { dispose, Instance, involvesResources, ownedHandles, ResourceRegistry, returnedType, thrownPayload, thrownType } from './resources';
 import { formatHandle, formatResult, formatThrown } from './wave';
 
 // Who answers an import call the host's own code runs: the user's JavaScript, or the WASI shim.
-// The log records the call as their answer, marked as theirs, so that a replay can answer it.
+// The log records the call with their answer, so that a replay can answer it.
 export type HostCode = 'javascript' | 'wasi';
 
-// What a replay says of a call the WASI shim answers: that the run differs there, or the answer
-// recorded of it, `by`. With `returns`, the guest gets the recorded value in place of the shim's:
-// it returns it, or throws, e.g. the `err` of a `result`. Without, the guest gets the shim's, e.g.
-// a stream, as a value with handles needs the shim's own objects.
-export type Replayed = 'stop' | { by: Answer; returns?: () => any };
+// What a replay says of a call the host's own code answers: that the run differs there, or the
+// answer recorded of it, `by`. With `returns`, the guest gets the recorded value in place of the
+// shim's: it returns it, or throws, e.g. the `err` of a `result`. Without, the guest gets the
+// code's, e.g. a stream, as a value with handles needs the code's own objects, or as the user's
+// JavaScript runs again; the new objects among them take the recorded `labels`, in order.
+export type Replayed = 'stop' | { by: Answer; returns?: () => any; labels?: string[] };
+
+// Who answered a call of the host's own code: the code, or for the shim's in a replay, the
+// recorded answer it gave the guest. The user's JavaScript answers even in a replay, which gives
+// its objects their labels; the answer's comments stay.
+function answeredBy(code: HostCode, replayed: Replayed | undefined): Answer {
+  if (replayed === undefined || replayed === 'stop') {
+    return { source: code };
+  }
+  return code === 'javascript' ? { source: code, comments: replayed.by.comments } : replayed.by;
+}
 
 // Hooks are installed on a host object once; they report to the component instance that
 // last received it, in case the host shares an object between instances.
-const observers = new WeakMap<object, HostResources>();
+const observers = new WeakMap<object, ImportObserver>();
 
 export function isThenable(value: any): value is PromiseLike<any> {
   return typeof value?.then === 'function';
 }
 
-// The value jco passes to the guest as the `err` of a `result` when an import throws.
-function errorPayload(err: any): any {
-  if (typeof err === 'object' && err !== null && Object.prototype.hasOwnProperty.call(err, 'payload')) {
-    return err.payload;
-  }
-  return err instanceof Error ? undefined : err;
-}
+// Marks mock instances, which have no host implementation behind them.
+export const MOCK = Symbol('mock');
 
 // The mocked functions, which prompt for their results, e.g. those standing in for the ones the
 // user didn't write, and log their calls themselves.
@@ -43,13 +49,7 @@ export function isMocked(fn: Function): boolean {
   return mocked.has(fn);
 }
 
-// Whether jco passes what an import threw to the guest as the `err` of a `result`, rather than
-// trapping it: a payload, or anything that isn't an `Error`.
-function isErrPayload(err: unknown): boolean {
-  return !(err instanceof Error) || Object.prototype.hasOwnProperty.call(err, 'payload');
-}
-
-function define(obj: object, key: PropertyKey, value: unknown) {
+export function define(obj: object, key: PropertyKey, value: unknown) {
   try {
     Object.defineProperty(obj, key, { value, writable: true, configurable: true });
   } catch {
@@ -80,12 +80,13 @@ export function byImportName(interfaces: WIT.InterfaceClass[]): Map<string, WIT.
   return grouped;
 }
 
-// Observes the imports of a component instance: resources the host hands to the guest are
-// registered, and the guest's handles on them are counted as it moves and drops them. The UI
-// can also call the host's imported resources directly, e.g. to create arguments for exports.
-export class HostResources {
-  private readonly interfaces: Map<string, WIT.InterfaceClass[]>;
-  private readonly imported: Set<WIT.ResourceClass>;
+// Observes the guest's use of the imports of a component instance: the resources that cross in
+// import calls, and the guest's drops of host objects, which it reports to the registry to
+// apply Γ's rules; and the calls the host's own code answers, which it logs. The UI can also
+// call the host's imported resources directly, e.g. to create arguments for exports.
+export class ImportObserver {
+  // The imported interfaces by name, as jco keys them.
+  public readonly interfaces: Map<string, WIT.InterfaceClass[]>;
   // The host's class for each imported resource, from the import jco takes it from.
   private readonly classes = new Map<WIT.ResourceClass, Function>();
   // Set while the UI calls the host directly, which isn't the guest using its imports.
@@ -98,19 +99,17 @@ export class HostResources {
   // Logs what the guest does with host instances that no import call shows: dropping its
   // handles on them, which the component model does without calling an import.
   public log?: (record: CallRecord) => ImportLog;
-  // Replays the shim's calls that return a value, from what a run recorded of them.
-  public replay?: (record: CallRecord, func: WIT.FuncClass) => Replayed | undefined;
+  // Replays the calls of the host's own code from what a run recorded of them. `type` is what the
+  // call returns, if not the function's result, e.g. a constructor's.
+  public replay?: (record: CallRecord, func: WIT.FuncClass, code: HostCode, type?: WIT.Type) => Replayed | undefined;
+  // Checks the guest's drop of a host object against what a run recorded of it: the line
+  // recorded of it, if any. Throws where the run differs, which traps the guest: it can't wait in
+  // a drop.
+  public dropped?: (record: CallRecord) => Answer | undefined;
 
   constructor(private readonly registry: ResourceRegistry, interfaces: WIT.InterfaceClass[]) {
     // jco may key imports without their version.
     this.interfaces = byImportName(interfaces);
-    this.imported = new Set(interfaces.flatMap((iface) => iface.get_resources()));
-    registry.onHostInstance = (instance) => this.hook(instance);
-  }
-
-  // Whether the host implements the resource, i.e. an import defines it.
-  public isImported(resource: WIT.ResourceClass): boolean {
-    return this.imported.has(resource);
   }
 
   public hostClass(resource: WIT.ResourceClass): Function | undefined {
@@ -213,7 +212,7 @@ export class HostResources {
   }
 
   // Watches what the guest does with a host object: dropping it, and calling its methods.
-  private hook(instance: Instance) {
+  public hook(instance: Instance) {
     const obj = instance.obj as any;
     const hooked = observers.has(obj);
     observers.set(obj, this);
@@ -223,9 +222,9 @@ export class HostResources {
     const destructor = obj[dispose];
     define(obj, dispose, function (this: any) {
       const host = observers.get(obj);
-      const dropped = host?.registry.release(obj, 'dropped', 'dropped by the guest');
+      const dropped = host?.registry.guestDropped(obj);
       if (host && dropped) {
-        host.log?.(describeDrop(dropped, 'import')).result('');
+        host.logDrop(dropped);
       }
       return typeof destructor === 'function' ? destructor.call(this) : undefined;
     });
@@ -250,6 +249,21 @@ export class HostResources {
     }
   }
 
+  // Logs the guest's drop of a host object, checked against the replay, if any.
+  private logDrop(instance: Instance) {
+    const record = describeDrop(instance, 'import');
+    const line = this.log?.(record);
+    let by: Answer | undefined;
+    try {
+      by = this.dropped?.(record);
+    } catch (err) {
+      line?.error(err);
+      throw err;
+    }
+    line?.answered(false, by);
+    line?.result('');
+  }
+
   // Calls an import for the guest. Owned arguments move from the guest to the host; owned
   // results, including in a thrown `err` payload, are handed to the guest.
   private observe(func: WIT.FuncClass, args: any[], invoke: () => any, label: () => string, constructs?: WIT.ResourceClass) {
@@ -258,23 +272,21 @@ export class HostResources {
     }
     let name: string | undefined;
     const callLabel = () => (name ??= label());
-    const owned = func._args.flatMap(([_, type], i) => ownedHandles(type, args[i]).map(([_, obj]) => obj));
-    const moveArgs = () => owned.forEach((obj) => this.registry.release(obj, 'moved', `moved into ${callLabel()}`));
-    const acquire = (type: WIT.Type | undefined, value: any) => {
-      for (const [resource, obj] of type ? ownedHandles(type, value) : []) {
-        this.registry.acquire(resource, obj, callLabel());
-      }
-    };
+    const owned = func._args.flatMap(([_, type], i) => ownedHandles(type, args[i]));
+    const acquire = (type: WIT.Type | undefined, value: any) => this.registry.acquired(type ? ownedHandles(type, value) : [], callLabel());
     const succeeded = (value: any) => {
       if (constructs) {
-        this.registry.acquire(constructs, value, callLabel());
+        this.registry.acquired([[constructs, value]], callLabel());
       } else {
         acquire(returnedType(func), value);
       }
     };
-    const failed = (err: unknown) => acquire(thrownType(func), errorPayload(err));
-    // The guest's handles on owned arguments are gone even if the call fails.
-    moveArgs();
+    const failed = (err: unknown) => acquire(thrownType(func), thrownPayload(err)?.value);
+    // The guest's handles on owned arguments are gone even if the call fails. The call shows
+    // them by the labels they had.
+    if (owned.length > 0) {
+      this.registry.moved(owned, `moved into ${callLabel()}`);
+    }
     let result: any;
     try {
       result = invoke();
@@ -299,26 +311,39 @@ export class HostResources {
     }
     const record = describeCall(this.registry, 'import', callee, func, key, args);
     const line = this.log(record);
-    const replayed = code === 'wasi' && func._ret.length > 0 ? this.replay?.(record, func) : undefined;
+    const replayed = this.replay?.(record, func, code);
     if (replayed === 'stop') {
       // Where the run differs from the replay, the guest waits, as for an answer.
       return new Promise(() => {});
     }
-    const by: Answer = replayed?.by ?? { source: code };
-    // Before the host wrapper registers the instances it returns, so that they are new in the
-    // answer; the result after, so that they show by id.
+    const by = answeredBy(code, replayed);
+    // Before the host wrapper relates the handles it returns: the labels they are to get.
+    const name = (type: WIT.Type | undefined, value: any) => {
+      if (replayed?.labels && type) {
+        ownedHandles(type, value).forEach(([_, obj], i) => {
+          if (replayed.labels![i] !== undefined) {
+            this.registry.name(obj, replayed.labels![i]);
+          }
+        });
+      }
+    };
+    // The result after the host wrapper relates the handles it returns, so that they show by label.
     const returned = (value: any) => {
-      if (func._ret.length === 0) {
+      if (!func.ret) {
+        line.answered(false, by);
         line.result('');
         return;
       }
+      name(returnedType(func), value);
       line.answered(false, by);
       queueMicrotask(() => line.result(formatResult(this.registry, func, value)));
     };
     const threw = (err: unknown) => {
-      if (thrownType(func) !== undefined && isErrPayload(err)) {
+      const payload = thrownType(func) === undefined ? undefined : thrownPayload(err);
+      if (payload) {
+        name(thrownType(func), payload.value);
         line.answered(false, by);
-        queueMicrotask(() => line.result(formatThrown(this.registry, func, errorPayload(err))));
+        queueMicrotask(() => line.result(formatThrown(this.registry, func, payload.value)));
       } else {
         line.answered(true, by);
         line.error(err);
@@ -357,19 +382,39 @@ export class HostResources {
     return result;
   }
 
-  // Runs a constructor of the host's own code, logging the call. It needs no answer: a replay
-  // without that code constructs a mock.
+  // Runs a constructor of the host's own code, logging the call with its result as answered by
+  // that code, so that a replay without it constructs a mock under the same label. A replay with
+  // it gives the new object the recorded label.
   private construct(callee: Callee, func: WIT.FuncClass, args: any[], resource: WIT.ResourceClass, invoke: () => object): object {
-    const line = this.internal > 0 ? undefined : this.log?.(describeCall(this.registry, 'import', callee, func, 'constructor', args));
+    if (this.internal > 0 || !this.log) {
+      return invoke();
+    }
+    const record = describeCall(this.registry, 'import', callee, func, 'constructor', args);
+    const line = this.log(record);
+    const code = this.code.get(resource) ?? 'javascript';
+    const replayed = this.replay?.(record, func, code, WIT.ownedOf(resource));
+    if (replayed === 'stop') {
+      // The guest can't wait in a constructor.
+      const err = new WebAssembly.RuntimeError(`The run differs from the replay at ${record.label}`);
+      line.error(err);
+      throw err;
+    }
+    const by = answeredBy(code, replayed);
     let obj: object;
     try {
       obj = invoke();
     } catch (err) {
-      line?.error(err);
+      line.answered(true, by);
+      line.error(err);
       throw err;
     }
-    // Once the host wrapper has registered the instance, so that it shows by id.
-    queueMicrotask(() => line?.result(formatHandle(this.registry, obj, resource)));
+    const label = replayed?.labels?.[0];
+    if (label !== undefined) {
+      this.registry.name(obj, label);
+    }
+    line.answered(false, by);
+    // Once the host wrapper has registered the instance, so that it shows by label.
+    queueMicrotask(() => line.result(formatHandle(this.registry, obj, resource)));
     return obj;
   }
 

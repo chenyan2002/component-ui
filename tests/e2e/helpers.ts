@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { expect, Locator, Page } from '@playwright/test';
+
+// The host resource `y` of resource.wasm, implemented in JavaScript, as the CLI tests use it.
+export const Y = readFileSync('tests/fixtures/y.js', 'utf8');
 
 // Matches `text` exactly, except that any run of whitespace matches any other, as rendered.
 function exactly(text: string): RegExp {
@@ -94,9 +98,48 @@ export function resource(page: Page, name: string): Locator {
   return page.locator('wa-details.resource').filter({ has: page.locator('.section-summary code', { hasText: exactly(name) }) });
 }
 
-// The resource table row whose current instance is `id`, e.g. `x-1`.
+// The resource table's rows, or the one whose current instance is `id`, e.g. `x-1`.
+export function rows(page: Page): Locator {
+  return page.locator('resource-table tr.resource-row');
+}
+
 export function row(page: Page, id: string): Locator {
   return page.locator(`resource-table tr.resource-row[data-id="${id}"]`);
+}
+
+// Opens the section of the host resources the exports use, which starts collapsed.
+export async function openHostResources(page: Page): Promise<Locator> {
+  const section = page.locator('wa-details.interface').first();
+  await expect(section.locator(':scope > .section-summary code')).toHaveText('host resources');
+  await expect(section).not.toHaveAttribute('open');
+  await section.locator(':scope > .section-summary').click();
+  return section;
+}
+
+// Opens the console's settings.
+export async function consoleSettings(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: 'Console settings' }).click();
+  const dialog = page.locator('console-panel wa-dialog.console-settings');
+  await expect(dialog).toHaveAttribute('open');
+  return dialog;
+}
+
+// Chooses how the console answers imports: 'none' or 'happy' (the default), as the CLI's
+// --defaults.
+export async function setDefaults(page: Page, level: 'none' | 'happy') {
+  const dialog = await consoleSettings(page);
+  await dialog.locator(`wa-radio[value="${level}"]`).click();
+  await expect(dialog.locator('wa-radio-group.console-defaults')).toHaveJSProperty('value', level);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).not.toHaveAttribute('open');
+}
+
+// Saves the console as an answers file, and returns its name and text.
+export async function saveConsole(page: Page): Promise<[string, string]> {
+  const dialog = await consoleSettings(page);
+  const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Save logs' }).click()]);
+  const text = await (await download.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8'));
+  return [download.suggestedFilename(), text];
 }
 
 // What happened to the current instance of a row, e.g. `→ moved into exports.consume(#x-1)`.

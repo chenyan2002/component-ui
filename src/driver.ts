@@ -1,7 +1,7 @@
 import * as WIT from './wit';
-import { AnswerSource } from './answering';
+import { AnswerSource, TRAP } from './answering';
 import { CallEntry, CallLog } from './call-log';
-import { CallRecord, callTypes } from './call-record';
+import { callTypes } from './call-record';
 import { allCallables, Callable, ExportCallables, exportCallables, heldResources } from './callables';
 import { call, drop, ExportsContext } from './calls';
 import { ComponentInstance, Stopped } from './component-instance';
@@ -10,7 +10,7 @@ import { errorText } from './log';
 import { LoadedComponent, loadComponent } from './loader';
 import { Platform } from './platform';
 import { ResourceRegistry, undroppable } from './resources';
-import { canonicalWave, parseWave } from './wave';
+import { parseWave } from './wave';
 
 export type { Stopped };
 
@@ -22,13 +22,16 @@ function byCallee(callables: Callable[]): Map<string, Callable> {
 }
 
 // Splits a call into what is called and its arguments, e.g. `new x` and `1, 2` for `new x(1, 2)`.
-export function splitCall(text: string): [string, string] {
+function splitCall(text: string): [string, string] {
   const open = text.indexOf('(');
   if (open < 0 || !text.trimEnd().endsWith(')')) {
     throw new Error(`Expected a call like f(1, 2), got ${text}`);
   }
   return [text.slice(0, open).trim(), text.trimEnd().slice(open + 1, -1)];
 }
+
+// A call's result isn't the one expected of it, e.g. by an answers file's `> call = result` line.
+export class ResultDiffers extends Error {}
 
 export class Driver {
   // The calls, the imports the guest made during them, and its output, in order.
@@ -48,7 +51,7 @@ export class Driver {
   // package as jco names them, e.g. `docs:adder/add`; the others are mocked, answered by `answers`, including WASI's
   // without `wasiShim`.
   public static async start(
-    platform: Platform, bytes: Uint8Array, answers: AnswerSource, importCode: Record<string, string> = {}, wasiShim = true,
+    platform: Platform, bytes: Uint8Array, answers: AnswerSource, importCode: Record<string, string>, wasiShim: boolean,
   ): Promise<Driver> {
     const driver = new Driver(await loadComponent(platform, bytes, wasiShim));
     // The guest can't wait while it is instantiated: an import left without an answer traps it.
@@ -84,8 +87,9 @@ export class Driver {
 
   // Runs a call written as the console shows it, e.g. `exports/x.get-a(#borrow-x-1)`, until what
   // it did is all in the log. Returns what stopped it, if an import's answer did; then the guest
-  // stays suspended in the call.
-  public async run(text: string): Promise<Stopped | undefined> {
+  // stays suspended in the call. With `expected`, its result in WAVE or `!trap`, throws
+  // `ResultDiffers` if the call's isn't that, labels included.
+  public async run(text: string, expected?: string): Promise<Stopped | undefined> {
     // Drops an instance, e.g. `drop #x-1`, as the UI's resource table does: only one the UI holds,
     // not one that moved into a call, say, which the log shows already.
     const dropped = /^drop #(\S+)$/.exec(text.trim());
@@ -101,10 +105,14 @@ export class Driver {
       // The guest can't wait in a destructor: an import left without an answer traps it.
       let stop: Stopped | undefined;
       this.stopped = (stopped) => (stop ??= stopped);
+      let failed: boolean;
       try {
-        drop(this.ctx, dropped[1]);
+        failed = drop(this.ctx, dropped[1]);
       } finally {
         this.stopped = undefined;
+      }
+      if (!stop && expected !== undefined && failed !== (expected === TRAP)) {
+        throw new ResultDiffers(failed ? `it failed, rather than drop ${dropped[1]}` : 'it dropped the instance, rather than fail');
       }
       return stop;
     }
@@ -112,38 +120,21 @@ export class Driver {
     const { target, key, func } = this.resolve(callee);
     const args = this.parseArgs(func, target.type === 'func' ? undefined : target.resource, argText);
     const stopped = new Promise<Stopped>((resolve) => (this.stopped = resolve));
-    const check = (record: CallRecord) => this.checkMocks(argText, func, target.type === 'func' ? undefined : target.resource, record);
-    const done = call(this.ctx, target, key, func, args, check).then(() => this.instance.settled()).then(() => undefined);
+    let differs: string | undefined;
+    const done = call(this.ctx, target, key, func, args, expected).then((why) => {
+      differs = why;
+      return this.instance.settled();
+    }).then(() => undefined);
+    let stop: Stopped | undefined;
     try {
-      return await Promise.race([done, stopped]);
+      stop = await Promise.race([done, stopped]);
     } finally {
       this.stopped = undefined;
     }
-  }
-
-  // Whether the new mocks the arguments say the ids of, e.g. `#mock-x-2`, as --save writes them,
-  // got them; if not, the run stops before the call. Arguments with a plain `#mock` aren't checked.
-  private checkMocks(argText: string, func: WIT.FuncClass, resource: WIT.ResourceClass | undefined, record: CallRecord): boolean {
-    if (!/#(borrow-)?mock-/.test(argText) || /#(borrow-)?mock\b(?!-)/.test(argText)) {
-      return true;
+    if (!stop && differs !== undefined) {
+      throw new ResultDiffers(differs);
     }
-    const expected = `(${argText.replace(/#(borrow-)?mock-/g, '#$1')})`;
-    const got = `(${record.args.join(', ')})`;
-    const tuple = WIT.Tuple(callTypes(func, resource));
-    let same: boolean;
-    try {
-      same = canonicalWave(tuple, expected) === canonicalWave(tuple, got);
-    } catch {
-      same = expected === got;
-    }
-    if (!same) {
-      this.stopped?.({
-        record, func, unanswered: false,
-        reason: `the new mocks of ${record.label} got other ids than ${argText} gives them, so the run differs from the file before this call, `
-          + 'e.g. after an earlier answer was edited: remove this call and the lines after it, and run again.',
-      });
-    }
-    return same;
+    return stop;
   }
 
   private resolve(callee: string): Callable {

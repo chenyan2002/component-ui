@@ -1,23 +1,17 @@
 import * as WIT from './wit';
 import { CallRecord, Callee, describeCall, unversioned } from './call-record';
+import type { Answer } from './answering';
 import { ImportLog } from './log';
 import { initDraft, INVALID, MockFactory, parseDraft, randomize } from './draft';
-import { byImportName, HostResources, isMocked, markMocked, ownFunc } from './host-resources';
+import { define, ImportObserver, isMocked, markMocked, MOCK, ownFunc } from './import-observer';
 import { stubMissingImports } from './loader';
 import { argHandles, dispose, involvesResources, ResourceRegistry, thrownType } from './resources';
 import { formatHandle, formatValue } from './wave';
 import { sentResponse } from './wasi-http';
 
-// Marks mock instances, which have no host implementation behind them.
-export const MOCK = Symbol('mock');
-
-// The base of the mock classes standing in for resources the user's stubs don't implement.
-// Each resource type gets its own subclass, so jco's `instanceof` checks tell them apart.
-export class MockResource {
-  constructor() {
-    (this as any)[MOCK] = true;
-  }
-}
+// How a mock the guest constructs is answered: with the label it takes, and the answer that gave
+// it, if any; by trapping the guest, as the answer says; or not at all, as the run stopped.
+export type Constructed = { label: string; by?: Answer } | { trap: Answer } | { stop: string };
 
 // What a host would do with a call that receives a mock, where that is worth showing in place
 // of the call's result. Keyed by unversioned interface and WIT name.
@@ -26,38 +20,36 @@ const HOST_EFFECTS: Record<string, (args: any[]) => Promise<string>> = {
   'wasi:http/types#[static]response-outparam.set': ([_outparam, response]) => sentResponse(response),
 };
 
-function define(obj: object, key: PropertyKey, value: unknown) {
-  Object.defineProperty(obj, key, { value, writable: true, configurable: true });
-}
-
 // Stands in for the imports the user's stubs don't implement, like proxy-component's dialog
 // mode: a call with a return value prompts the user for it in the console and waits for the
 // answer. Mock instances of host resources work the same way. JSPI lets the guest wait on the
 // returned promise, unless the answer is given right away.
 export class ImportDialogs implements MockFactory {
-  private readonly interfaces: Map<string, WIT.InterfaceClass[]>;
   // Generated for resource classes the user's stubs lack; their instances are all mocks.
   private readonly mockClasses = new Map<WIT.ResourceClass, Function>();
   // Subclasses of the host's classes, for mock instances of resources the host implements.
   private readonly mockSubclasses = new Map<WIT.ResourceClass, Function>();
   // The host effects still to show, e.g. an HTTP response that is still being read.
   private readonly effects = new Set<Promise<void>>();
+  // Answers the guest constructing a mock; without, the mock takes a fresh label.
+  public constructs?: (record: CallRecord, func: WIT.FuncClass, resource: WIT.ResourceClass) => Constructed;
+  // Checks a mocked call of a function without a result, which needs no answer, e.g. against an
+  // answers file's line for it: the answer, if any, which may trap the guest; `stop` where the
+  // run differs.
+  public unanswered?: (record: CallRecord, func: WIT.FuncClass) => Answer | 'stop' | undefined;
 
   constructor(
     private readonly registry: ResourceRegistry,
-    private readonly host: HostResources,
-    interfaces: WIT.InterfaceClass[],
+    private readonly host: ImportObserver,
     private readonly log: (call: CallRecord) => ImportLog,
-  ) {
-    this.interfaces = byImportName(interfaces);
-  }
+  ) {}
 
   // Completes the module for `pkg`: the user's, or for `wasi` the shim's. Prompts stand in for
   // the functions and resource classes it lacks, and for calls that receive a mock, which the
   // host can't handle since it didn't create it.
   public complete(pkg: string, mod: any, wasi: boolean): object {
     const name = unversioned(pkg);
-    const ifaces = this.interfaces.get(name);
+    const ifaces = this.host.interfaces.get(name);
     if (!ifaces) {
       return wasi ? mod : stubMissingImports(pkg, mod);
     }
@@ -92,7 +84,7 @@ export class ImportDialogs implements MockFactory {
 
   // Imported resources can be mocked with the class jco uses for them.
   public canMock(t: WIT.ResourceClass): boolean {
-    return this.host.isImported(t) && this.host.hostClass(t) !== undefined;
+    return this.host.hostClass(t) !== undefined;
   }
 
   // A mock instance, e.g. for an export's argument or an import's result; its methods are mocked.
@@ -155,11 +147,12 @@ export class ImportDialogs implements MockFactory {
     let cls = this.mockClasses.get(resource);
     if (!cls) {
       const dialogs = this;
-      cls = class extends MockResource {
+      // A class of its own for each resource, so that jco's `instanceof` checks tell them apart.
+      cls = class {
         constructor(...args: any[]) {
-          super();
-          const ctor = ownFunc(resource._fields, 'constructor');
-          dialogs.constructed(this, resource, dialogs.describe({ callKind: 'constructor', resource }, ctor, 'constructor', args));
+          (this as any)[MOCK] = true;
+          const ctor = ownFunc(resource._fields, 'constructor')!;
+          dialogs.constructed(this, resource, ctor, dialogs.describe({ callKind: 'constructor', resource }, ctor, 'constructor', args));
         }
       };
       define(cls, 'name', resource._name);
@@ -184,10 +177,26 @@ export class ImportDialogs implements MockFactory {
     return cls;
   }
 
-  // Logs the guest constructing a mock, which needs no answer. The host wrapper registers the
-  // instance once the constructor returns, so its id is known a microtask later.
-  private constructed(obj: object, resource: WIT.ResourceClass, call: CallRecord) {
+  // Logs the guest constructing a mock, whose answer is the label it takes, e.g. an answers
+  // file's. The host wrapper registers the instance once the constructor returns, under that
+  // label, so it shows a microtask later. Throws to trap the guest, as the answer says, or where
+  // the run stopped: the guest can't wait in a constructor.
+  private constructed(obj: object, resource: WIT.ResourceClass, func: WIT.FuncClass, call: CallRecord) {
     const line = this.log(call);
+    const answer = this.constructs?.(call, func, resource) ?? { label: this.registry.fresh(resource) };
+    if ('stop' in answer) {
+      const err = new WebAssembly.RuntimeError(answer.stop);
+      line.error(err);
+      throw err;
+    }
+    if ('trap' in answer) {
+      const err = new WebAssembly.RuntimeError(`Trapped at ${call.label}`);
+      line.answered(true, answer.trap);
+      line.error(err);
+      throw err;
+    }
+    this.registry.name(obj, answer.label);
+    line.answered(false, answer.by);
     queueMicrotask(() => line.result(formatHandle(this.registry, obj, resource)));
   }
 
@@ -208,8 +217,21 @@ export class ImportDialogs implements MockFactory {
     if (note) {
       line.note(note);
     }
-    const [type] = func._ret;
+    const type = func.ret;
     if (!type) {
+      const answer = this.unanswered?.(call, func);
+      if (answer === 'stop') {
+        // Where the run differs from the answers, the guest waits, as for an answer.
+        return new Promise(() => {});
+      }
+      if (answer && !answer.none && answer.value === undefined) {
+        const err = new WebAssembly.RuntimeError(`Trapped at ${call.label}`);
+        line.answered(true, answer);
+        line.error(err);
+        throw err;
+      }
+      // There is no other answer, so the happy path's isn't marked as a default.
+      line.answered(false, answer?.source === 'default' ? undefined : answer);
       if (effect) {
         // Not the guest's calls: the host reads what the guest gave it, e.g. a response's headers.
         const shown = this.host.internally(effect).then((text) => line.detail(text), (err) => line.error(err));

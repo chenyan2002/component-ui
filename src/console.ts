@@ -1,24 +1,20 @@
-import { html, LitElement, nothing, PropertyValues, TemplateResult } from 'lit';
+import { html, LitElement, nothing, TemplateResult } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
-import { writeScript } from './answers';
-import { DEFAULTS_LEVELS, DefaultsLevel } from './answering';
+import { scriptOf, scriptText } from './answers';
+import { DefaultsLevel } from './answering';
 import { CallLog, ImportEntry, isOwnCall, LogItem, StreamEntry } from './call-log';
 import { FormContext, renderField, typeName } from './form';
 import { collapsedFrames } from './frames';
-import { ImportPrompt, LogEntry } from './log';
+import { ImportPrompt } from './log';
 
 // The choices of how imports are answered, as the CLI's `--defaults` levels.
 const LEVELS: Array<{ level: DefaultsLevel; label: string; description: TemplateResult }> = [
   { level: 'none', label: 'Answer every result', description: html`Every mocked import with a result shows a form for it.` },
   {
-    level: 'careful', label: 'Fill in obvious results',
+    level: 'happy', label: 'Fill in obvious results',
     description: html`An import returning a <code>result</code> gets <code>ok</code>, and one returning a resource a new
-      mock where nothing else could be returned; the others show a form.`,
-  },
-  {
-    level: 'eager', label: 'Fill in, preferring new mocks',
-    description: html`As above, and a new mock also where existing instances could be returned.`,
+      mock; the others show a form.`,
   },
 ];
 
@@ -26,12 +22,12 @@ const LEVELS: Array<{ level: DefaultsLevel; label: string; description: Template
 const DEFAULTS_KEY = 'component-ui.defaults';
 
 function storedDefaults(): DefaultsLevel {
-  const level = localStorage.getItem(DEFAULTS_KEY) as DefaultsLevel | null;
-  return level && DEFAULTS_LEVELS.includes(level) ? level : 'none';
+  const level = localStorage.getItem(DEFAULTS_KEY);
+  return LEVELS.find((l) => l.level === level)?.level ?? 'happy';
 }
 
 // Marks an import that the happy path answered, or the host's own code, e.g. the user's
-// JavaScript, which the console can't change, as Save writes it.
+// JavaScript, which the console can't change.
 function renderDefault(entry: ImportEntry | undefined) {
   const source = entry?.answered?.by?.source;
   return source === 'default' || source === 'javascript' || source === 'wasi' ? html`<span class="log-default">// ${source}</span>` : nothing;
@@ -44,14 +40,12 @@ function renderFrames(frames: string[]) {
 
 @customElement('console-panel')
 export class ConsolePanel extends LitElement {
-  // Bumped on each change of the log, which the console renders.
-  @state() accessor version = 0;
   @query('.console') accessor list!: HTMLElement;
   @query('.console-log') accessor content!: HTMLElement;
   // The header of the answers file Save writes, e.g. the component's name; none to offer no Save.
   @property({ attribute: false }) accessor saveHeader: string[] | undefined = undefined;
   // The file name Save writes.
-  @property() accessor saveName = 'answers.txt';
+  public saveName = 'answers.txt';
   // Whether the preview2 shim provides WASI; the app owns it, and restarts the component with the
   // `wasi-shim` event's `detail`.
   @property({ type: Boolean }) accessor wasiShim = true;
@@ -64,7 +58,8 @@ export class ConsolePanel extends LitElement {
     if (added) {
       this.follow = true;
     }
-    this.version++;
+    // The console renders the log.
+    this.requestUpdate();
   });
   // Whether the console keeps its end in view as it grows: until the user scrolls up, and again
   // once they scroll back down or a new entry is added.
@@ -92,15 +87,6 @@ export class ConsolePanel extends LitElement {
   disconnectedCallback() {
     super.disconnectedCallback();
     this.resizes.disconnect();
-  }
-
-  public clear() {
-    this.log.clear();
-  }
-
-  // Logs something the UI did that isn't a call, e.g. failing to load a file.
-  public logAction(text: string): LogEntry {
-    return this.log.logAction(text);
   }
 
   public print(stream: StreamEntry['stream'], text: string) {
@@ -145,8 +131,8 @@ export class ConsolePanel extends LitElement {
         WASI from the shim
         <div slot="hint" class="console-defaults-description">
           The preview2 shim provides WASI with real clocks and random numbers, and shows stdout and stderr.
-          Its calls are logged and saved, marked <code>// wasi</code>, and the CLI's replay of a saved run gives
-          the guest the same answers. Without it, WASI imports are mocked like any other. Changing it restarts the
+          Its calls are logged and saved, and the CLI's replay of a saved run gives the guest the same
+          answers. Without it, WASI imports are mocked like any other. Changing it restarts the
           component.
         </div>
       </wa-switch>
@@ -171,7 +157,7 @@ export class ConsolePanel extends LitElement {
 
   // Downloads the log as an answers file, which the CLI replays.
   private save() {
-    const text = writeScript(this.log, { header: this.saveHeader ?? [] });
+    const text = scriptText(scriptOf(this.log, { header: this.saveHeader ?? [] }).lines);
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     const link = document.createElement('a');
     link.href = url;
@@ -184,7 +170,7 @@ export class ConsolePanel extends LitElement {
     this.resizes.observe(this.content);
   }
 
-  protected updated(_changed: PropertyValues) {
+  protected updated() {
     if (this.streamFollow) {
       this.streamFollow = false;
       const pre = this.querySelector<HTMLElement>('.log-entry.stream:last-child pre');

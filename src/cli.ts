@@ -4,16 +4,17 @@ import { parseArgs } from 'node:util';
 import * as WIT from './wit';
 import { unversioned } from './call-record';
 import {
-  CallLine, Divergence, implementedImports, parseAnswer, parseScript, Script, scriptHeader, scriptLines, ScriptLine, writeScript,
+  CallLine, Divergence, implementedImports, parseAnswer, parseScript, Script, scriptHeader, ScriptLine, scriptOf, scriptText,
 } from './answers';
 import { Answer, DEFAULTS_LEVELS, DefaultsLevel } from './answering';
 import { answeredValue, CallEntry, CallLog, ImportEntry, isOwnCall, StreamEntry } from './call-log';
-import { Driver, Stopped } from './driver';
+import { Driver, ResultDiffers, Stopped } from './driver';
 import { errorText } from './log';
 import { collapsedFrames } from './frames';
 import { JSPI_SUPPORTED, loadComponent } from './loader';
-import { mapHandles } from './wave';
-import { byImportName } from './host-resources';
+import { isTrace, parseTrace, traceText } from './trace';
+import { labelsOf } from './wave';
+import { byImportName } from './import-observer';
 import { importTemplate } from './import-template';
 import { nodePlatform } from './platform-node';
 import { describeInstance } from './resources';
@@ -41,29 +42,39 @@ const USAGE = `Usage:
       or 'iface/res.method(#borrow-res-1)', as the output shows them, with WAVE arguments;
       without calls, those of the answers file, its '> call' lines.
 Options:
-  --answers <file>        The answers file: '> call' lines, and answers to imports in the order
-                          the guest calls them, 'iface.func(args) = <wave>'; repeatable
+  --answers <file>        The answers file, or a trace (see --trace): '> call = <result>'
+                          lines, whose results a replay checks, and answers to imports in the order the guest calls them,
+                          'iface.func(args) = <wave>', including a mock's constructor's,
+                          'new iface/res(args) = #label'. A call that returns nothing,
+                          'iface.func(args)', and the guest's drops, 'drop #label', are lines
+                          too, which a replay checks in order; repeatable
   --answer <answer>       One answer, after those of --answers; repeatable
   --save <file>           Writes the run as an answers file, which reproduces it; it may be the
                           --answers file. Where the run stopped, it writes the answer as '?'
-  --defaults <level>      Answers past the file's last: 'eager' (the default) takes 'ok' and new
-                          mocks, noting other instances; 'careful' stops where there are
-                          instances to choose; 'none' stops at every mocked import
+  --trace <file>          Writes the run as a trace, proxy-component's JSON Lines, which
+                          --answers reads as an answers file of the same lines: each call and its
+                          result, and each import, with what it returned, and drop
+  --defaults <level>      Answers past the file's last: 'happy' (the default) takes 'ok' and new
+                          mocks where there is an obvious answer; 'none' stops at every mocked
+                          import that needs an answer
   --imports <pkg>=<file>  Implements an imported package, e.g. 'docs:adder/add=add.js', in JavaScript.
-                          --save records its answers, marked '// javascript', which a replay
-                          uses unless --imports implements the package again
+                          --save records its answers, which a replay without it gives the guest;
+                          with --imports again, the JavaScript answers, and the objects it
+                          returns take the labels the lines say
   --from <line>           Prints the run from the import that used this answer, e.g.
                           'answers.txt:12' or '12' for the first --answers file; by default,
                           from the last answer used
   --all                   Prints the whole run
   --no-wasi-shim          Doesn't provide WASI from the preview2 shim, so that WASI imports are
                           mocked like any other, and the answers file answers them. With the shim, a
-                          replay gives the guest the shim's answers that --save recorded, marked
-                          '// wasi', in place of the shim's, and the shim answers past them.
+                          replay gives the guest the file's answers to WASI in place of the shim's,
+                          and the shim answers past them
                           Also for inspect and template
-In values, '#mock' is a new mock of a host resource, and '#mock-x-2' a new mock that is to get the
-id 'x-2', as --save writes them; a list<u8> may be written b"…": ASCII,
-with \\xNN for other bytes, e.g. b"cache MISS\\x00".
+In values, a handle is a label, e.g. '#x-1', or '#borrow-x-1' for a borrow. Where the host passes
+a new host resource, an export's argument or an import's result, a label no live instance has is a
+new mock, e.g. '#y-5' or '#y'. --save writes the labels a run gave, which a replay reads, e.g.
+in '> new iface/res(1) = #res-1'. A list<u8> may be written
+b"…": ASCII, with \\xNN for other bytes, e.g. b"cache MISS\\x00".
 Exits with 0 when all calls ran, 2 when an import needs an answer, 3 when a call failed, e.g.
 trapped, and 1 on errors.`;
 
@@ -92,9 +103,9 @@ function namedTypes(t: WIT.Type, found: Map<string, WIT.Type>) {
 
 // A function's signature as a call to it is written, e.g. `exports/x.get-a(self: borrow<x>) -> s32`.
 function signature(callee: string, func: WIT.FuncClass, types: Map<string, WIT.Type>, resource?: WIT.ResourceClass): string {
-  [...func._args.map(([_, ty]) => ty), ...func._ret].forEach((ty) => namedTypes(ty, types));
+  [...func._args.map(([_, ty]) => ty), ...(func.ret ? [func.ret] : [])].forEach((ty) => namedTypes(ty, types));
   const self = func.callKind === 'method' && resource ? [`self: borrow<${resource.witName}>`] : [];
-  const ret = func._ret.length > 0 ? ` -> ${func._ret[0].name}` : '';
+  const ret = func.ret ? ` -> ${func.ret.name}` : '';
   return `${callee}(${[...self, ...func._args.map(([name, ty]) => `${name}: ${ty.name}`)].join(', ')})${ret}`;
 }
 
@@ -116,7 +127,7 @@ async function inspect(file: string, wasiShim: boolean, print: (line: string) =>
   // As jco names them: world-level functions are imports of their own, e.g. `log-line`.
   const ifaces = byImportName(component.imports);
   const imported = allCallables(component.customImports.flatMap((pkg) => ifaces.get(unversioned(pkg)) ?? []).map(interfaceCallables));
-  const needsAnswer = ({ func }: Callable) => func._ret.length > 0 && func.callKind !== 'constructor';
+  const needsAnswer = ({ func }: Callable) => func.ret !== undefined && func.callKind !== 'constructor';
   section('Mocked imports to answer, unless implemented with --imports:', imported.filter(needsAnswer));
   section('Mocked imports answered on their own, with a new mock for a constructor, and nothing for a function without a result:',
     imported.filter((callable) => !needsAnswer(callable)));
@@ -153,14 +164,14 @@ interface Write {
 
 // How a call or an import ended: its result, e.g. `= 3`, or error and the guest's frames, marked
 // with who answered it, e.g. `(answers.txt:1)`; `shown` is its value as the answers file writes
-// it, e.g. with new mocks as `#mock-x-2`.
+// it.
 function endingLines(entry: CallEntry | ImportEntry, by: Answer | undefined, shown?: string): string[] {
   if (entry.status === 'pending') {
     return [];
   }
-  const marked = (line: string) => (by ? `${line}  (${[by.source, by.note].filter(Boolean).join('; ')})` : line);
+  const marked = (line: string) => (by ? `${line}  (${by.source})` : line);
   if (entry.status === 'ok') {
-    return [marked(`= ${shown ?? (entry.output === '' ? '()' : entry.output)}`)];
+    return [marked(`= ${(shown ?? entry.output) || '()'}`)];
   }
   return [marked(`! ${entry.output}`), ...collapsedFrames(entry.frames).map((frame) => `  at ${frame}`)];
 }
@@ -249,18 +260,14 @@ function printRun(lines: RunLine[], print: (line: string) => void, from?: string
 // The hint at a stop: the type the answer must have, the named types it uses, and the instances
 // it could use, e.g. `instances of backend: #backend-4 (from …)`.
 function stopHint(driver: Driver, stopped: Stopped, hole: string | undefined): string[] {
-  const [type] = stopped.func._ret;
+  const type = stopped.func!.ret;
   const types = new Map<string, WIT.Type>();
   namedTypes(type, types);
   // Where the instances the call takes came from, e.g. the backend whose name it wants.
-  const given = new Set<string>();
-  stopped.record.args.forEach((arg) => mapHandles(arg, (label) => {
-    given.add(label.replace(/^borrow-/, ''));
-    return label;
-  }));
+  const given = new Set(stopped.record.args.flatMap(labelsOf).map((label) => label.replace(/^borrow-/, '')));
   const instances = [...given].flatMap((id) => {
     const instance = driver.registry.instance(id);
-    return instance ? [describeInstance(instance)] : [];
+    return instance ? [describeInstance(driver.registry, instance)] : [];
   });
   const origins = instances.length > 0 ? [`  the call takes ${instances.join(', ')}`] : [];
   return [
@@ -274,29 +281,21 @@ function stopHint(driver: Driver, stopped: Stopped, hole: string | undefined): s
   ];
 }
 
-// Whether an answer's callee, e.g. `new imports/y` or `docs:adder/add@0.1.0.add`, is of the
-// imported package, e.g. `docs:adder/add`, with or without its version; a world-level function,
-// e.g. `log-line`, is a package of its own.
-function isOfPackage(callee: string, pkg: string): boolean {
-  const name = callee.replace(/^new /, '');
-  const unversionedPkg = unversioned(pkg);
-  return name === unversionedPkg || (name.startsWith(unversionedPkg) && /^[/@.]/.test(name.slice(unversionedPkg.length)));
-}
-
 // Where an answer comes from, as `--from` names it: `answers.txt:12`, or `12` in the first file.
 function fromSource(from: string, files: string[]): string {
   return /^\d+$/.test(from) && files.length > 0 ? `${files[0]}:${from}` : from;
 }
 
 async function callCommand(file: string, argCalls: string[], values: Record<string, any>, print: (line: string) => void): Promise<number> {
-  const level: DefaultsLevel = values.defaults ?? 'eager';
+  const level: DefaultsLevel = values.defaults ?? 'happy';
   if (!DEFAULTS_LEVELS.includes(level)) {
     throw new UsageError(`Expected --defaults ${DEFAULTS_LEVELS.join(', ')}, got ${level}`);
   }
   const files: string[] = values.answers ?? [];
   const lines: ScriptLine[] = [];
   for (const answers of files) {
-    lines.push(...parseScript(await readFile(answers, 'utf8'), answers));
+    const text = await readFile(answers, 'utf8');
+    lines.push(...(isTrace(text) ? parseTrace(text, answers) : parseScript(text, answers)));
   }
   (values.answer ?? []).forEach((answer: string, i: number) => lines.push(parseAnswer(answer, `--answer ${i + 1}`)));
   const importCode: Record<string, string> = {};
@@ -308,11 +307,9 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
     importCode[option.slice(0, eq)] = await readFile(option.slice(eq + 1), 'utf8');
   }
   const wasiShim = !values['no-wasi-shim'];
-  // The answers recorded from the JavaScript of --imports, which runs again, answer nothing.
-  const runsAgain = (line: ScriptLine) => line.kind === 'answer' && line.recorded === 'javascript'
-    && Object.keys(importCode).some((pkg) => isOfPackage(line.callee, pkg));
-  const kept = lines.filter((line) => !runsAgain(line));
-  const script = new Script(kept, level, wasiShim);
+  // The answers recorded from the JavaScript of --imports, which runs again, give the labels of
+  // the objects it returns.
+  const script = new Script(lines, level);
   // The calls: those of the command line, or of the file, which must be the same if both have them.
   const fileCalls = script.calls;
   if (argCalls.length > 0 && fileCalls.length > 0 && argCalls.join('\n') !== fileCalls.map((line) => line.call).join('\n')) {
@@ -322,7 +319,7 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
   if (calls.length === 0) {
     throw new UsageError('Give at least one call, on the command line or as `> call` lines of the answers');
   }
-  const header = scriptHeader(`component-ui call ${file} --defaults ${level}${wasiShim ? '' : ' --no-wasi-shim'}`, implementedImports(importCode), wasiShim);
+  const header = scriptHeader(`component-ui call ${file} --defaults ${level}${wasiShim ? '' : ' --no-wasi-shim'}`, implementedImports(importCode));
   const driver = await Driver.start(nodePlatform, await readFile(file), script, importCode, wasiShim);
   for (const custom of Object.keys(importCode).filter((pkg) => !driver.component.customImports.includes(pkg))) {
     throw new UsageError(`The component imports no ${custom}; it imports ${driver.component.customImports.join(', ')}`);
@@ -330,23 +327,17 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
   let stopped: Stopped | undefined;
   // Why the run stopped where the guest's calls differ from the answers, e.g. after an edit.
   let diverged: string | undefined;
-  let ran = 0;
   // The file's lines of the calls made, for their comments.
   const callLines: Array<CallLine | undefined> = [];
   // A call that failed, e.g. trapped, leaving answers it would have used: that is why the run
   // differs from the file, not a change of the guest's calls.
   let failed: CallEntry | undefined;
-  // The WASI the shim provides, which answers its calls itself, but not those that are mocked, e.g. a mock's.
-  const shimmed = driver.component.transpiled.imports.filter((pkg) => !driver.component.customImports.includes(pkg));
+  const failedBefore = (line: ScriptLine) => `${failed!.label} failed, with ${failed!.output}, before using the answers from ${line.source} on. `
+    + 'Fix the answer that made it fail, e.g. the last it used, or remove the answers it didn\'t use, and run again.';
   const diverge = (err: unknown) => {
     const line = err instanceof Divergence ? err.line : undefined;
-    if (wasiShim && line?.kind === 'answer' && shimmed.some((pkg) => isOfPackage(line.callee, pkg))) {
-      diverged = `${line.source}: the guest made no call for this answer to ${line.callee}, which the WASI shim may have answered itself; `
-        + 'if the file was saved with --no-wasi-shim, run with it again.';
-      failed = undefined;
-    } else if (failed && line) {
-      diverged = `${failed.label} failed, with ${failed.output}, before using the answers from ${line.source} on. `
-        + 'Fix the answer that made it fail, e.g. the last it used, or remove the answers it didn\'t use, and run again.';
+    if (failed && line) {
+      diverged = failedBefore(line);
     } else {
       diverged = (err as Error).message;
       failed = undefined;
@@ -360,41 +351,59 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
       break;
     }
     callLines.push(line);
-    ran++;
     const before = driver.lastFailure();
-    stopped = await driver.run(text);
+    try {
+      stopped = await driver.run(text, line?.result);
+    } catch (err) {
+      if (!(err instanceof ResultDiffers)) {
+        throw err;
+      }
+      // A call that failed before it used its answers says so, rather than that it failed.
+      failed = driver.lastFailure() !== before ? driver.lastFailure() : undefined;
+      const unused = script.unused();
+      if (failed && unused) {
+        diverged = failedBefore(unused);
+      } else {
+        failed = undefined;
+        diverged = `${line!.source}: ${err.message}. If the guest changed, remove the result from the line, or remove this line and the ones after it, and run again.`;
+      }
+      break;
+    }
     failed = driver.lastFailure() !== before ? driver.lastFailure() : undefined;
     if (stopped) {
       break;
     }
   }
-  if (!stopped && !diverged && ran === calls.length) {
+  if (!stopped && !diverged) {
     try {
       script.finish();
     } catch (err) {
       diverge(err);
     }
   }
-  const scriptOptions = { header, callLines, rest: calls.slice(ran) };
+  const { lines: saving, trace } = scriptOf(driver.log, { header, callLines, rest: calls.slice(callLines.length) });
   const from = values.all ? undefined : values.from !== undefined ? fromSource(values.from, files) : script.lastUsed?.source;
   printRun(runLines(driver.log), print, from);
   // The imports whose JavaScript wasn't called, as an argument was a mock, which their notes say.
-  const imports = driver.log.entries.flatMap((e) => (e.kind === 'call' ? e.imports : e.kind === 'import' ? [e] : []));
-  const skipped = new Set(imports.filter((entry) => entry.note !== undefined).map((entry) => entry.record.callee));
+  const skipped = new Set(driver.log.imports().filter((entry) => entry.note !== undefined).map((entry) => entry.record.callee));
   if (skipped.size > 0) {
     print(`warning: your JavaScript of ${[...skipped].join(', ')} wasn't called where an argument was a mock; those calls were mocked instead`);
   }
-  const saved = values.save && !diverged && (!stopped || stopped.unanswered);
-  if (saved) {
-    await writeFile(values.save, writeScript(driver.log, scriptOptions));
+  // The run is the guest's as far as it went, unless it differs from the file.
+  const faithful = !diverged && (!stopped || stopped.unanswered);
+  if (faithful && values.save) {
+    await writeFile(values.save, scriptText(saving));
   }
-  if (diverged || (stopped && !stopped.unanswered)) {
+  if (faithful && values.trace) {
+    await writeFile(values.trace, traceText(trace));
+  }
+  if (!faithful) {
     print(`stopped: ${diverged ?? stopped!.reason}`);
     return diverged && failed ? CALL_FAILED : FAILED;
   }
   if (stopped) {
     print(`stopped: ${stopped.reason}`);
-    const hole = saved ? scriptLines(driver.log, scriptOptions).findIndex((line) => line.hole) + 1 || undefined : undefined;
+    const hole = values.save ? saving.findIndex((line) => line.hole) + 1 || undefined : undefined;
     stopHint(driver, stopped, hole === undefined ? undefined : `${values.save}:${hole}`).forEach((line) => print(line));
     return NEEDS_ANSWER;
   }
@@ -407,7 +416,7 @@ async function template(file: string, pkg: string | undefined, wasiShim: boolean
   if (!pkg || !component.customImports.includes(pkg)) {
     throw new UsageError(`Give a package to implement: ${component.customImports.join(', ') || 'the component imports none'}`);
   }
-  print(importTemplate(byImportName(component.imports).get(unversioned(pkg)) ?? [], 'from the answers'));
+  print(importTemplate(component.imports, pkg, 'from the answers'));
 }
 
 async function main(argv: string[], print: (line: string) => void = console.log): Promise<number> {
@@ -418,6 +427,7 @@ async function main(argv: string[], print: (line: string) => void = console.log)
       answers: { type: 'string', multiple: true },
       answer: { type: 'string', multiple: true },
       save: { type: 'string' },
+      trace: { type: 'string' },
       defaults: { type: 'string' },
       imports: { type: 'string', multiple: true },
       from: { type: 'string' },

@@ -12,8 +12,6 @@ import { ComponentInstance } from './component-instance';
 import { ConsolePanel } from './console';
 import './console';
 import { renderExports, search } from './exports-view';
-import { unversioned } from './call-record';
-import { byImportName } from './host-resources';
 import { importTemplate } from './import-template';
 import { errorText } from './log';
 import { usesResources } from './resources';
@@ -46,8 +44,7 @@ const WASI_SHIM_KEY = 'component-ui.wasi-shim';
 
 // The commented-out template of each import the user can implement, which implements nothing.
 function importTemplates(component: LoadedComponent): Record<string, string> {
-  const ifaces = byImportName(component.imports);
-  return Object.fromEntries(component.customImports.map((pkg) => [pkg, importTemplate(ifaces.get(unversioned(pkg)) ?? [])]));
+  return Object.fromEntries(component.customImports.map((pkg) => [pkg, importTemplate(component.imports, pkg)]));
 }
 
 interface Session {
@@ -252,7 +249,7 @@ export class ComponentApp extends LitElement {
         you leave out are mocked: the console prompts for their results.
       </p>
       ${s.status === 'failed'
-        ? html`<wa-callout variant="danger"><strong>Instantiation failed</strong><br />${errorText(s.error)}</wa-callout>`
+        ? this.renderError('Instantiation failed', s.error)
         : nothing}
       <div class="imports">
         ${s.component.customImports.map((pkg) => html`<wa-textarea
@@ -377,7 +374,7 @@ export class ComponentApp extends LitElement {
       if (id !== this.loadCounter) {
         return;
       }
-      this.consolePanel?.clear();
+      this.consolePanel?.log.clear();
       this.search = '';
       // The editors start with the example code, or a commented-out template, but the component
       // starts without any, so its imports are mocked in the console.
@@ -408,7 +405,7 @@ export class ComponentApp extends LitElement {
   // Clears the logs, and starts a new instance with the JavaScript applied, so that the log, and
   // what Save writes of it, starts where the instance does.
   private restart(s: Session) {
-    this.consolePanel?.clear();
+    this.consolePanel?.log.clear();
     this.instantiate(s, s.appliedCode);
   }
 
@@ -433,7 +430,7 @@ export class ComponentApp extends LitElement {
     panel.saveName = `${s.fileName.replace(/\.wasm$/, '')}.answers.txt`;
     // WASI's answers are recorded too, with the shim or without.
     const replay = `component-ui call ${s.fileName} --answers ${panel.saveName}${s.component.wasiShim ? '' : ' --no-wasi-shim'}`;
-    panel.saveHeader = scriptHeader(`saved from component-ui's console; replay with: ${replay}`, implementedImports(code), s.component.wasiShim);
+    panel.saveHeader = scriptHeader(`saved from component-ui's console; replay with: ${replay}`, implementedImports(code));
   }
 
   // Starts a new instance of the component with `code` implementing its imports.
@@ -480,7 +477,7 @@ export class ComponentApp extends LitElement {
     if (!isWasm(file)) {
       const err = new Error(`${file.name} is not a .wasm file.`);
       if (this.session) {
-        this.consolePanel?.logAction(`load ${file.name}`).error(err);
+        this.consolePanel?.log.logAction(`load ${file.name}`).error(err);
       } else {
         this.loadError = { title: 'Unsupported file', err };
       }

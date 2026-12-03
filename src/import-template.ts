@@ -1,4 +1,6 @@
 import * as WIT from './wit';
+import { unversioned } from './call-record';
+import { byImportName } from './import-observer';
 
 // Reserved words a WIT name can turn into, which can't name a JS function or parameter.
 const RESERVED = new Set([
@@ -13,12 +15,9 @@ function jsIdent(name: string): string {
   return RESERVED.has(name) ? `${name}_` : name;
 }
 
-// `a: u32, b: u32` for a function's arguments, and ` -> u32` for its result, in WIT syntax.
+// `a: u32, b: u32` for a function's arguments, in WIT syntax.
 function witArgs(func: WIT.FuncClass): string {
   return func._args.map(([name, ty]) => `${name}: ${ty.name}`).join(', ');
-}
-function witResult(func: WIT.FuncClass): string {
-  return func._ret.length > 0 ? ` -> ${func._ret.map((ty) => ty.name).join(', ')}` : '';
 }
 
 // The JS parameter list jco calls a function with, e.g. `(linkCount)` for `link-count`.
@@ -34,7 +33,7 @@ function commented(lines: string[]): string {
 
 function funcTemplate(key: string, func: WIT.FuncClass): string {
   const name = jsIdent(key);
-  const head = `// ${func.displayName(key)}: func(${witArgs(func)})${witResult(func)}`;
+  const head = `// ${func.displayName(key)}: ${func.expr}`;
   // A world-level function is the default export of a module of its own, e.g. `log-line`'s.
   if (key === 'default') {
     return commented([head, `export default function ${jsIdent(WIT.jsFieldName(func._witName))}${jsArgs(func)} {`, '}']);
@@ -52,7 +51,7 @@ function resourceTemplate(resource: WIT.ResourceClass): string {
     const prefix = func.callKind === 'static' ? 'static ' : '';
     const wit = func.callKind === 'constructor'
       ? `constructor(${witArgs(func)})`
-      : `${func.displayName(key)}: ${prefix}func(${witArgs(func)})${witResult(func)}`;
+      : `${func.displayName(key)}: ${prefix}${func.expr}`;
     return [
       `  // ${wit}`,
       `  ${prefix}${key}${jsArgs(func)} {`,
@@ -73,10 +72,11 @@ function firstByKey<T>(entries: Array<readonly [string, T]>): Map<string, T> {
   return map;
 }
 
-// A commented-out implementation of an imported interface, from the WIT of each of its versions,
-// to start editing from. Left commented out, its calls are still mocked, answered in the console.
+// A commented-out implementation of the imported package `pkg`, from the WIT of each version of
+// its interface, to start editing from. Left commented out, its calls are still mocked.
 // `answered` says where the mocked imports left out are answered, the UI's console by default.
-export function importTemplate(ifaces: WIT.InterfaceClass[], answered = 'in the console'): string {
+export function importTemplate(imports: WIT.InterfaceClass[], pkg: string, answered = 'in the console'): string {
+  const ifaces = byImportName(imports).get(unversioned(pkg)) ?? [];
   // jco gives all versions of an interface one import object; the first one's types stand for all.
   const funcs = firstByKey(ifaces.flatMap((iface) => Object.entries(iface._fields)));
   // jco takes a resource class from the import that defines it, not those that `use` it.

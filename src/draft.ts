@@ -7,7 +7,7 @@ interface DraftBase {
   // Set when Random filled this value, so the next Random may replace it.
   auto?: boolean;
 }
-export interface NullDraft extends DraftBase { kind: 'null' }
+interface NullDraft extends DraftBase { kind: 'null' }
 // Strings, numbers and resource ids are edited as text.
 export interface TextDraft extends DraftBase { kind: 'text'; text: string }
 export interface BoolDraft extends DraftBase { kind: 'bool'; checked: boolean }
@@ -24,7 +24,8 @@ export type Draft = NullDraft | TextDraft | BoolDraft | OptDraft | ListDraft | F
 
 export const INVALID = Symbol('invalid');
 
-// The resource draft selecting a new mock instance rather than a live one.
+// The resource draft selecting a new mock, which gets a fresh label as it crosses; no label can
+// be this.
 export const NEW_MOCK = '+mock';
 
 // Mock instances of resources the host implements, offered for the results of imports.
@@ -37,17 +38,24 @@ export interface MockFactory {
 // returning the result of an import to the guest.
 export type Giver = 'ui' | 'host';
 
-// The instances a resource draft can select, which the giver owns.
-export function instanceChoices(t: IDL.ResourceClass, registry: ResourceRegistry, giver: Giver): Instance[] {
-  return giver === 'host' ? registry.hostOwned(t) : registry.uiOwned(t);
+// The instances a resource draft can select, own or a `borrow`, as Γ's rule for the host
+// sending it allows: at a Move or Borrow, the guest's resources the host holds; at a Bind or
+// Lend, the host objects the UI holds, when it passes them to an export. A host object an import
+// returns to the guest is always a new one, a mock.
+export function instanceChoices(t: IDL.ResourceClass, registry: ResourceRegistry, giver: Giver, borrow = false): Instance[] {
+  const rule = registry.hostRule(t, borrow);
+  if (rule === 'move' || rule === 'borrow') {
+    return registry.bound(t, borrow);
+  }
+  return giver === 'ui' ? registry.uiHeld(t) : [];
 }
 
-// The instance a resource draft selects. With nothing selected, a new mock if that is the only
+// The label a resource draft selects. With nothing selected, a new mock if that is the only
 // choice, i.e. there is no instance to pick.
 export function selectedInstance(
-  t: IDL.ResourceClass, d: TextDraft, registry: ResourceRegistry, mock?: MockFactory, giver: Giver = 'ui',
+  t: IDL.ResourceClass, d: TextDraft, registry: ResourceRegistry, mock?: MockFactory, giver: Giver = 'ui', borrow = false,
 ): string {
-  return d.text === '' && instanceChoices(t, registry, giver).length === 0 && mock?.canMock(t) ? NEW_MOCK : d.text;
+  return d.text === '' && instanceChoices(t, registry, giver, borrow).length === 0 && mock?.canMock(t) ? NEW_MOCK : d.text;
 }
 
 export const MAX_LIST_LENGTH = 100;
@@ -72,6 +80,15 @@ function parseHex(text: string): Uint8Array {
 // The bytes of a draft; throws if they are invalid hex.
 export function bytesOf(d: BytesDraft): Uint8Array {
   return d.encoding === 'text' ? new TextEncoder().encode(d.text) : parseHex(d.text);
+}
+
+// The draft of bytes, as the user would enter them: as text if they are UTF-8, else hex.
+export function bytesDraft(bytes: Uint8Array): BytesDraft {
+  try {
+    return { kind: 'bytes', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), encoding: 'text' };
+  } catch {
+    return { kind: 'bytes', text: toHex(bytes), encoding: 'hex' };
+  }
 }
 
 // Converts the text to the other encoding, keeping the bytes. Bytes that aren't UTF-8 stay hex.
@@ -197,9 +214,15 @@ class Randomize extends IDL.Visitor<Draft, void> {
     (d as BoolDraft).checked = Math.random() < 0.5;
   }
   public visitResource(t: IDL.ResourceClass, d: Draft): void {
+    this.handle(t, d, false);
+  }
+  public visitBorrow(t: IDL.BorrowClass, _ty: IDL.Type, d: Draft): void {
+    this.handle(t.resource, d, true);
+  }
+  private handle(t: IDL.ResourceClass, d: Draft, borrow: boolean): void {
     const text = d as TextDraft;
     // A new mock only when there is no instance to pick.
-    const choices = instanceChoices(t, this.registry, this.giver).map((i) => i.id);
+    const choices = instanceChoices(t, this.registry, this.giver, borrow).map((i) => i.id);
     if (choices.length === 0 && this.mock?.canMock(t)) {
       choices.push(NEW_MOCK);
     }
@@ -271,7 +294,7 @@ export function randomize(t: IDL.Type, d: Draft, registry: ResourceRegistry, moc
 }
 
 // Converts to the JS representation jco expects: `number` up to 32 bits, `bigint` above.
-function toInteger(bits: number, signed: boolean, value: bigint): number | bigint {
+export function toInteger(bits: number, signed: boolean, value: bigint): number | bigint {
   const min = signed ? -(1n << BigInt(bits - 1)) : 0n;
   const max = signed ? (1n << BigInt(bits - 1)) - 1n : (1n << BigInt(bits)) - 1n;
   if (value < min || value > max) {
@@ -289,11 +312,14 @@ function parseInteger(bits: number, signed: boolean, text: string): number | big
 }
 
 // Floats that are no numbers, as WAVE writes them.
-const SPECIAL_FLOATS = new Map([['nan', NaN], ['inf', Infinity], ['-inf', -Infinity]]);
+export const SPECIAL_FLOATS = new Map([['nan', NaN], ['inf', Infinity], ['-inf', -Infinity]]);
 
 // Converts a draft into the JS value jco expects. Invalid drafts get an `error`
 // and yield INVALID; every field is visited so all errors show at once.
 class Parse extends IDL.Visitor<Draft, any> {
+  // The labels the value uses so far, and whether one moves.
+  private readonly used = new Map<string, boolean>();
+
   constructor(private readonly registry: ResourceRegistry, private readonly mock?: MockFactory, private readonly giver: Giver = 'ui') {
     super();
   }
@@ -341,21 +367,59 @@ class Parse extends IDL.Visitor<Draft, any> {
     });
   }
   public visitResource(t: IDL.ResourceClass, d: Draft): any {
+    return this.handle(t, d, false);
+  }
+  public visitBorrow(t: IDL.BorrowClass, _ty: IDL.Type, d: Draft): any {
+    return this.handle(t.resource, d, true);
+  }
+  // Elab of the handle the draft selects, own or a `borrow`, by Γ's rule for the host sending
+  // it. Γ applies the rule once the value crosses; this finds the object to send, or makes it.
+  private handle(t: IDL.ResourceClass, d: Draft, borrow: boolean): any {
     return this.leaf(d, () => {
-      const id = selectedInstance(t, d as TextDraft, this.registry, this.mock, this.giver);
-      if (id === NEW_MOCK && this.mock?.canMock(t)) {
-        return this.mock.create(t);
+      const label = selectedInstance(t, d as TextDraft, this.registry, this.mock, this.giver, borrow);
+      if (label === '') {
+        throw new Error(instanceChoices(t, this.registry, this.giver, borrow).length > 0 ? 'Select an instance' : `No ${t.witName} instances yet`);
       }
-      const choices = instanceChoices(t, this.registry, this.giver);
-      const instance = this.registry.get(id);
+      const rule = this.registry.hostRule(t, borrow);
+      if (rule === 'bind' || rule === 'lend') {
+        return this.make(t, label, borrow);
+      }
+      this.use(label, borrow);
+      const instance = this.registry.boundTo(t, label);
       if (!instance) {
-        throw new Error(choices.length > 0 ? 'Select an instance' : `No ${t.witName} instances yet`);
-      }
-      if (!choices.includes(instance)) {
-        throw new Error(instance.state === 'live' ? `#${id} is held by the guest` : `#${id} was ${instance.fate}`);
+        const known = this.registry.instance(label);
+        throw new Error(known && known.state !== 'live' ? `#${label} was ${known.fate}` : `#${label} is not bound`);
       }
       return instance.obj;
     });
+  }
+  // A Bind or Lend: a host object the UI holds, which it passes to an export; or a new mock,
+  // under the label given, which must be free, or a fresh one.
+  private make(t: IDL.ResourceClass, label: string, borrow: boolean): object {
+    if (label !== NEW_MOCK) {
+      this.use(label, borrow);
+      const instance = this.registry.instance(label);
+      if (this.giver === 'ui' && instance && this.registry.uiHeld(t).includes(instance)) {
+        return instance.obj;
+      }
+      this.registry.checkFree(t, label, borrow);
+    }
+    if (!this.mock?.canMock(t)) {
+      throw new Error(`${t.witName} can't be mocked`);
+    }
+    const mock = this.mock.create(t);
+    if (label !== NEW_MOCK) {
+      this.registry.name(mock, label);
+    }
+    return mock;
+  }
+  // Notes a label the value uses: one handle may be borrowed more than once, but not also moved.
+  private use(label: string, borrow: boolean) {
+    const moved = this.used.get(label);
+    if (moved !== undefined && (moved || !borrow)) {
+      throw new Error(`#${label} is passed twice`);
+    }
+    this.used.set(label, !borrow);
   }
   public visitOpt(t: IDL.OptClass, ty: IDL.Type, d: Draft): any {
     const opt = d as OptDraft;
@@ -451,6 +515,8 @@ export function draftErrors(d: Draft | undefined): string[] {
 
 // Parses all arguments, or returns undefined if any of them is invalid.
 export function parseArgs(types: IDL.Type[], drafts: Draft[], registry: ResourceRegistry, mock?: MockFactory): any[] | undefined {
-  const values = types.map((t, i) => parseDraft(t, drafts[i], registry, mock));
+  // One value, whose handles are checked together.
+  const parse = new Parse(registry, mock);
+  const values = types.map((t, i) => t.accept(parse, drafts[i]));
   return values.includes(INVALID) ? undefined : values;
 }

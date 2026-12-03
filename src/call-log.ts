@@ -3,13 +3,12 @@ import { CallRecord } from './call-record';
 import { wasmFrames } from './frames';
 import { errorText, ImportLog, ImportPrompt, LogEntry } from './log';
 import { Instance } from './resources';
-import { mapHandles } from './wave';
 
 // The log of what a component instance did: the calls made to it, the imports it called during
 // them, and its output, in order. The UI's console shows it, and the CLI prints it and writes it
 // as an answers file.
 
-export type Status = 'pending' | 'ok' | 'error';
+type Status = 'pending' | 'ok' | 'error';
 
 interface Entry {
   // The order of entries, and of the instances created, in the log.
@@ -37,11 +36,9 @@ export interface ImportEntry extends Entry, Ending {
   note?: string;
   // Prompting for the result, until it is answered.
   prompt?: ImportPrompt;
-  // How it was answered, if it was mocked: with a value, when the ids in `before` were those of the
-  // instances there were, so that others in its result are the answer's new mocks; or by
-  // trapping the guest. `by` is the answer if it wasn't the user's, e.g. `default`, or an answers
-  // file's line with its comments.
-  answered?: { before: Set<string>; trapped: boolean; by?: Answer };
+  // How it was answered, if it was mocked: with a value, or by trapping the guest. `by` is the
+  // answer if it wasn't the user's, e.g. `default`, or an answers file's line with its comments.
+  answered?: { trapped: boolean; by?: Answer };
 }
 
 // A call the UI made, or something else it did, e.g. loading a file, which has no record.
@@ -68,7 +65,7 @@ export interface StreamEntry extends Entry {
 export type LogItem = CallEntry | ImportEntry | StreamEntry;
 
 // An instance created, e.g. a mock an answer returned, by its place in the log.
-export interface InstanceItem extends Entry {
+interface InstanceItem extends Entry {
   instance: Instance;
 }
 
@@ -78,21 +75,15 @@ export function isOwnCall(call: CallEntry, entry: ImportEntry): boolean {
   return call.record?.kind === 'host' && entry.record.label === call.record.label;
 }
 
-// The value an answered import returned, as an answers file writes it: with the new mocks of the
-// answer as `#mock-x-2`; undefined unless it was answered and returned.
+// The value an answered import returned, as an answers file writes it; undefined unless it was
+// answered and returned. Its new mocks show by the labels Γ bound them to, which a replay binds.
 export function answeredValue(entry: ImportEntry): string | undefined {
-  if (!entry.answered || entry.answered.trapped || entry.status !== 'ok' || entry.output === undefined) {
-    return undefined;
-  }
-  const { before } = entry.answered;
-  return mapHandles(entry.output, (label) => (before.has(label) || label.startsWith('borrow-') ? label : `mock-${label}`));
+  return entry.answered && !entry.answered.trapped && entry.status === 'ok' ? entry.output : undefined;
 }
 
 export class CallLog {
   public entries: LogItem[] = [];
   public instances: InstanceItem[] = [];
-  // The ids of all the instances there have been, to tell an answer's new mocks.
-  public ids: () => Set<string> = () => new Set();
   // Where the current component instance's part of the log starts, e.g. after the UI
   // instantiated the component again; the earlier parts are of other instances.
   public since = 0;
@@ -111,6 +102,16 @@ export class CallLog {
   // Starts the part of a new component instance, e.g. after the UI instantiated the component again.
   public begin() {
     this.since = this.seq;
+  }
+
+  // The current component instance's part of the log.
+  public current(): LogItem[] {
+    return this.entries.filter((e) => e.seq >= this.since);
+  }
+
+  // The imports the current component instance called, in order, under calls or not.
+  public imports(): ImportEntry[] {
+    return this.current().flatMap((e) => (e.kind === 'call' ? e.imports : e.kind === 'import' ? [e] : []));
   }
 
   // The last call that hasn't returned, which the imports the guest calls belong to.
@@ -167,7 +168,7 @@ export class CallLog {
         this.changed(false);
       },
       answered: (trapped, by) => {
-        entry.answered = { before: this.ids(), trapped, by };
+        entry.answered = { trapped, by };
       },
     };
   }

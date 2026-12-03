@@ -1,18 +1,18 @@
 import * as WIT from './wit';
 import { CallRecord, Callee, describeCall, describeDrop } from './call-record';
+import { TRAP } from './answering';
 import { LogEntry } from './log';
-import { MOCK } from './dialog';
+import { ImportObserver, isThenable, MOCK } from './import-observer';
 import { MockFactory } from './draft';
-import { HostResources, isThenable } from './host-resources';
-import { argHandles, ownedHandles, ResourceRegistry, returnedType, thrownType } from './resources';
-import { formatHandle, formatResult, formatThrown } from './wave';
+import { argHandles, ownedHandles, ResourceRegistry, returnedType, thrownPayload, thrownType } from './resources';
+import { formatHandle, formatResult, formatThrown, formatValue, labelsOf, sameShape } from './wave';
 
 export interface ExportsContext {
   // Exports of the instantiated component, as returned by jco's `instantiate`.
   exports: any;
   log(call: CallRecord): LogEntry;
   registry: ResourceRegistry;
-  host: HostResources;
+  host: ImportObserver;
   activity: CallActivity;
   // Mock instances of host resources, whose methods are mocked in the console.
   mocks: MockFactory;
@@ -63,7 +63,7 @@ function exportsOf(ctx: ExportsContext, iface: WIT.InterfaceClass): any {
 
 // The class of a resource: the component's export, or the host's class for an imported one.
 function resourceClass(ctx: ExportsContext, iface: WIT.InterfaceClass, resource: WIT.ResourceClass): any {
-  if (!ctx.host.isImported(resource)) {
+  if (!ctx.registry.isImported(resource)) {
     return exportsOf(ctx, iface)[resource._name];
   }
   const cls = ctx.host.hostClass(resource);
@@ -74,24 +74,15 @@ function resourceClass(ctx: ExportsContext, iface: WIT.InterfaceClass, resource:
 }
 
 // Whether the call goes to the host rather than the guest: it is on an imported resource.
-function callsHost(ctx: ExportsContext, target: CallTarget, args: any[]): boolean {
+function callsHost(ctx: ExportsContext, target: CallTarget): boolean {
   switch (target.type) {
     case 'func':
       return false;
     case 'constructor':
     case 'static':
-      return ctx.host.isImported(target.resource);
     case 'method':
-      return !!ctx.registry.instanceOf(args[0])?.holders;
+      return ctx.registry.isImported(target.resource);
   }
-}
-
-// jco throws a `ComponentError` carrying the `err` payload of a function returning a `result`.
-function errorText(ctx: ExportsContext, func: WIT.FuncClass, err: unknown): unknown {
-  if (thrownType(func) !== undefined && err instanceof Error && 'payload' in err) {
-    return formatThrown(ctx.registry, func, err.payload);
-  }
-  return err;
 }
 
 function callee(target: CallTarget, args: any[]): Callee {
@@ -131,77 +122,170 @@ function resolveCall(ctx: ExportsContext, target: CallTarget, name: string, func
   }
 }
 
-// Calls `name`, jco's name for `func`, with `args`. `check`, if given, sees the call as it is
-// about to be made, with its arguments' new mocks by the ids they got, and can keep it from
-// being made, e.g. as a replay expected other ids.
-export function call(ctx: ExportsContext, target: CallTarget, name: string, func: WIT.FuncClass, args: any[], check?: (record: CallRecord) => boolean) {
-  return ctx.activity.track(() => run(ctx, target, name, func, args, check));
+// Calls `name`, jco's name for `func`, with `args`. With `expected`, the result an answers file
+// has for the call, checks the call's against it, in full: its value, and its labels, which Γ
+// checks as it relates them. Returns why it differs, if it does.
+export function call(
+  ctx: ExportsContext, target: CallTarget, name: string, func: WIT.FuncClass, args: any[], expected?: string,
+): Promise<string | undefined> {
+  return ctx.activity.track(() => run(ctx, target, name, func, args, expected));
 }
 
-async function run(ctx: ExportsContext, target: CallTarget, name: string, func: WIT.FuncClass, args: any[], check?: (record: CallRecord) => boolean) {
+async function run(
+  ctx: ExportsContext, target: CallTarget, name: string, func: WIT.FuncClass, args: any[], expected?: string,
+): Promise<string | undefined> {
   const { registry } = ctx;
   const funcArgs = target.type === 'method' ? args.slice(1) : args;
   // Mocks the user picked for arguments are theirs until the call takes them; registered
-  // first, so that the call shows them by id.
+  // first, so that the call shows them by label: the one an answers file gave, or a fresh one.
   const handles = argHandles(func, funcArgs);
   if (target.type === 'method') {
-    handles.push([target.resource, args[0]]);
+    handles.unshift([target.resource, args[0], true]);
   }
   for (const [resource, obj] of handles) {
     if (MOCK in obj && !registry.instanceOf(obj)) {
-      registry.add(resource, obj, 'new mock', false);
+      registry.hold(resource, obj, 'new mock');
     }
   }
-  const toHost = callsHost(ctx, target, args);
+  const toHost = callsHost(ctx, target);
   const record = describeCall(registry, toHost ? 'host' : 'export', callee(target, args), func, name, funcArgs);
-  if (check && !check(record)) {
-    return;
-  }
+  const check = new ResultCheck(registry, resultType(target, func), expected);
   let invoke: () => any;
   try {
     invoke = resolveCall(ctx, target, name, func, args);
   } catch (err) {
     ctx.log(record).error(err);
-    return;
+    return check.trapped();
   }
-  const owned = func._args.flatMap(([_, type], i) => ownedHandles(type, funcArgs[i]).map(([_, obj]) => obj));
   const fate = `moved into ${record.label}`;
   const entry = ctx.log(record);
-  // Owned host objects change hands as the call starts, before the guest can use them.
-  registry.transfer(owned, fate, toHost ? 'host' : 'guest');
+  if (toHost) {
+    // The host takes the owned host objects; the guest isn't involved. What it returns is the
+    // UI's, and the new host objects take the file's labels, if any.
+    registry.gaveHost(handles.filter(([_, __, borrow]) => !borrow).map(([_, obj]) => obj), fate);
+    return settle(ctx, target, func, () => ctx.host.callDirect(invoke), entry, check, (owned) => (labels) => {
+      owned.forEach(([resource, obj], i) => {
+        if (labels?.[i] !== undefined && !registry.instanceOf(obj)) {
+          registry.name(obj, labels[i]);
+        }
+        const instance = registry.hold(resource, obj, record.label);
+        if (labels?.[i] !== undefined && instance.id !== labels[i]) {
+          throw new Error(`the file has #${labels[i]}, the host returned #${instance.id}`);
+        }
+      });
+    });
+  }
+  try {
+    // The arguments cross into the guest as the call starts, before it can use them.
+    try {
+      registry.sent(handles, record.label);
+    } catch (err) {
+      entry.error(err);
+      return check.trapped();
+    }
+    return await settle(ctx, target, func, invoke, entry, check, (owned) => (labels) => registry.returned(owned, record.label, labels));
+  } finally {
+    registry.endScope();
+  }
+}
+
+// Runs a call and checks what it returned, or threw in an `err`, against the file's: the handles
+// among it cross to the UI, as `relate` relates them, with the file's labels if any.
+async function settle(
+  ctx: ExportsContext, target: CallTarget, func: WIT.FuncClass, invoke: () => any, entry: LogEntry, check: ResultCheck,
+  relate: (owned: Array<[WIT.ResourceClass, object]>) => (labels?: string[]) => void,
+): Promise<string | undefined> {
+  const { registry } = ctx;
   let result: any;
   try {
-    result = toHost ? ctx.host.callDirect(invoke) : invoke();
+    result = invoke();
     // An import answered right away returns its value, which is registered before the
     // import's log line shows it.
     if (isThenable(result)) {
       result = await result;
     }
   } catch (err) {
-    registry.settle(fate);
-    entry.error(errorText(ctx, func, err));
     (ctx.report ?? console.error)(err);
-    return;
-  }
-  // Settle moved arguments first: returned resources may reuse their handle indices.
-  registry.settle(fate);
-  if (target.type === 'constructor') {
-    registry.add(target.resource, result, record.label, !toHost);
-  } else {
-    const type = returnedType(func);
-    for (const [resource, obj] of type ? ownedHandles(type, result) : []) {
-      registry.add(resource, obj, record.label, !toHost);
+    const payload = thrownType(func) === undefined ? undefined : thrownPayload(err);
+    if (!payload) {
+      entry.error(err);
+      return check.trapped();
     }
+    const owned = ownedHandles(thrownType(func)!, payload.value);
+    return check.returned({ tag: 'err', val: payload.value }, owned, relate(owned), () => entry.error(formatThrown(registry, func, payload.value)));
   }
-  entry.result(target.type === 'constructor' ? formatHandle(registry, result, target.resource) : formatResult(registry, func, result));
+  const owned = returnedHandles(target, func, result);
+  return check.returned(wholeValue(target, func, result), owned, relate(owned), () => {
+    entry.result(target.type === 'constructor' ? formatHandle(registry, result, target.resource) : formatResult(registry, func, result));
+  });
 }
 
-export function drop(ctx: ExportsContext, instance: string) {
+// The whole result type of a call, if it has one: a constructor's is its resource.
+function resultType(target: CallTarget, func: WIT.FuncClass): WIT.Type | undefined {
+  return target.type === 'constructor' ? WIT.ownedOf(target.resource) : func.ret;
+}
+
+// The handles a call returned, which the UI gets.
+function returnedHandles(target: CallTarget, func: WIT.FuncClass, result: any): Array<[WIT.ResourceClass, object]> {
+  if (target.type === 'constructor') {
+    return [[target.resource, result]];
+  }
+  const type = returnedType(func);
+  return type ? ownedHandles(type, result) : [];
+}
+
+// A call's result, as jco returns it, as a value of its whole result type: a `result` with jco's
+// `ok` payload.
+function wholeValue(target: CallTarget, func: WIT.FuncClass, result: any): any {
+  return target.type !== 'constructor' && thrownType(func) !== undefined ? { tag: 'ok', val: result } : result;
+}
+
+// Checks a call's result against `expected`, the one an answers file has, if it has one.
+class ResultCheck {
+  constructor(private readonly registry: ResourceRegistry, private readonly type: WIT.Type | undefined, private readonly expected?: string) {}
+
+  // The call failed, e.g. trapped: why that isn't the file's result.
+  public trapped(): string | undefined {
+    const { expected } = this;
+    return expected === undefined || expected === TRAP ? undefined : `it failed, rather than return ${expected}`;
+  }
+
+  // The call returned `value`, of the whole result type, with the handles `owned`, which
+  // `relate` relates with the file's labels, if the rest of the value is the file's (Γ checks
+  // them), and `log` logs. Why it isn't the file's result.
+  public returned(
+    value: any, owned: Array<[WIT.ResourceClass, object]>, relate: (labels?: string[]) => void, log: () => void,
+  ): string | undefined {
+    const { registry, type, expected } = this;
+    let why: string | undefined;
+    if (expected !== undefined) {
+      const actual = type ? formatValue(registry, type, value) : '()';
+      const same = expected !== TRAP && (type ? sameShape(type, value, expected) : expected === '()');
+      why = same ? undefined : expected === TRAP ? `it returned ${actual}, rather than fail` : `it returned ${actual}, not ${expected}`;
+    }
+    try {
+      // The labels only if the rest is the file's, so that they pair with the right handles.
+      relate(why === undefined && expected !== undefined && owned.length > 0 ? labelsOf(expected) : undefined);
+    } catch (err) {
+      // Γ found the handles aren't the file's, e.g. the guest returned `#x-2` where the file has
+      // `#x-3`; Γ is unchanged.
+      why = `its handles aren't the file's: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      log();
+    }
+    return why;
+  }
+}
+
+// Drops an instance the UI holds. Whether the drop failed, e.g. as the destructor trapped.
+export function drop(ctx: ExportsContext, instance: string): boolean {
   const entry = ctx.log(describeDrop(ctx.registry.instance(instance)!));
   try {
     ctx.registry.drop(instance);
     entry.result('dropped');
+    return false;
   } catch (err) {
     entry.error(err);
+    return true;
   }
 }

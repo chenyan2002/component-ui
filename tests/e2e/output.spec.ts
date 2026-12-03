@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { arg, call, callEntry, expectCall, funcCard, importPrompt, loadExample, streamEntries } from './helpers';
+import { arg, call, callEntry, consoleSettings, expectCall, funcCard, importPrompt, loadExample, rows, streamEntries } from './helpers';
 
 test('stdout and stderr appear in the console', async ({ page }) => {
   await loadExample(page, 'printer.wasm');
@@ -15,11 +15,10 @@ test('stdout and stderr appear in the console', async ({ page }) => {
   await expect(streamEntries(page, 'stdout')).toHaveText(['Hello, Ada!\nsecond line']);
 
   // The stream the host handed to the guest for stdout is a host resource held by the guest.
-  const stdout = page.locator('resource-table tr.resource-row', { hasText: 'wasi:cli/stdout@0.2.9.get-stdout()' });
+  const stdout = rows(page).filter({ hasText: 'wasi:cli/stdout@0.2.9.get-stdout()' });
   await expect(page.locator('.resource-pane')).toBeVisible();
   await expect(stdout).toHaveCount(1);
-  await expect(stdout.locator('.instance-type')).toHaveText('output-stream');
-  await expect(stdout.locator('td.handle')).toHaveText('host');
+  await expect(stdout.locator('.instance-type')).toHaveText('output-stream · host');
   await expect(stdout.locator('.instance-holders')).toHaveText('held by guest');
   await expect(stdout.locator('wa-button')).toHaveCount(0);
 
@@ -27,15 +26,13 @@ test('stdout and stderr appear in the console', async ({ page }) => {
   await arg(warn, 0).locator('input').fill('disk almost full');
   await call(warn);
   await expect(streamEntries(page, 'stderr')).toHaveText(['warning: disk almost full']);
-  await expect(page.locator('resource-table tr.resource-row', { hasText: 'wasi:cli/stderr@0.2.9.get-stderr()' })).toHaveCount(1);
+  await expect(rows(page).filter({ hasText: 'wasi:cli/stderr@0.2.9.get-stderr()' })).toHaveCount(1);
 });
 
 test('without the WASI shim, WASI imports are mocked like any other, and the console logs them', async ({ page }) => {
   await loadExample(page, 'printer.wasm');
   const settings = async (check: boolean) => {
-    await page.getByRole('button', { name: 'Console settings' }).click();
-    const dialog = page.locator('console-panel wa-dialog.console-settings');
-    await expect(dialog).toHaveAttribute('open');
+    const dialog = await consoleSettings(page);
     const wasi = dialog.locator('wa-switch.console-wasi-shim');
     await expect(wasi).toHaveJSProperty('checked', !check);
     await wasi.locator('[part="control"]').click();

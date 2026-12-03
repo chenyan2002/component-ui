@@ -62,25 +62,11 @@ export function qualifiedResource(resource: WIT.ResourceClass): string {
   return `${name}/${resource.witName}${iface.slice(name.length)}`;
 }
 
-// A borrow of the resource, the type of a method's `self`.
-const selfTypes = new WeakMap<WIT.ResourceClass, WIT.Type>();
-
-function selfType(resource: WIT.ResourceClass): WIT.Type {
-  let ty = selfTypes.get(resource);
-  if (!ty) {
-    const rec = WIT.Rec();
-    rec.fill(resource);
-    ty = WIT.Borrow(rec);
-    selfTypes.set(resource, ty);
-  }
-  return ty;
-}
-
 // The types of a call's arguments as written, e.g. `(#borrow-x-1, 2)`: for a method of the
 // resource, `self` comes first.
 export function callTypes(func: WIT.FuncClass, resource?: WIT.ResourceClass): WIT.Type[] {
   const types = func._args.map(([_, ty]) => ty);
-  return func.callKind === 'method' && resource ? [selfType(resource), ...types] : types;
+  return func.callKind === 'method' && resource ? [WIT.borrowOf(resource), ...types] : types;
 }
 
 // Describes a call of `func`, jco's `key` on the callee, with `args`. Made before the call
@@ -111,7 +97,7 @@ export function describeCall(
 export function describeDrop(instance: Instance, kind?: CallSide): CallRecord {
   const self = `#${instance.id}`;
   return {
-    kind: kind ?? (instance.holders ? 'host' : 'export'), callKind: 'drop', ...resourceFields(instance.resource), func: 'drop', self,
+    kind: kind ?? (instance.host ? 'host' : 'export'), callKind: 'drop', ...resourceFields(instance.resource), func: 'drop', self,
     args: [], callee: 'drop', label: `drop ${self}`,
   };
 }

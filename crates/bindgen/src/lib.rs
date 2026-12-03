@@ -1,4 +1,5 @@
 mod ast;
+mod context;
 mod names;
 mod source;
 mod wave;
@@ -29,6 +30,17 @@ impl exports::local::bindgen::wave::Guest for Component {
     }
     fn parse(ty: Vec<TypeNode>, text: String) -> Result<Vec<ValueNode>, String> {
         wave::parse(&ty, &text)
+    }
+}
+
+impl exports::local::bindgen::gamma::Guest for Component {
+    type Context = context::Context;
+    fn rule_of(
+        ty: exports::local::bindgen::gamma::ResourceType,
+        is_borrow: bool,
+        sender: exports::local::bindgen::gamma::Sender,
+    ) -> Result<exports::local::bindgen::gamma::Rule, String> {
+        context::rule_of(ty, is_borrow, sender)
     }
 }
 

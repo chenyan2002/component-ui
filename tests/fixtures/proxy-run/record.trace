@@ -1,0 +1,39 @@
+{"ExportArgs":{"method":"new test:guest/api/session@0.1.0","args":["\"a\""]}}
+{"ImportArgs":{"method":"new test:host/types/counter@0.1.0","args":["1"]}}
+{"ImportRet":{"method":"new test:host/types/counter@0.1.0","ret":"#counter-1"}}
+{"ImportArgs":{"method":"new test:host/types/counter@0.1.0","args":["2"]}}
+{"ImportRet":{"method":"new test:host/types/counter@0.1.0","ret":"#counter-2"}}
+{"ImportArgs":{"method":"test:host/types/counter@0.1.0.merge","args":["#borrow-counter-1","#counter-2"]}}
+{"ImportRet":{"method":"test:host/types/counter@0.1.0.merge","ret":"#counter-3"}}
+{"ImportDrop":{"handle":"#counter-1"}}
+{"ExportRet":{"method":"new test:guest/api/session@0.1.0","ret":"#session-4"}}
+{"ExportArgs":{"method":"test:guest/api@0.1.0.begin","args":["#counter-5"]}}
+{"ImportArgs":{"method":"test:host/types/counter@0.1.0.add","args":["#borrow-counter-5","1"]}}
+{"ImportRet":{"method":"test:host/types/counter@0.1.0.add","ret":null}}
+{"ExportRet":{"method":"test:guest/api@0.1.0.begin","ret":"#session-6"}}
+{"ExportArgs":{"method":"test:guest/api/session@0.1.0.name","args":["#borrow-session-6"]}}
+{"ExportRet":{"method":"test:guest/api/session@0.1.0.name","ret":"\"begun\""}}
+{"ExportArgs":{"method":"test:guest/api@0.1.0.peek","args":["#borrow-session-6"]}}
+{"ExportRet":{"method":"test:guest/api@0.1.0.peek","ret":"\"begun\""}}
+{"ExportArgs":{"method":"new test:guest/api/session@0.1.0","args":["\"c\""]}}
+{"ImportArgs":{"method":"new test:host/types/counter@0.1.0","args":["1"]}}
+{"ImportRet":{"method":"new test:host/types/counter@0.1.0","ret":"#counter-7"}}
+{"ImportArgs":{"method":"new test:host/types/counter@0.1.0","args":["2"]}}
+{"ImportRet":{"method":"new test:host/types/counter@0.1.0","ret":"#counter-8"}}
+{"ImportArgs":{"method":"test:host/types/counter@0.1.0.merge","args":["#borrow-counter-7","#counter-8"]}}
+{"ImportRet":{"method":"test:host/types/counter@0.1.0.merge","ret":"#counter-9"}}
+{"ImportDrop":{"handle":"#counter-7"}}
+{"ExportRet":{"method":"new test:guest/api/session@0.1.0","ret":"#session-10"}}
+{"ExportArgs":{"method":"new test:guest/tally/counter@0.1.0","args":["3"]}}
+{"ExportRet":{"method":"new test:guest/tally/counter@0.1.0","ret":"#counter-11"}}
+{"ExportArgs":{"method":"test:guest/tally/counter@0.1.0.get","args":["#borrow-counter-11"]}}
+{"ExportRet":{"method":"test:guest/tally/counter@0.1.0.get","ret":"3"}}
+{"ExportDrop":{"handle":"#counter-11"}}
+{"ExportDrop":{"handle":"#session-4"}}
+{"ImportArgs":{"method":"test:log/sink@0.1.0.write","args":["\"drop session a\""]}}
+{"ImportRet":{"method":"test:log/sink@0.1.0.write","ret":null}}
+{"ImportDrop":{"handle":"#counter-3"}}
+{"ExportDrop":{"handle":"#session-6"}}
+{"ImportArgs":{"method":"test:log/sink@0.1.0.write","args":["\"drop session begun\""]}}
+{"ImportRet":{"method":"test:log/sink@0.1.0.write","ret":null}}
+{"ImportDrop":{"handle":"#counter-5"}}

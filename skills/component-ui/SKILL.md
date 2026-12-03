@@ -49,7 +49,7 @@ npm install && npm run build:cli && npm link
 
    ```
    > exports.test-imports()
-   //! new imports/y(10) = #y-1
+   new imports/y(10) = #y-1
    imports/y.get-a(#borrow-y-1) = ?  // expects s32
    ```
 
@@ -60,7 +60,7 @@ npm install && npm run build:cli && npm link
    component-ui call app.wasm --answers run.txt --save run.txt
    ```
 
-   WASI comes from the shim, and the file records its answers, marked `// wasi`. A rerun gives
+   WASI comes from the shim, and the file records its calls and answers. A rerun gives
    the guest those recorded answers in place of the shim's, so it gets the same clocks, random
    numbers and environment; past them, the shim answers WASI as in the first run, and you only
    answer the component's own imports.
@@ -80,20 +80,17 @@ npm install && npm run build:cli && npm link
    instead of answering each call (see [Options worth knowing](#options-worth-knowing)).
 
 4. **Review the defaults.** Imports past your last answer get the happy path where there is one:
-   `ok` for results, and records and tuples of those; a new mock for a handle, or the only
-   instance of a resource that can't be mocked. Other values, e.g. numbers, strings, options and
-   lists, stop the run for you to answer. `--save` marks these `// default`. Look at each one before relying
-   on the run, especially those that list other instances:
+   `ok` for results, and records and tuples of those; a new mock for a handle, under a fresh
+   label. Other values, e.g. numbers, strings, options and lists, stop the run for you to answer.
+   `--save` marks these `// default`. Look at each one before relying on the run:
 
    ```
-   imports/y.add(#y-1, 10) = #mock-y-2  // default; instances of y: #y-1 (from new imports/y(10))
+   imports/y.add(#y-1, 10) = #y-2  // default
    ```
 
-   Here the host could have returned the `#y-1` it was given. Ask whether the guest expects one of
-   the listed instances, e.g. when an import returns something it was given, or looks up an
-   existing object. If so, change the value, e.g. to `#y-1`, and run again. A mock the guest then
-   uses stops for its methods' results, so a wrong mock usually shows at the next stop; one the
-   guest only passes back to the host or compares doesn't, so the note is the only sign.
+   An import's result is always a new resource: the host never hands the guest back an object
+   the guest gave it, as the guest gets a new handle anyway. A mock the guest
+   uses stops for its methods' results, so a wrong answer usually shows at the next stop.
 
 5. **Change answers to explore.** Edit any answer, e.g. to `err(…)` or `!trap` to test the
    guest's error handling, and run again. If the guest then makes different calls, the run stops
@@ -142,7 +139,7 @@ Values are [WAVE](https://github.com/bytecodealliance/wasm-tools/tree/main/crate
 | result | `ok`, `ok(1)`, `err("x")` |
 | variant, enum | `case`, `case(payload)`; a case named like a keyword takes `%`, e.g. `%none` |
 | flags | `{read, write}`, `{}` |
-| handle | `#x-1` an instance you own, `#borrow-x-1` borrowed, `#mock` a new mock, `#mock-x-2` a new mock to get the id `x-2` |
+| handle | `#x-1` an instance you own, `#borrow-x-1` borrowed; where the host passes a new host resource, a label no live instance has, e.g. `#y-5` or `#req`, is a new mock |
 
 **Misspelled record field names are ignored, not rejected**: `{x: 1, lable: some("a")}` reads as
 `{x: 1}`, with `label` none. Check field names against `inspect`.
@@ -157,48 +154,71 @@ Calls are written as the output shows them, with the interface's version:
 | method | `exports/x.get-a(#borrow-x-1)`: the instance comes first |
 | drop | `drop #x-1`, which runs the resource's destructor |
 
-Instances are numbered as they're created: `#x-1`, `#x-2`, …. An owned handle moves the instance
+Instances are labelled with the resource's name and a number counted across all resources and
+never reused, e.g. `#x-1`, then `#y-2`. An owned handle moves the instance
 into the call, after which it's gone; pass `#borrow-…` where the function borrows. To pass an
-export a host resource, e.g. an incoming request to an HTTP handler, write `#mock` for a new mock,
-or create one first with the resource's constructor or static functions, which `inspect` lists
-under host resources, e.g. `fastly:compute/http-req/request@0.1.0.new()`.
+export a host resource, e.g. an incoming request to an HTTP handler, write a label of your own for
+a new mock, e.g. `#req`, or create one first with the resource's constructor or static functions,
+which `inspect` lists under host resources, e.g. `fastly:compute/http-req/request@0.1.0.new()`.
+Each label is one resource: `handle(#req, #req)` is an error.
 
 ## The answers file
 
 The user may give you one saved from component-ui's console in the browser (**Save logs**, in its
 settings): it is the same format, so continue it with `--answers` as your own.
 
-- `> call` lines are the calls; the lines after one answer the imports it made, in order.
+- `> call = result` lines are the calls, each with the result it returned, e.g.
+  `> new exports/x(5) = #x-1`, or `= !trap` if it failed, with how in a comment. A rerun checks
+  each call's result against its line, labels included, and stops at the first that differs. If
+  you changed the guest on purpose, remove the `= result` (a line without one isn't checked),
+  or remove that line and the ones after it. A call that hadn't returned when the run stopped
+  has no `= result`; nor does a drop that worked, e.g. `> drop #x-1`. The lines after a call
+  answer the imports it made, in order.
 - `import(args) = value` answers one call: `value` is WAVE of the type the import returns, or
-  `!trap` to trap the guest. Without `(args)`, it answers the next call to the import, whatever its
-  arguments, which is only for arguments that differ from run to run; it still answers one call.
-- `//! import(args) = value` lines are the imports that needed no answer, e.g. `//! new imports/y(10) = #y-1`
-  or `//! imports/y.set-a(#borrow-y-1, 20)`, and the guest's drops of host instances, e.g.
-  `//! drop #y-2`, so that the file shows all the guest did with the host.
+  `!trap` to trap the guest. The arguments are required, and checked: the guest must make that
+  call there.
+- `new imports/y(10) = #y-1` answers the guest constructing a mock: the label the new mock takes.
+  It is required, in order, like any other answer; `--save` writes it, and the happy path picks a
+  fresh label past the end of the file.
+- `import(args)` with no `= …` is a call of an import that returns nothing, e.g.
+  `imports/y.set-a(#borrow-y-1, 20)`. It needs no answer, but it is a line like any other: the
+  guest must make that call there. Giving it a value is an error.
+- `drop #y-2` is the guest dropping a host instance; `> drop #x-1` is your drop. A rerun checks
+  the guest's drops in order too, so the file is everything the guest did with the host, and a
+  guest that drops something else, or earlier or later, stops there.
 - `= ?` is an answer still to give.
-- `import(args) = value  // javascript` and `// wasi` are answers recorded from the code that
-  gave them: your `--imports` JavaScript, or the WASI shim.
-  - A `// javascript` line answers like any other, so a replay needs no `--imports`, e.g. for a
-    file saved in the browser with imports implemented there. Given `--imports` for a package, a
-    replay skips its lines, and the JavaScript answers again.
-  - A `// wasi` line is the shim's answer to a call. A replay runs the shim, and gives the guest
-    the recorded answer in place of the shim's, so the run repeats exactly, e.g. the same random
-    seed. A value with handles, e.g. `ok(#mock-output-stream-9)`, is the shim's own object, which
-    is to get the id the line says. Edit a value, e.g. a clock reading, to see how the guest
-    reacts. A guest whose WASI calls change, e.g. writing other text, stops at the first line
-    that no longer matches, as for any other answer.
-  - Remove the marker to make a line an answer of your own.
-- `--save` writes each new mock as `#mock-<id>`, so that later uses of the id point back to where
-  it was created; a replay checks the mock gets that id.
-- All `//!` lines are written anew by each `--save`, as notes for the reader: those imports, the
-  header, and where instances came from that no other line shows. The run doesn't read them.
+- A line means the same whoever answers the call in the rerun: a mock, your `--imports`
+  JavaScript, or the WASI shim. Every call within the file is checked, whoever answers it, so
+  a file you write yourself needs lines for the shim's calls too; `--save` writes them.
+  - Without `--imports`, a line answers the call as a mock's, so a replay needs no
+    `--imports`, e.g. for a file saved in the browser with imports implemented there. With it,
+    the JavaScript answers, and the objects it returns take the labels its lines say, so the lines
+    after them still refer to them. Its calls must then be the file's, in order.
+  - With the shim, which is the default, the shim runs, and the guest gets the line's answer in
+    place of the shim's, so the run repeats exactly, e.g. the same random seed. A value with
+    handles, e.g. `ok(#output-stream-9)`, is the shim's own object, which takes the label the
+    line says. Edit a value, e.g. a clock reading, to see how the guest reacts. A guest whose
+    WASI calls change, e.g. writing other text, stops at the first line that no longer matches,
+    as for any other answer. Without the shim, the lines answer the mocks.
+- `--save` writes every label the run gave, in calls' results and in answers, and a replay reads
+  them all from the file, so later lines that use a label still refer to the same instance.
+  Labels are names: rename one everywhere, e.g. `#x-1` to `#first`, and the replay uses it.
+  Changing an answer's label changes theirs.
+- All `//!` lines are written anew by each `--save`, as notes for the reader: the header, and
+  where instances came from that no other line shows. The run doesn't read them; every other
+  line is checked.
   Your own `//` comments are kept.
+- `--trace run.jsonl` writes the run as a trace, in JSON Lines, one entry per line:
+  `ExportArgs`/`ExportRet` for a call and its result, `ImportArgs`/`ImportRet` for an import and
+  what it returned (`null` for nothing), and `ExportDrop`/`ImportDrop` for your drops and the
+  guest's. `--answers run.jsonl` replays it as the answers file of the same lines, checked the
+  same way; `--save` then writes that answers file. A trace has no comments, holes or defaults,
+  and doesn't say that a call trapped: its call has no return entry, which isn't checked.
 
 ## Options worth knowing
 
-- `--defaults careful` stops wherever an answer could return one of several instances, rather
-  than taking a mock; `--defaults none` stops at every mocked import that needs an answer. Both need every answer to
-  give its arguments. Use them when a run behaves oddly around resources.
+- `--defaults none` stops at every mocked import that needs an answer, past the file's last, in
+  place of the happy path. Use it when a run behaves oddly.
 - `--imports <pkg>=<file.js>` implements an imported package in JavaScript, e.g. a calculator's
   `docs:adder/add`, when answering by hand gets tedious. `component-ui template app.wasm <pkg>`
   prints a module to start from. Functions and methods are named in camelCase, e.g. `getA` for
@@ -207,16 +227,16 @@ settings): it is the same format, so continue it with `--answers` as your own.
   it as `default`. Values follow jco: records are objects with camelCase
   fields, variants `{ tag, val }`, options `null` or the value, `u64`/`s64` BigInts, `list<u8>` a
   `Uint8Array`; a function returning a `result` returns its `ok` value and throws its `err` value.
-  Their calls show in the run, and `--save` records their results, marked `// javascript`, so the
-  file replays without `--imports`. Where an argument is a mock, which your code
+  Their calls show in the run, and `--save` records their results, so the file replays without
+  `--imports`. Where an argument is a mock, which your code
   didn't make, your function isn't called: the call is mocked instead, and its line says
   `~ your JavaScript … wasn't called, as an argument is a mock`.
 - `--from <line>` prints the run from the answer on that line of the file.
 - WASI comes from the shim by default. Its calls show in the run, e.g.
   `wasi:cli/stdout@0.2.9.get-stdout()` and the `output-stream.write(…, b"…")` calls that follow, and
-  `--save` records their results, marked `// wasi`, which a replay gives the guest again.
+  `--save` records their results, which a replay gives the guest again.
 - `--no-wasi-shim` doesn't provide WASI from the shim: WASI imports are mocked like any other, and the
-  answers file answers them, `// wasi` lines included; past them, you answer each, e.g. `ok(4096)`
+  answers file answers them, the lines saved with the shim included; past them, you answer each, e.g. `ok(4096)`
   for a `check-write`. Use it to answer WASI yourself, e.g. to make a write fail. Give it to
   `inspect` and `template` too, to see and implement the WASI imports.
 

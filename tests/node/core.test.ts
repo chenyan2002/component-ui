@@ -7,9 +7,11 @@ import { CallLog } from '../../src/call-log';
 import { CallRecord } from '../../src/call-record';
 import { call, drop, ExportsContext } from '../../src/calls';
 import { ComponentInstance } from '../../src/component-instance';
-import { ownFunc } from '../../src/host-resources';
+import { ownFunc } from '../../src/import-observer';
 import { JSPI_SUPPORTED, LoadedComponent, loadComponent } from '../../src/loader';
 import { nodePlatform } from '../../src/platform-node';
+import { describeInstance, ResourceRegistry } from '../../src/resources';
+import * as WIT from '../../src/wit';
 
 // The core runs headless in Node: no DOM, the same WASI as the browser, and imports that wait
 // for an answer. Built and run by `npm run test:node`.
@@ -101,7 +103,7 @@ test('calls on resources are recorded with their resource and instance', async (
   const iface = s.component.interfaces.find((i) => i._name === 'exports')!;
   const x = iface.get_resources().find((r) => r.witName === 'x')!;
   await call(s.ctx, { type: 'constructor', iface, resource: x }, 'constructor', ownFunc(x._fields, 'constructor')!, [5]);
-  const [instance] = s.ctx.registry.uiOwned(x);
+  const [instance] = s.ctx.registry.bound(x, false);
   await call(s.ctx, { type: 'method', resource: x }, 'getA', x._fields.getA, [instance.obj]);
   drop(s.ctx, instance.id);
   assert.equal(instance.id, 'x-1');
@@ -121,4 +123,31 @@ test('calls on resources are recorded with their resource and instance', async (
     },
   ]);
   assert.deepEqual(lines(s.log), ['new exports/x(5) -> #x-1', 'exports/x.get-a(#borrow-x-1) -> 5', 'drop #x-1 -> dropped']);
+});
+
+test('the table\'s rows say who holds each instance, from Γ: a host object lent for a call, then the UI\'s again', () => {
+  const y = WIT.Resource('y', {}, 'test:host/types@0.1.0');
+  const rec = WIT.Rec();
+  rec.fill(y);
+  const registry = new ResourceRegistry([WIT.Interface('test:host/types@0.1.0', {}, { y: rec })]);
+  // A host object the UI made, e.g. a mock, which Γ doesn't bind until it crosses.
+  const obj = {};
+  const instance = registry.hold(y, obj, 'new mock');
+  assert.equal(instance.id, 'y-1');
+  assert.deepEqual(registry.holding(instance), { status: 'held', you: true, guest: 0, lent: undefined });
+  assert.equal(registry.typeName(y), 'test:host/types@0.1.0.y');
+  // Passed as a borrow, it is lent to the guest until the call returns.
+  registry.sent([[y, obj, true]], 'exports.f(#borrow-y-1)');
+  assert.deepEqual(registry.holding(instance), { status: 'lent', you: true, guest: 0, lent: 'exports.f(#borrow-y-1)' });
+  assert.equal(describeInstance(registry, instance), '#y-1 (from new mock; held by you; lent to the guest for exports.f(#borrow-y-1))');
+  assert.deepEqual(registry.counts(), { bound: 0, lent: 1, held: 0, moved: 0, dropped: 0 });
+  registry.endScope();
+  assert.equal(registry.holding(instance).status, 'held');
+  assert.deepEqual(instance.history, ['lent to exports.f(#borrow-y-1)']);
+  // Passed owned, it is the guest's: bound, until the guest gives it back.
+  registry.sent([[y, obj, false]], 'exports.g(#y-1)');
+  assert.deepEqual(registry.holding(instance), { status: 'bound', you: false, guest: 1, lent: undefined });
+  registry.moved([[y, obj]], 'moved into imports.h(#y-1)');
+  assert.equal(registry.holding(instance).status, 'moved');
+  assert.equal(instance.fate, 'moved into imports.h(#y-1)');
 });
