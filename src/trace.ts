@@ -13,11 +13,17 @@ import type { AnswerLine, CallLine, ScriptLine } from './answers';
 //   nothing. An import that trapped the guest has no `ImportRet`, as `wasi:cli/exit` has none.
 // - The UI's direct calls on the host don't cross into the guest and aren't written: a replay
 //   makes a mock in place of what they made, under its label.
+type FuncReturn = {
+  method: string | null;
+  ret: string | null;
+  time?: number | null;
+};
+
 export type FuncCall =
   | { ExportArgs: { method: string; args: string[] } }
-  | { ExportRet: { method: string | null; ret: string | null } }
+  | { ExportRet: FuncReturn }
   | { ImportArgs: { method: string | null; args: string[] } }
-  | { ImportRet: { method: string | null; ret: string | null } }
+  | { ImportRet: FuncReturn }
   | { ExportDrop: { handle: string } }
   | { ImportDrop: { handle: string } };
 
@@ -33,11 +39,14 @@ function isStrings(value: unknown): value is string[] {
 // Whether the body of each entry has the fields of its kind: a string, or null if optional.
 const text = (body: Record<string, unknown>, key: string, optional = false) =>
   typeof body[key] === 'string' || (optional && body[key] == null);
+const isReturn = (body: Record<string, unknown>) =>
+  text(body, 'method', true) && text(body, 'ret', true)
+  && (body.time == null || (typeof body.time === 'number' && Number.isInteger(body.time) && body.time >= 0));
 const VALID: Record<string, (body: Record<string, unknown>) => boolean> = {
   ExportArgs: (body) => text(body, 'method') && isStrings(body.args),
-  ExportRet: (body) => text(body, 'method', true) && text(body, 'ret', true),
+  ExportRet: isReturn,
   ImportArgs: (body) => text(body, 'method', true) && isStrings(body.args),
-  ImportRet: (body) => text(body, 'method', true) && text(body, 'ret', true),
+  ImportRet: isReturn,
   ExportDrop: (body) => text(body, 'handle'),
   ImportDrop: (body) => text(body, 'handle'),
 };
@@ -95,11 +104,14 @@ export function parseTrace(text: string, file: string): ScriptLine[] {
       method = m;
       lines.push(call);
     } else if ('ExportRet' in entry) {
-      const { method: m, ret } = entry.ExportRet;
+      const { method: m, ret, time } = entry.ExportRet;
       if (!call || (m != null && m !== method)) {
         throw fail(call ? `the return of ${m}, but the call is to ${method}` : 'a return without a call');
       }
       call.result = ret ?? '()';
+      if (time != null) {
+        call.durationNs = time;
+      }
       call = undefined;
     } else if ('ExportDrop' in entry) {
       call = undefined;
@@ -113,7 +125,7 @@ export function parseTrace(text: string, file: string): ScriptLine[] {
       answer = { kind: 'answer', source, comments: [], callee: m, args: args.join(', '), hole: false, none: false };
       lines.push(answer);
     } else if ('ImportRet' in entry) {
-      const { method: m, ret } = entry.ImportRet;
+      const { method: m, ret, time } = entry.ImportRet;
       if (!answer || (m != null && m !== answer.callee)) {
         throw fail(answer ? `the return of ${m}, but the call is to ${answer.callee}` : 'a return without a call');
       }
@@ -121,6 +133,9 @@ export function parseTrace(text: string, file: string): ScriptLine[] {
         answer.none = true;
       } else {
         answer.value = ret;
+      }
+      if (time != null) {
+        answer.durationNs = time;
       }
       answer = undefined;
     } else {

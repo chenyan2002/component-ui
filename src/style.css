@@ -621,6 +621,93 @@ trace-pane {
   font-size: var(--wa-font-size-xs);
   color: var(--wa-color-text-quiet);
 }
+.log-duration {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--wa-space-2xs);
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.log-timing-track {
+  align-self: center;
+  inline-size: 3rem;
+  block-size: 4px;
+  overflow: hidden;
+  border-radius: var(--wa-border-radius-s);
+  background: var(--wa-color-neutral-fill-normal);
+}
+.log-timing-track > span {
+  display: block;
+  block-size: 100%;
+  background: var(--wa-color-brand-fill-loud);
+}
+.log-timing-track + span {
+  flex: none;
+  inline-size: 10ch;
+  text-align: end;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.log-timing-toggle {
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--wa-border-radius-s);
+  background: transparent;
+  cursor: pointer;
+}
+.log-timing-toggle:hover,
+.log-timing-toggle:focus-visible {
+  text-decoration: underline;
+}
+.log-timing-toggle wa-icon {
+  font-size: 0.9em;
+}
+.log-import-timing {
+  display: grid;
+  gap: var(--wa-space-xs);
+  margin-block: var(--wa-space-xs);
+  padding: var(--wa-space-xs) var(--wa-space-s);
+  border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  border-radius: var(--wa-border-radius-m);
+  background: var(--wa-color-surface-lowered);
+  font-family: var(--wa-font-family-body);
+  font-size: var(--wa-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+.log-timing-summary {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--wa-space-xs);
+  color: var(--wa-color-text-quiet);
+}
+.log-timing-table {
+  width: 100%;
+  margin-block-end: 0;
+  border-collapse: collapse;
+}
+.log-timing-table :is(th, td) {
+  padding: var(--wa-space-2xs) 0 var(--wa-space-2xs) var(--wa-space-xs);
+  border-bottom: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  text-align: end;
+  white-space: nowrap;
+}
+.log-timing-table :is(th, td):first-child {
+  padding-inline-start: 0;
+}
+.log-timing-table th:nth-child(2),
+.log-timing-table tfoot th {
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.log-timing-table tbody th {
+  font-weight: normal;
+}
+.log-timing-table tfoot {
+  color: var(--wa-color-text-quiet);
+}
 /* The choices of how the console answers imports, with what each does. */
 .console-defaults-description {
   font-size: var(--wa-font-size-s);
@@ -632,28 +719,8 @@ trace-pane {
   display: block;
   margin-bottom: var(--wa-space-l);
 }
-/* An answer the happy path gave, at the end of its line. */
-.log-trace-mark {
-  all: unset;
-  margin-left: var(--wa-space-xs);
-  font-family: var(--wa-font-family-code);
-  font-size: var(--wa-font-size-xs);
-  color: var(--wa-color-brand-on-quiet);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.log-trace-mark:hover,
-.log-trace-mark:focus-visible {
-  text-decoration: underline;
-}
-/* The menu of changes to an entry shows where the pointer is, and while it is open. */
 .log-menu {
   position: relative;
-  visibility: hidden;
-}
-.log-call:hover > .log-menu,
-.log-menu.open {
-  visibility: visible;
 }
 .log-menu-trigger {
   all: unset;
@@ -738,7 +805,7 @@ trace-pane {
   flex: 0 1 auto;
 }
 .log-import-output {
-  flex-shrink: 0;
+  min-inline-size: 0;
   max-width: 50%;
   overflow-wrap: anywhere;
   color: var(--wa-color-text-quiet);

@@ -67,14 +67,19 @@ interface LineBase {
   comment?: string;
 }
 
-export interface CallLine extends LineBase {
+interface TimedLine extends LineBase {
+  // The duration from the original proxy-component recording, in nanoseconds.
+  durationNs?: number;
+}
+
+export interface CallLine extends TimedLine {
   kind: 'call';
   call: string;
   // The result the call is to have, in WAVE or `!trap`, if the line gives it.
   result?: string;
 }
 
-export interface AnswerLine extends LineBase {
+export interface AnswerLine extends TimedLine {
   kind: 'answer';
   callee: string;
   // The arguments, as written.
@@ -119,6 +124,20 @@ function ownComment(comment: string | undefined, kind: keyof typeof REWRITTEN): 
   return own === '' ? undefined : own;
 }
 
+// Keep the recorded duration when JSON Lines are converted to editable answers.
+function timedComment(durationNs: number | undefined): string | undefined {
+  return durationNs === undefined ? undefined : `recorded duration: ${durationNs} ns`;
+}
+
+function readTimedComment(comment: string | undefined, kind: keyof typeof REWRITTEN) {
+  const match = /^recorded duration: (\d+) ns(?:; |$)/.exec(comment ?? '');
+  const durationNs = match ? Number(match[1]) : undefined;
+  if (match && Number.isInteger(durationNs)) {
+    return { durationNs, comment: ownComment(comment?.slice(match[0].length), kind) };
+  }
+  return { comment: ownComment(comment, kind) };
+}
+
 // The index just past the parenthesis that closes the one at `open`, skipping literals.
 function closing(text: string, open: number): number {
   let depth = 0;
@@ -160,9 +179,9 @@ export function parseAnswer(line: string, source: string, comments: string[] = [
   }
   const args = code.slice(open + 1, close - 1);
   const rest = code.slice(close).trimStart();
-  const own = ownComment(comment, 'answer');
+  const notes = readTimedComment(comment, 'answer');
   if (rest === '') {
-    return { kind: 'answer', source, comments, comment: own, callee, args, hole: false, none: true };
+    return { kind: 'answer', source, comments, ...notes, callee, args, hole: false, none: true };
   }
   if (!rest.startsWith('=')) {
     throw fail('Expected `import(args) = value`, or `import(args)` for a call that returns nothing');
@@ -172,7 +191,7 @@ export function parseAnswer(line: string, source: string, comments: string[] = [
     throw fail('Expected a value after =');
   }
   return {
-    kind: 'answer', source, comments, comment: own, callee, args,
+    kind: 'answer', source, comments, ...notes, callee, args,
     value: value === TRAP || value === HOLE ? undefined : value, hole: value === HOLE, none: false,
   };
 }
@@ -204,7 +223,7 @@ function parseCall(line: string, source: string, comments: string[]): CallLine {
   if (result === '') {
     throw fail('Expected a result after =');
   }
-  return { kind: 'call', source, comments, comment: ownComment(comment, 'call'), call, result };
+  return { kind: 'call', source, comments, ...readTimedComment(comment, 'call'), call, result };
 }
 
 // Parses an answers file, numbering its lines, e.g. `answers.txt:3`.
@@ -462,6 +481,7 @@ function unmet(line: ScriptLine): string {
 function answerOf(line: AnswerLine): Answer {
   return {
     source: line.source, value: line.value, hole: line.hole, none: line.none, comments: line.comments, comment: line.comment,
+    durationNs: line.durationNs,
   };
 }
 
@@ -494,6 +514,7 @@ export interface ScriptText {
   text: string;
   hole?: boolean;
   entry?: CallEntry | ImportEntry;
+  durationNs?: number;
 }
 
 // The lines of an answers file that reproduces the run of a log: its calls; each import the guest
@@ -524,7 +545,12 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
   ];
   const writeCall = (call: CallEntry & { record: CallRecord }, script?: CallLine) => {
     lines.push(...(script?.comments ?? []).map((text) => ({ text, entry: call })));
-    lines.push({ text: callText(call.label, callResult(call) ?? (call.status === 'pending' ? script?.result : undefined), [script?.comment, call.failed ? `! ${call.output}` : undefined]), entry: call });
+    const time = script?.durationNs;
+    const notes = [timedComment(time), script?.comment, call.failed ? `! ${call.output}` : undefined];
+    lines.push({
+      text: callText(call.label, callResult(call) ?? (call.status === 'pending' ? script?.result : undefined), notes),
+      entry: call, durationNs: time,
+    });
     const { record } = call;
     if (record.kind === 'host') {
       return;
@@ -537,7 +563,7 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
     trace.push({ ExportArgs: { method: record.callee, args: record.args } });
     const result = callResult(call);
     if (result !== undefined && result !== TRAP) {
-      ret = { ExportRet: { method: record.callee, ret: result === '()' ? null : result } };
+      ret = { ExportRet: { method: record.callee, ret: result === '()' ? null : result, time } };
     }
   };
   const writeImport = (entry: ImportEntry) => {
@@ -567,12 +593,13 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
     // A call of a function without a result returned nothing, and is written without `= …`.
     const value = entry.answered?.trapped ? TRAP : answeredValue(entry) || undefined;
     // The happy path's answer is marked as such.
-    const comment = [answer?.source === 'default' ? 'default' : answer?.comment, entry.note].filter(Boolean).join('; ');
+    const time = answer?.durationNs;
+    const comment = [timedComment(time), answer?.source === 'default' ? 'default' : answer?.comment, entry.note].filter(Boolean).join('; ');
     lines.push({ text: answerText(record.label, value, comment), entry });
     if (traced) {
       trace.push({ ImportArgs: { method: record.callee, args: record.args } });
       if (value !== TRAP) {
-        trace.push({ ImportRet: { method: record.callee, ret: value ?? null } });
+        trace.push({ ImportRet: { method: record.callee, ret: value ?? null, time } });
       }
     }
   };
@@ -614,13 +641,14 @@ export function scriptLinesText(lines: ScriptLine[]): ScriptText[] {
   return lines.flatMap((line): ScriptText[] => {
     const comments = line.comments.map((text) => ({ text }));
     if (line.kind === 'call') {
-      return [...comments, { text: callText(line.call, line.result, [line.comment]) }];
+      return [...comments, { text: callText(line.call, line.result, [timedComment(line.durationNs), line.comment]) }];
     }
     if (line.kind === 'drop') {
       return [...comments, { text: answerText(`drop #${line.label}`, undefined, line.comment) }];
     }
     const value = line.none ? undefined : line.hole ? HOLE : line.value ?? TRAP;
-    return [...comments, { text: answerText(`${line.callee}(${line.args})`, value, line.comment), hole: line.hole }];
+    const comment = [timedComment(line.durationNs), line.comment].filter(Boolean).join('; ');
+    return [...comments, { text: answerText(`${line.callee}(${line.args})`, value, comment), hole: line.hole }];
   });
 }
 

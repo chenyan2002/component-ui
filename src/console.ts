@@ -37,8 +37,95 @@ function storedDefaults(): DefaultsLevel {
 // `detail` is the edit, and shows a line on `show-line`, whose `detail` is its number.
 export interface ConsoleTrace {
   line(entry: CallEntry | ImportEntry): number | undefined;
+  durationNs(entry: CallEntry): number | undefined;
   type(entry: ImportEntry): WIT.Type | undefined;
   editable: boolean;
+}
+
+const durationNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 2, useGrouping: false });
+const IMPORT_TIMING_LIMIT = 20;
+
+function formatRecordedDuration(ns: number): string {
+  return ns >= 1_000_000
+    ? `${durationNumber.format(ns / 1_000_000)} ms`
+    : `${durationNumber.format(ns / 1_000)} µs`;
+}
+
+function importDuration(entry: ImportEntry): number | undefined {
+  return entry.answered?.trapped ? undefined : entry.answered?.by?.durationNs;
+}
+
+function renderRecordedDuration(ns: number, exportNs?: number) {
+  const share = exportNs ? 100 * (ns / exportNs) : undefined;
+  return html`<span class="log-meta log-duration" title="Recorded duration">
+    ${share === undefined ? nothing : html`<span class="log-timing-track" role="img"
+      aria-label=${`${durationNumber.format(share)}% of export duration`}
+      title=${`${durationNumber.format(share)}% of export duration`}>
+      <span style=${`inline-size: ${Math.min(share, 100)}%`}></span>
+    </span>`}
+    <span>${formatRecordedDuration(ns)}</span>
+  </span>`;
+}
+
+function renderImportTiming(imports: ImportEntry[], exportNs: number) {
+  const methods = new Map<string, { calls: number; timed: number; total: number; slowest: number }>();
+  let total = 0;
+  for (const entry of imports) {
+    const name = entry.record.callee;
+    const method = methods.get(name) ?? { calls: 0, timed: 0, total: 0, slowest: 0 };
+    methods.set(name, method);
+    method.calls++;
+    const duration = importDuration(entry);
+    if (duration !== undefined) {
+      method.timed++;
+      method.total += duration;
+      method.slowest = Math.max(method.slowest, duration);
+      total += duration;
+    }
+  }
+  const ranked = [...methods].filter(([, method]) => method.timed > 0).sort((a, b) => b[1].total - a[1].total);
+  const top = ranked.slice(0, IMPORT_TIMING_LIMIT);
+  const remaining = ranked.slice(IMPORT_TIMING_LIMIT).reduce((summary, [, method]) => ({
+    calls: summary.calls + method.calls,
+    timed: summary.timed + method.timed,
+    total: summary.total + method.total,
+    slowest: Math.max(summary.slowest, method.slowest),
+  }), { calls: 0, timed: 0, total: 0, slowest: 0 });
+  const outsideNs = exportNs - total;
+  const timedCalls = ({ timed, calls }: { timed: number; calls: number }) => timed === calls ? timed : `${timed} of ${calls}`;
+  const share = (ns: number) => exportNs > 0 ? `${durationNumber.format(100 * (ns / exportNs))}%` : '—';
+  return html`<section class="log-import-timing" aria-label="Import timing breakdown">
+    <table class="log-timing-table" aria-label="Recorded time by import">
+      <thead><tr>
+        <th scope="col">#</th><th scope="col">Import</th><th scope="col">Timed calls</th>
+        <th scope="col">Total</th><th scope="col">% of export</th><th scope="col">Slowest</th>
+      </tr></thead>
+      <tbody>${top.map(([name, method], index) => html`<tr>
+        <td>${index + 1}</td>
+        <th scope="row"><code>${name}</code></th>
+        <td>${timedCalls(method)}</td>
+        <td>${formatRecordedDuration(method.total)}</td>
+        <td>${share(method.total)}</td>
+        <td>${formatRecordedDuration(method.slowest)}</td>
+      </tr>`)}</tbody>
+      <tfoot>
+        ${remaining.calls === 0 ? nothing : html`<tr>
+          <th scope="row" colspan="2">Remaining imports</th>
+          <td>${timedCalls(remaining)}</td>
+          <td>${formatRecordedDuration(remaining.total)}</td>
+          <td>${share(remaining.total)}</td>
+          <td>${formatRecordedDuration(remaining.slowest)}</td>
+        </tr>`}
+        ${outsideNs < 0 ? nothing : html`<tr>
+          <th scope="row" colspan="3">Guest work and recording overhead</th>
+          <td>${formatRecordedDuration(outsideNs)}</td>
+          <td>${share(outsideNs)}</td>
+          <td></td>
+        </tr>`}
+      </tfoot>
+    </table>
+    ${outsideNs < 0 ? html`<div class="log-timing-summary">Timed imports exceed the recorded export duration.</div>` : nothing}
+  </section>`;
 }
 
 // Marks an import that the happy path answered, or the host's own code, e.g. the user's
@@ -81,8 +168,9 @@ export class ConsolePanel extends LitElement {
   // Whether the trace pane is open; the app owns it, and toggles it on the `toggle-trace` event.
   @property({ type: Boolean }) accessor traceOpen = false;
   @property({ attribute: false }) accessor trace: ConsoleTrace | undefined = undefined;
-  // The entry whose menu of changes is open.
-  @state() accessor menuFor: ImportEntry | undefined = undefined;
+  // The entry whose trace menu is open.
+  @state() accessor menuFor: CallEntry | ImportEntry | undefined = undefined;
+  @state() private accessor timingFor: CallEntry | undefined = undefined;
   // Whether the console keeps its end in view as it grows: until the user scrolls up, and again
   // once they scroll back down or a new entry is added.
   private follow = true;
@@ -99,9 +187,9 @@ export class ConsolePanel extends LitElement {
     return this;
   }
 
-  // A click elsewhere, or Escape, closes the menu of changes.
+  // A click elsewhere, or Escape, closes the trace menu.
   private readonly closeMenu = (e: Event) => {
-    if (this.menuFor && (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest?.('.log-menu.open'))) {
+    if (this.menuFor && (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest?.('.log-menu'))) {
       this.menuFor = undefined;
     }
   };
@@ -237,15 +325,16 @@ export class ConsolePanel extends LitElement {
 
   // An import the UI called directly, e.g. a host resource's static, is the call it is under, so
   // only its prompt and detail show there.
-  private renderImport(entry: ImportEntry, same = false) {
+  private renderImport(entry: ImportEntry, same = false, exportNs?: number) {
+    const duration = importDuration(entry);
     return html`<div class="log-import ${entry.status}">
       ${same ? nothing : html`<div class="log-call">
         <span class="log-prompt">↳</span>
         <code>${entry.record.label}</code>
         ${!entry.output ? nothing : html`<span class="log-import-output">= <code>${entry.output}</code></span>`}
         ${renderDefault(entry)}
-        ${this.renderMark(entry)}
         ${this.renderMenu(entry)}
+        ${duration === undefined ? nothing : renderRecordedDuration(duration, exportNs)}
       </div>`}
       ${same ? nothing : renderFrames(entry.frames)}
 
@@ -286,37 +375,33 @@ export class ConsolePanel extends LitElement {
     this.requestUpdate();
   }
 
-  // Where an entry that came from the trace is in it, e.g. `// trace:12`, which shows the line.
-  private renderMark(entry: CallEntry | ImportEntry) {
+  private renderMenu(entry: CallEntry | ImportEntry) {
     const line = this.trace?.line(entry);
-    return line === undefined ? nothing : html`<button class="log-trace-mark" title="Show this line in the trace"
-      @click=${() => this.dispatchEvent(new CustomEvent('show-line', { detail: line, bubbles: true }))}>// trace:${line}</button>`;
-  }
-
-  // The menu of an import whose answer can be asked again, which the trace runs again to. The host's
-  // own code answers again in a replay, e.g. the user's JavaScript or the shim, and the guest can't
-  // wait in a constructor, so theirs can't.
-  private renderMenu(entry: ImportEntry) {
-    const { record } = entry;
-    const host = entry.answered?.by?.host;
-    if (!this.trace?.editable || entry.status === 'pending' || record.callKind === 'drop' || record.callKind === 'constructor'
-      || host !== undefined || this.trace.type(entry) === undefined) {
+    // The replay can ask for a mock's result again if the guest can wait for it.
+    const canChange = entry.kind === 'import' && this.trace?.editable && entry.status !== 'pending'
+      && entry.record.callKind !== 'drop' && entry.record.callKind !== 'constructor'
+      && entry.answered?.by?.host === undefined && this.trace.type(entry) !== undefined;
+    if (line === undefined && !canChange) {
       return nothing;
     }
     const open = this.menuFor === entry;
-    return html`<span class=${open ? 'log-menu open' : 'log-menu'}>
-      <button class="log-menu-trigger" title="Change this in the trace" aria-haspopup="menu" aria-expanded=${open}
-        @click=${() => (this.menuFor = open ? undefined : entry)}><wa-icon name="ellipsis" label="Change"></wa-icon></button>
+    return html`<div class=${open ? 'log-menu open' : 'log-menu'}>
+      <button class="log-menu-trigger" title="Trace actions" aria-label="Trace actions" aria-haspopup="menu" aria-expanded=${open}
+        @click=${() => (this.menuFor = open ? undefined : entry)}><wa-icon name="ellipsis"></wa-icon></button>
       ${!open ? nothing : html`<div class="log-menu-list" role="menu">
-        <button role="menuitem" class="log-menu-item"
+        ${line === undefined ? nothing : html`<button role="menuitem" class="log-menu-item" @click=${() => {
+          this.menuFor = undefined;
+          this.dispatchEvent(new CustomEvent('show-line', { detail: line, bubbles: true }));
+        }}>Show trace line ${line}</button>`}
+        ${!canChange ? nothing : html`<button role="menuitem" class="log-menu-item"
           title="Run the trace again up to here, and answer this again, keeping the lines after it while the guest's calls match them"
           @click=${() => {
             this.menuFor = undefined;
             // The replay waits here, with the import's form, which starts from the old answer.
             this.dispatchEvent(new CustomEvent<TraceEdit>('edit-trace', { detail: { entry, value: '?' }, bubbles: true }));
-          }}>Change answer</button>
+          }}>Change answer</button>`}
       </div>`}
-    </span>`;
+    </div>`;
   }
 
   private renderEntry(entry: LogItem) {
@@ -334,16 +419,34 @@ export class ConsolePanel extends LitElement {
     // effect of one. Only its prompt and detail show; the call itself is already shown.
     const isCall = (i: ImportEntry) => isOwnCall(entry, i);
     const imports = entry.imports.filter((i) => !isCall(i) || i.prompt || i.detail !== undefined);
-    const meta = waiting ? 'waiting for an import' : entry.elapsed === undefined ? entry.time : `${entry.time} · ${entry.elapsed} ms`;
+    const duration = entry.elapsed === undefined || entry.failed ? undefined : this.trace?.durationNs(entry);
+    const exportNs = entry.record?.kind === 'export' ? duration : undefined;
+    const timingImports = exportNs === undefined ? [] : imports.filter((i) => i.record.callKind !== 'drop');
+    const timingOpen = this.timingFor === entry;
+    const elapsed = entry.elapsed === undefined ? undefined : `${entry.elapsed} ms`;
+    const meta = entry.record?.kind === 'export' ? elapsed
+      : elapsed === undefined ? entry.time : `${entry.time} · ${elapsed}`;
     return html`<div class="log-entry ${entry.status}">
       <div class="log-call">
         <span class="log-prompt">›</span>
         <code>${entry.label}</code>
-        ${this.renderMark(entry)}
-        <span class=${waiting ? 'log-meta waiting' : 'log-meta'}>${meta}</span>
+        ${this.renderMenu(entry)}
+        ${waiting ? html`<span class="log-meta waiting">waiting for an import</span>`
+          : exportNs !== undefined && timingImports.length > 0 ? html`
+              <button class="log-meta log-duration log-timing-toggle" type="button" aria-expanded=${timingOpen}
+                aria-label=${`${formatRecordedDuration(exportNs)}. Import timing breakdown`} title="Recorded duration"
+                @click=${() => {
+                  this.follow = false;
+                  this.timingFor = timingOpen ? undefined : entry;
+                }}>
+                <wa-icon name=${timingOpen ? 'chevron-down' : 'chevron-right'}></wa-icon>${formatRecordedDuration(exportNs)}
+              </button>`
+          : duration !== undefined ? renderRecordedDuration(duration)
+          : meta === undefined ? nothing : html`<span class="log-meta">${meta}</span>`}
       </div>
+      ${timingOpen && exportNs !== undefined && timingImports.length > 0 ? renderImportTiming(timingImports, exportNs) : nothing}
       ${imports.length > 0
-        ? html`<div class="log-imports">${imports.map((i) => this.renderImport(i, isCall(i)))}</div>`
+        ? html`<div class="log-imports">${imports.map((i) => this.renderImport(i, isCall(i), exportNs))}</div>`
         : nothing}
       ${!entry.output
         ? nothing

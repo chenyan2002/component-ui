@@ -491,6 +491,11 @@ export class ComponentApp extends LitElement {
   private consoleTrace(s: Session): ConsoleTrace {
     return {
       line: (entry) => this.trace(s).marks.get(entry),
+      durationNs: (entry) => {
+        const { lines, marks } = this.trace(s);
+        const line = marks.get(entry);
+        return line === undefined ? undefined : lines[line - 1].durationNs;
+      },
       type: (entry) => s.driver?.importType(entry.record.callee),
       editable: !this.traceEdited && s.status === 'ready',
     };
@@ -517,7 +522,9 @@ export class ComponentApp extends LitElement {
 
   // The run as proxy-component's JSON Lines, as the CLI's --trace writes it.
   private jsonLines(): string {
-    return this.consolePanel ? jsonLines(scriptOf(this.consolePanel.log, { header: [] }).trace) : '';
+    return this.consolePanel
+      ? jsonLines(scriptOf(this.consolePanel.log, { header: [], callLines: this.session?.callLines }).trace)
+      : '';
   }
 
   // The run's trace, which a new instance replays, e.g. with other JavaScript.

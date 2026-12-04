@@ -27,6 +27,7 @@ export interface Answer {
   // What the answers file wrote along with it: the comments before it and after it.
   comments?: string[];
   comment?: string;
+  durationNs?: number;
 }
 
 // An answer or a call's result that traps, or failed, as answers files write it.
