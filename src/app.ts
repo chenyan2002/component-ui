@@ -29,6 +29,7 @@ const EXAMPLES: Array<[file: string, label: string]> = [
   ['resource.wasm', 'Resource'],
   ['wasi-http.wasm', 'WASI HTTP'],
   ['printer.wasm', 'Printer'],
+  ['fastly.wasm', 'Fastly demo app'],
 ];
 
 // Example implementations of the imports of the bundled examples, to start editing from.
