@@ -1,0 +1,389 @@
+//! Record actual ABI observations. Replay drives the same hooks and checks
+//! the resulting typed events against the source cursor before accepting them.
+use crate::api::{self, CopyStatus, GuestSession, HookSite, Times};
+use crate::{document, pairs::Pairs};
+use abi_proxy::{Context, Error, LocalGamma, Op, Record, Runtime, Site, Writer};
+use gamma::{EndKind, Gamma, Kind, Location, Slot};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use trace::{CopyResult, Cursor, Event, HostDone, HostRead, HostWrite, Line, Side, WaitableEvent};
+
+fn gamma_err(e: gamma::Error) -> Error {
+    Error(e.to_string())
+}
+
+// Endpoint labels cross the WIT boundary in the same form as WAVE values.
+fn end_name(label: &str) -> Result<&str, Error> {
+    label
+        .strip_prefix('#')
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| Error(format!("expected an endpoint label, got {label:?}")))
+}
+
+struct Observations {
+    pairs: Option<Pairs>,
+    expected: Option<Cursor>,
+    answers: HashMap<String, VecDeque<Option<String>>>,
+    jsonl: String,
+    mismatch: Option<String>,
+}
+
+impl Writer for Observations {
+    fn write(&mut self, mut line: Line) {
+        if self.mismatch.is_some() {
+            return;
+        }
+        if let Some(pairs) = &self.pairs
+            && let Err(error) = pairs.resolve(&mut line)
+        {
+            self.mismatch.get_or_insert(error);
+            return;
+        }
+        if let Some(cursor) = &mut self.expected
+            && let Err(error) = cursor.push(&line)
+        {
+            self.mismatch = Some(error);
+            return;
+        }
+        self.jsonl.push_str(&trace::json(&line));
+        self.jsonl.push('\n');
+    }
+}
+
+type Recorder = Runtime<LocalGamma, Record<Observations>>;
+struct State {
+    rt: Recorder,
+    failure: Option<String>,
+    finished: bool,
+}
+
+pub struct Session(RefCell<State>);
+
+impl Session {
+    fn create(
+        sites: Vec<HookSite>,
+        use_pairs: bool,
+        lines: Option<Vec<Line>>,
+    ) -> Result<api::Session, String> {
+        let sites = sites
+            .into_iter()
+            .enumerate()
+            .map(|(i, site)| {
+                let op = Op::of(&site.op);
+                if let Op::Other(name) = &op {
+                    return Err(format!(
+                        "unsupported hook {name} at site {i} (offset {})",
+                        site.offset
+                    ));
+                }
+                Ok(Site {
+                    op,
+                    instance: site.instance,
+                    functions: site.functions,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+
+        // A reply can be immediately returned or delivered later. Only peek
+        // at values here. The caller decides when to supply each one.
+        let mut answers: HashMap<_, VecDeque<_>> = HashMap::new();
+        let expected = lines.map(|lines| {
+            for line in &lines {
+                match &line.event {
+                    Event::Ret(ret) => answers
+                        .entry(ret.subtask.clone())
+                        .or_default()
+                        .push_back(ret.ret.clone()),
+                    event => {
+                        if let Some(ready) = event.ready()
+                            && let WaitableEvent::Subtask(result) = &ready.event
+                        {
+                            answers
+                                .entry(ready.source.clone())
+                                .or_default()
+                                .push_back(result.ret.clone());
+                        }
+                    }
+                }
+            }
+            Cursor::new(lines)
+        });
+        let writer = Observations {
+            pairs: use_pairs.then(Pairs::default),
+            expected,
+            answers,
+            jsonl: String::new(),
+            mismatch: None,
+        };
+        let rt = Runtime::new(sites, LocalGamma(Gamma::new()), Record::new(writer));
+        Ok(api::Session::new(Self(RefCell::new(State {
+            rt,
+            failure: None,
+            finished: false,
+        }))))
+    }
+
+    // Hooks can mutate the upstream runtime before reporting an error. Keep
+    // the first failure and the accepted prefix until the resource is dropped.
+    fn hook<T>(&self, op: impl FnOnce(&mut Recorder) -> Result<T, Error>) -> Result<T, String> {
+        let mut state = self.0.borrow_mut();
+        if state.finished {
+            return Err("session finished".into());
+        }
+        if let Some(e) = &state.failure {
+            return Err(e.clone());
+        }
+        let result = op(&mut state.rt).map_err(|e| e.0);
+        let writer = state.rt.mode_mut().trace_mut();
+        let result = match writer.mismatch.take() {
+            Some(e) => Err(e),
+            None => result,
+        };
+        if let Err(e) = &result {
+            state.failure = Some(e.clone());
+        }
+        result
+    }
+}
+
+impl GuestSession for Session {
+    fn record_run(sites: Vec<HookSite>, use_pairs: bool) -> Result<api::Session, String> {
+        Self::create(sites, use_pairs, None)
+    }
+
+    fn replay(sites: Vec<HookSite>, use_pairs: bool, text: String) -> Result<api::Session, String> {
+        Self::create(sites, use_pairs, Some(document::strict(&text)?))
+    }
+
+    fn open_export(&self) -> Result<String, String> {
+        self.hook(|rt| rt.open_export())
+    }
+
+    fn start_export(&self, task: String, method: String, args: Vec<String>) -> Result<(), String> {
+        self.hook(|rt| rt.export(&task, method, args))
+    }
+
+    fn export_ret(
+        &self,
+        task: String,
+        value: Option<String>,
+        handed: Vec<String>,
+    ) -> Result<(), String> {
+        self.hook(|rt| {
+            let mut seen = HashSet::new();
+            for label in &handed {
+                if !seen.insert(label) {
+                    return Err(Error(format!("repeated object {label}")));
+                }
+                rt.handed(end_name(label)?);
+            }
+            rt.export_ret(&task, value)
+        })
+    }
+
+    fn before(&self, site: u32, thread: u32, a: u32, b: u32, c: u32) -> Result<(), String> {
+        self.hook(|rt| rt.before(site, thread, a, b, c))
+    }
+
+    fn after(
+        &self,
+        site: u32,
+        thread: u32,
+        a: u32,
+        b: u32,
+        c: u32,
+        value: u64,
+    ) -> Result<(), String> {
+        self.hook(|rt| rt.after(site, thread, a, b, c, value))
+    }
+
+    fn event(
+        &self,
+        site: u32,
+        thread: u32,
+        set: u32,
+        code: u32,
+        payload: Vec<(u32, u32)>,
+    ) -> Result<(), String> {
+        self.hook(|rt| {
+            let words = match (code, payload.as_slice()) {
+                (0, _) => (0, 0),
+                (_, [pair]) => *pair,
+                _ => return Err(Error("expected one event payload".into())),
+            };
+            rt.event(site, thread, set, code, words)
+        })
+    }
+
+    fn call(&self, method: String, args: Vec<String>) -> Result<(String, Option<String>), String> {
+        self.hook(|rt| {
+            let id = rt.call(method, args)?;
+            let writer = rt.mode_mut().trace_mut();
+            let answer = writer
+                .answers
+                .get_mut(&format!("#{id}"))
+                .and_then(VecDeque::pop_front)
+                .flatten();
+            Ok((id, answer))
+        })
+    }
+
+    fn ret(
+        &self,
+        subtask: String,
+        value: Option<String>,
+        timing: Option<Times>,
+    ) -> Result<(), String> {
+        self.hook(|rt| {
+            rt.ret(
+                &subtask,
+                value,
+                timing.map(|t| abi_proxy::Times {
+                    called_at: t.called_at,
+                    returned_at: t.returned_at,
+                }),
+            )
+        })
+    }
+
+    // Name host endpoints before their JS values are lowered. Replay binds
+    // each name explicitly, even if another import settles first.
+    fn host_label(&self, stream: bool, recorded: Option<String>) -> Result<String, String> {
+        self.hook(|rt| {
+            let kind = if stream { Kind::Stream } else { Kind::Future };
+            let label = rt
+                .ctx_mut()
+                .0
+                .open(kind, recorded.as_deref().map(end_name).transpose()?, None)
+                .map_err(gamma_err)?;
+            Ok(format!("#{label}"))
+        })
+    }
+
+    fn next_host(&self, label: String) -> Result<Option<String>, String> {
+        self.hook(|rt| {
+            Ok(rt
+                .mode_mut()
+                .trace_mut()
+                .expected
+                .as_ref()
+                .and_then(|cursor| cursor.next_of(&Side::Host(label)))
+                .map(trace::json))
+        })
+    }
+
+    fn host_read(&self, label: String, capacity: u32) -> Result<(), String> {
+        self.hook(|rt| {
+            rt.host_copy(label, Event::HostRead(HostRead { capacity }));
+            Ok(())
+        })
+    }
+
+    fn host_write(&self, label: String, items: String) -> Result<(), String> {
+        self.hook(|rt| {
+            rt.host_copy(label, Event::HostWrite(HostWrite { items }));
+            Ok(())
+        })
+    }
+
+    fn host_done(
+        &self,
+        label: String,
+        count: u32,
+        items: Option<String>,
+        status: CopyStatus,
+    ) -> Result<(), String> {
+        self.hook(|rt| {
+            let result = match status {
+                CopyStatus::Completed => CopyResult::Completed,
+                CopyStatus::Dropped => CopyResult::Dropped,
+                CopyStatus::Cancelled => CopyResult::Cancelled,
+            };
+            rt.host_copy(
+                label,
+                Event::HostDone(HostDone {
+                    count,
+                    items,
+                    result,
+                }),
+            );
+            Ok(())
+        })
+    }
+
+    fn host_drop(&self, label: String) -> Result<(), String> {
+        self.hook(|rt| {
+            rt.host_copy(label, Event::HostDrop(None));
+            Ok(())
+        })
+    }
+
+    fn open_pair(&self, id: u64, stream: bool, label: Option<String>) -> Result<(), String> {
+        self.hook(|rt| {
+            let kind = if stream { Kind::Stream } else { Kind::Future };
+            let label = if let Some(label) = label {
+                let name = end_name(&label)?;
+                rt.ctx_mut()
+                    .0
+                    .attach_end(name, &kind, EndKind::Readable)
+                    .map_err(gamma_err)?;
+                name.to_owned()
+            } else {
+                rt.ctx_mut().0.open(kind, None, None).map_err(gamma_err)?
+            };
+            rt.mode_mut()
+                .trace_mut()
+                .pairs
+                .as_mut()
+                .ok_or_else(|| Error("pair tracking disabled".into()))?
+                .bind(id, label)
+                .map_err(Error)
+        })
+    }
+
+    fn source_of(&self, instance: u32, handle: u32) -> Result<String, String> {
+        self.hook(|rt| {
+            let slot = Location::GuestHandle(Slot::new(instance, handle));
+            if let Some(label) = rt.ctx().label_of(Kind::Subtask, slot) {
+                return Ok(format!("#{label}"));
+            }
+            let Some(pairs) = &rt.mode_mut().trace_mut().pairs else {
+                return Ok(format!("@{instance}:{handle}"));
+            };
+            pairs
+                .label(instance, handle)
+                .map(str::to_owned)
+                .ok_or_else(|| Error(format!("no live pair for @{instance}:{handle}")))
+        })
+    }
+
+    fn next_source(&self) -> Result<Option<String>, String> {
+        self.hook(|rt| {
+            Ok(rt
+                .mode_mut()
+                .trace_mut()
+                .expected
+                .as_ref()
+                .and_then(Cursor::next)
+                .and_then(|line| line.event.ready())
+                .map(|ready| ready.source.clone()))
+        })
+    }
+
+    fn snapshot(&self) -> String {
+        self.0.borrow_mut().rt.mode_mut().trace_mut().jsonl.clone()
+    }
+
+    fn finish(&self) -> Result<String, String> {
+        let text = self.hook(|rt| {
+            let writer = rt.mode_mut().trace_mut();
+            if let Some(cursor) = &writer.expected {
+                cursor.finish().map_err(Error)?;
+            }
+            rt.finish()?;
+            Ok(rt.mode_mut().trace_mut().jsonl.clone())
+        })?;
+        self.0.borrow_mut().finished = true;
+        Ok(text)
+    }
+}

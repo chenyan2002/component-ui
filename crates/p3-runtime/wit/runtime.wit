@@ -1,0 +1,93 @@
+package local:p3;
+
+interface pairs {
+    /// Live lookup in this store. An empty result means the slot is not an endpoint.
+    pair-id: func(instance: u32, handle: u32) -> option<u64>;
+}
+
+interface api {
+    enum site-kind { canonical, entry, callback, post-return }
+    record hook-site {
+        offset: u64,
+        kind: site-kind,
+        op: string,
+        functions: list<string>,
+        instance: u32,
+        definition: u32,
+    }
+    record prepared {
+        component: list<u8>,
+        /// Site IDs are zero-based positions in this list.
+        sites: list<hook-site>,
+    }
+    prepare: func(component: list<u8>) -> result<prepared, string>;
+
+    variant side { guest(string), host(string) }
+    record observation {
+        /// Dense number, starting at one. Predecessors use this numbering.
+        number: u32,
+        source-line: u32,
+        raw: string,
+        display: string,
+        side: side,
+        %with: list<string>,
+        predecessors: list<u32>,
+        at: option<u64>,
+        overhead: option<u64>,
+        called-at: option<u64>,
+        returned-at: option<u64>,
+    }
+    record diagnostic {
+        source-line: u32,
+        message: string,
+    }
+    record document {
+        observations: list<observation>,
+        skipped: list<diagnostic>,
+    }
+    /// Inspect valid observations even in a file with interleaved console output.
+    inspect: func(text: string) -> result<document, string>;
+
+    /// The upstream DAG cursor. Only successful checks consume observations.
+    resource cursor {
+        parse: static func(text: string) -> result<cursor, string>;
+        next: func() -> option<string>;
+        next-of: func(owner: side) -> option<string>;
+        pending: func() -> option<string>;
+        push: func(json: string) -> result<_, string>;
+        finish: func() -> result<_, string>;
+    }
+
+    enum copy-status { completed, dropped, cancelled }
+    record times { called-at: u64, returned-at: u64 }
+    /// One execution. All hook methods are synchronous. Pass task and
+    /// subtask IDs back unchanged. Endpoint labels include the WAVE '#'.
+    resource session {
+        record-run: static func(sites: list<hook-site>, use-pairs: bool) -> result<session, string>;
+        replay: static func(sites: list<hook-site>, use-pairs: bool, text: string) -> result<session, string>;
+        open-export: func() -> result<string, string>;
+        start-export: func(task: string, method: string, args: list<string>) -> result<_, string>;
+        export-ret: func(task: string, value: option<string>, handed: list<string>) -> result<_, string>;
+        before: func(site: u32, thread: u32, a: u32, b: u32, c: u32) -> result<_, string>;
+        after: func(site: u32, thread: u32, a: u32, b: u32, c: u32, value: u64) -> result<_, string>;
+        event: func(site: u32, thread: u32, set: u32, code: u32, payload: list<tuple<u32, u32>>) -> result<_, string>;
+        call: func(method: string, args: list<string>) -> result<tuple<string, option<string>>, string>;
+        ret: func(subtask: string, value: option<string>, timing: option<times>) -> result<_, string>;
+        host-label: func(is-stream: bool, recorded: option<string>) -> result<string, string>;
+        open-pair: func(id: u64, is-stream: bool, label: option<string>) -> result<_, string>;
+        host-write: func(label: string, items: string) -> result<_, string>;
+        host-read: func(label: string, capacity: u32) -> result<_, string>;
+        host-done: func(label: string, count: u32, items: option<string>, status: copy-status) -> result<_, string>;
+        host-drop: func(label: string) -> result<_, string>;
+        next-host: func(label: string) -> result<option<string>, string>;
+        next-source: func() -> result<option<string>, string>;
+        source-of: func(instance: u32, handle: u32) -> result<string, string>;
+        snapshot: func() -> string;
+        finish: func() -> result<string, string>;
+    }
+}
+
+world runtime {
+    import pairs;
+    export api;
+}

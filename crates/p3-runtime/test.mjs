@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import test from 'node:test';
+import { parse } from '@bytecodealliance/jco';
+import { createRuntime } from './index.mjs';
+
+const { Cursor, Session, inspect, prepare } = await createRuntime();
+const samples = new URL('../../../proxy-component/crates/trace/samples/', import.meta.url);
+const sample = name => readFileSync(new URL(name, samples), 'utf8');
+
+function own(t, resource) {
+  t.after(() => resource[Symbol.dispose]());
+  return resource;
+}
+
+for (const name of readdirSync(samples).filter(name => name.endsWith('.trace'))) {
+  test(`upstream display, predecessors and cursor for ${name}`, t => {
+    const text = sample(name);
+    const source = text.split(/\r?\n/);
+    const { observations, skipped } = inspect(text);
+    const formatted = observations.map(row => {
+      assert.equal(row.raw, source[row.sourceLine - 1]);
+      return `${row.number} [${row.predecessors.join(' ')}] ${row.display}\n`;
+    }).join('');
+    assert.equal(formatted, sample(name.replace(/\.trace$/, '.txt')));
+    if (name === 'skipped.trace') {
+      assert.deepEqual(observations.map(row => row.sourceLine), [7, 9]);
+      assert.deepEqual(skipped.map(d => d.sourceLine), [1, 2, 3, 4, 5, 6, 8]);
+    }
+    const cursor = own(t, Cursor.parse(observations.map(row => row.raw).join('\n')));
+    for (const row of observations) cursor.push(row.raw);
+    cursor.finish();
+  });
+}
+
+const yieldLine = '{"side":{"Guest":"#task-1"},"ThreadYield":null}';
+
+test('inspection preserves u64 timing, explicit nulls and omitted fields', () => {
+  const raw = '{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":null},"at":18446744073709551615,"overhead":9007199254740993,"called_at":9007199254740994,"returned_at":9007199254740995}';
+  const { observations: [row, other] } = inspect(raw + '\r\n' + yieldLine);
+  assert.equal(row.raw, raw);
+  assert.deepEqual([row.at, row.overhead, row.calledAt, row.returnedAt],
+    [18446744073709551615n, 9007199254740993n, 9007199254740994n, 9007199254740995n]);
+  assert.equal(other.at, undefined);
+  assert.deepEqual(other.with, []);
+  assert.deepEqual(other.side, { tag: 'guest', val: '#task-1' });
+});
+
+test('inspection diagnoses invalid rows and replay rejects them before execution', () => {
+  for (const invalid of [
+    'stdout', '{"ThreadYield":null}', '{"side":{"Guest":"#task-1"},"Unknown":null}',
+    '{"side":{"Host":"#task-1"},"ThreadYield":null}',
+    '{"side":{"Guest":"#task-1"},"with":["#a","#a"],"ThreadYield":null}',
+    '{"side":{"Host":"#a"},"with":["#a"],"HostDrop":null}',
+    '{"side":{"Guest":"#task-1"},"ThreadYield":null,"Callback":null}',
+    '{"side":{"Guest":"#task-1"},"ThreadYield":null,"ThreadYield":null}',
+  ]) {
+    const input = [yieldLine, invalid, yieldLine].join('\n');
+    assert.deepEqual(inspect(input).skipped.map(d => d.sourceLine), [2], invalid);
+    assert.throws(() => Session.replay([], false, input), /line 2/);
+    assert.throws(() => Cursor.parse(input), /line 2/);
+  }
+  assert.throws(() => inspect('stdout'), /no observations/);
+  assert.throws(() => Cursor.parse(''), /empty trace/);
+});
+
+test('cursor rejects an early delivery without consuming it and permits independent host reordering', t => {
+  const lines = sample('streams.trace').trimEnd().split('\n');
+  const cursor = own(t, Cursor.parse(lines.join('\n')));
+  for (const row of lines.slice(0, 4)) cursor.push(row);
+  assert.throws(() => cursor.push(lines[6]), /before it/);
+  assert.deepEqual(JSON.parse(cursor.next()), JSON.parse(lines[6]));
+  assert.equal(cursor.pending(), cursor.nextOf({ tag: 'host', val: '#stream-1' }));
+  assert.deepEqual(JSON.parse(cursor.pending()), JSON.parse(lines[4]));
+  assert.throws(() => cursor.finish(), /ended before/);
+  for (const row of lines.slice(4, 28)) cursor.push(row);
+  cursor.push(lines[30]); // The guest can see the sum before the stream drops.
+  cursor.push(lines[28]);
+  cursor.push(lines[29]);
+  for (const row of lines.slice(31)) cursor.push(row);
+  assert.equal(cursor.next(), undefined);
+  cursor.finish();
+});
+
+test('prepare returns rewritten bytes and indexed hook metadata', async () => {
+  const empty = await parse('(component)');
+  assert.deepEqual(prepare(empty), { component: empty, sites: [] });
+  const guest = await parse(readFileSync(new URL('../../experiments/p3-jco/pick.wat', import.meta.url), 'utf8'));
+  const { component, sites } = prepare(guest);
+  assert.notDeepEqual(component, guest);
+  const callback = sites.find(site => site.kind === 'callback');
+  assert.deepEqual(callback.functions, ['test:ready/api.callback']);
+  assert.equal(callback.op, 'callback');
+  assert.ok(callback.offset > 0n);
+  assert.equal(callback.instance, 0);
+  assert.equal(callback.definition, 0);
+  assert.throws(() => prepare(new Uint8Array([0])));
+});
+
+function begin(session) {
+  const task = session.openExport();
+  session.startExport(task, 'm.run', []);
+  const [id, answer] = session.call('m.get', ['1']);
+  return { task, id, answer };
+}
+
+test('interleaved sessions keep separate labels and preserve the accepted prefix on divergence', t => {
+  const recording = own(t, Session.recordRun([], false));
+  const { task, id, answer } = begin(recording);
+  assert.equal(answer, undefined);
+  const prefix = recording.snapshot();
+  recording.ret(id, '2', undefined);
+  recording.exportRet(task, '2', []);
+  const text = recording.finish();
+  assert.throws(() => recording.openExport(), /session finished/);
+
+  const first = own(t, Session.replay([], false, text));
+  const second = own(t, Session.replay([], false, text));
+  assert.deepEqual(begin(first), { task, id, answer: '2' });
+  assert.deepEqual(begin(second), { task, id, answer: '2' });
+  assert.throws(() => first.ret(id, '3', undefined), /but the run has/);
+  assert.throws(() => first.finish(), /but the run has/);
+  assert.equal(first.snapshot(), prefix);
+  second.ret(id, '2', undefined);
+  second.exportRet(task, '2', []);
+  assert.equal(second.finish(), text);
+});
+
+test('a session cannot finish with an open task or an unconsumed trace', t => {
+  const recording = own(t, Session.recordRun([], false));
+  recording.openExport();
+  assert.throws(() => recording.finish(), /unfinished export/);
+  const replay = own(t, Session.replay([], false, yieldLine));
+  assert.throws(() => replay.finish(), /ended before/);
+});
+
+test('an async lift exiting does not count as its caller reporting the export result', t => {
+  const entry = { kind: 'entry', op: 'lift', offset: 0n, functions: ['m.run'], instance: 0, definition: 0 };
+  const recording = own(t, Session.recordRun([entry], false));
+  recording.startExport(recording.openExport(), 'm.run', []);
+  recording.before(0, 0, 0, 0, 0);
+  recording.after(0, 0, 0, 0, 0, 0n);
+  assert.throws(() => recording.finish(), /unfinished export/);
+});
+
+test('pair IDs stay local and endpoint labels survive a handoff to the host', async t => {
+  const id = 9007199254740993n;
+  const api = await createRuntime({ pairId: (i, h) => i === 2 && h === 4 ? id : undefined });
+  const session = own(t, api.Session.recordRun([], true));
+  const task = session.openExport();
+  session.startExport(task, 'm.make', []);
+  session.openPair(id, true, undefined);
+  const label = session.sourceOf(2, 4);
+  assert.equal(label, '#stream-1');
+  session.exportRet(task, label, [label]);
+  session.hostRead(label, 2);
+  session.hostDone(label, 1, '[7]', 'completed');
+  session.hostDrop(label);
+  const text = session.finish();
+  assert.ok(!text.includes(String(id)));
+  const { observations } = inspect(text);
+  assert.deepEqual(observations[1].with, [label]);
+  assert.deepEqual([...observations[2].predecessors], [2]);
+  assert.deepEqual([...observations[4].predecessors], [4]);
+});
