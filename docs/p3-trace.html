@@ -1,0 +1,1183 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trace explorer · Component UI</title>
+<style>
+  * { box-sizing: border-box }
+  :root {
+    --ink: #192d43; --muted: #536980; --line: #dae2ec; --soft: #f4f7fb; --blue: #1b55cb;
+    --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font: 14px/1.45 system-ui, sans-serif; color: var(--ink); background: var(--soft);
+  }
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column }
+  header, nav, footer, .group, .section-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+  header, nav, footer { padding: 12px 22px; background: white; border-bottom: 1px solid var(--line) }
+  header { gap: 16px }
+  h1 { font-size: 17px; margin: 0; font-weight: 650 }
+  h2 { font: 600 16px/1.6 var(--mono); margin: 14px 0; white-space: pre-wrap }
+  h3, .label { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); font-weight: 650 }
+  h3 { margin: 0 0 9px }
+  p { margin: 6px 0 }
+  button, input, select { font: inherit; color: inherit; background: white; border: 1px solid #cdd8e5; border-radius: 6px; padding: 6px 11px; min-height: 32px; font-size: 13px }
+  button, select { cursor: pointer; font-weight: 550 }
+  button:hover, select:hover { background: #eef5ff; border-color: #83a6da }
+  button:disabled { opacity: .5; cursor: default }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: -2px }
+  .brand { color: white; background: var(--blue); border-color: var(--blue) }
+  .brand:hover { background: #1245b0 }
+  .push { margin-left: auto }
+  .quiet, small, footer { color: var(--muted); font-size: 12px }
+  .badge { padding: 3px 8px; border-radius: 5px; background: #edf3ff; color: #164ebc; font-size: 12px; font-weight: 600 }
+  #fileName { max-width: 30vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .toggle { display: flex; border-radius: 7px; padding: 3px; background: #eaf0f7 }
+  .toggle button { border: none; background: transparent; min-height: 27px; padding: 4px 12px; color: var(--muted) }
+  .toggle [aria-pressed=true] { color: var(--blue); background: white; box-shadow: 0 1px 3px #19334c20 }
+  #search { width: min(201px,45vw) }
+  #findings { max-width: 190px }
+  #findings:not([hidden]) + #join { margin-left: 0 }
+  #alert:not(:empty) { padding: 8px 22px; background: #fff0e4; color: #963813; overflow-wrap: anywhere }
+  main { flex: 1; overflow: auto; background: white }
+  #workspace { border-bottom: 1px solid var(--line) }
+  #activity .group { padding: 9px 20px; background: var(--soft); gap: 12px }
+  #timeline, #viewport { overflow: auto; max-height: 42dvh }
+  #timeline { padding-bottom: 12px }
+  .lane { display: flex; height: 56px; align-items: center; position: relative }
+  .lane:first-child { height: 53px; position: sticky; top: 0; z-index: 3; background: white; border-bottom: 1px solid var(--line) }
+  .laneName { position: sticky; left: 0; z-index: 2; font: 600 12px var(--mono); width: 116px; padding: 0 13px; background: white; line-height: 56px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .lane:first-child .laneName { line-height: 21px; color: var(--muted); white-space: pre; padding-block: 5px }
+  .lane::before { content: ''; position: absolute; left: 116px; right: 0; height: 1px; background: var(--line) }
+  .lane:first-child::before { display: none }
+  .tick, .mark, .elapsed { position: absolute; width: 26px; margin-left: -13px; text-align: center }
+  .tick, .elapsed { font: 11px var(--mono); color: var(--muted) }
+  .tick { bottom: 8px }
+  .elapsed { width: 90px; text-align: left; top: 8px; margin-left: -5px }
+  .tick.active { color: var(--blue); font-weight: 750; text-decoration: underline; text-underline-offset: 4px }
+  .mark { min-height: 26px; padding: 0; color: var(--tone); background: white; border: 1px solid transparent; font-size: 16px; z-index: 1 }
+  .mark:hover, .mark.linked { background: var(--soft); border-color: var(--tone) }
+  .mark.match { box-shadow: 0 0 0 2px #e9b846 }
+  .mark[aria-current=true] { color: white; background: var(--tone); border-color: var(--tone) }
+  .track, .stem { position: absolute; pointer-events: none }
+  .track { top: 43px; height: 3px; background: #95b7ff }
+  .track.open { background: none; border-bottom: 3px dotted #95b7ff }
+  .track.selected { background-color: var(--blue) }
+  .track span { position: absolute; bottom: 30px; font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--blue); max-width: 100%; text-overflow: ellipsis; overflow: hidden }
+  .mark.draggable { cursor: grab; touch-action: none; background: color-mix(in srgb, var(--tone) 9%, white); border-bottom: 2px solid var(--tone) }
+  .mark.draggable:active { cursor: grabbing }
+  .mark.moving { outline: 1px solid var(--tone); outline-offset: 1px }
+  .mark.draggable[aria-current=true] { background: var(--tone) }
+  .range, .caret { position: absolute; pointer-events: none }
+  .range { height: 44px; border-block: 2px solid currentColor }
+  .stable { color: #087051; background: #d2f5e6 }
+  .conditional { color: #884404; background: repeating-linear-gradient(-45deg, #fff3d6 0 5px, #ffe5ae 5px 8px); border-style: dashed none }
+  .blocked { color: #b32816 }
+  .caret { height: 54px; border-left: 3px solid currentColor; z-index: 2; margin-left: -2px }
+  .caret::after { content: attr(data-label); position: absolute; bottom: 100%; left: -3px; color: white; background: var(--ink); font: 12px var(--mono); padding: 3px 7px; border-radius: 4px; white-space: nowrap }
+  .caret.left::after { left: auto; right: 0 }
+  .caret::before { content: ''; position: absolute; left: -7px; border: 6px solid transparent; border-top-color: currentColor }
+  #activity .group { gap: 8px }
+  #orderNote { font-size: 13px; font-weight: 550; flex: 1 1 230px }
+  #activity .legend { padding-block: 5px; border-top: 1px solid var(--line); background: white }
+  .legend b { padding: 2px 6px; border-radius: 4px; font-weight: 550; border-width: 1px }
+  #editNote { padding: 5px 20px; background: #edf3ff; color: #164ebc }
+  #editNote.warn { background: #fff3d6; color: #884404 }
+  .budget { display: flex; height: 9px; gap: 2px; border-radius: 4px; overflow: hidden }
+  .idle { --key: #7196c2 }
+  .busy { --key: #147f74 }
+  .recorder { --key: #c48728 }
+  .budget span, .metrics dt[class]::before { background: var(--key) }
+  .metrics dt[class]::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 2px }
+  section h3:not(:first-child) { margin-top: 18px }
+  summary { cursor: pointer; color: var(--blue); font-size: 13px }
+  .stem { border-left: 1px dashed #95a7c0 }
+  .metrics { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; font-size: 13px; margin: 12px 0 }
+  .metrics dd { margin: 0; font-family: var(--mono) }
+  aside { display: grid; grid-template-columns: minmax(0, 3fr) minmax(390px, 2fr); background: #f8fafd }
+  aside > div { min-width: 0; border-right: 1px solid var(--line) }
+  section { padding: 16px 21px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
+  .section-head { justify-content: space-between }
+  .section-head button { min-height: 26px; padding: 1px 9px; font-size: 16px }
+  .section-head .group { gap: 4px }
+  #table { width: max-content; min-width: 100% }
+  .row { display: flex; align-items: center; padding: 0 16px 0 0; width: 100%; border: 0; border-radius: 0; height: 32px; gap: 12px; font: 12px var(--mono); box-shadow: inset 0 -1px #edf1f6; white-space: pre }
+  .row[aria-current=true] { background: #e6efff; box-shadow: inset 4px 0 var(--blue); color: #103e99 }
+  .row.match .num { background: #ffefac; color: #775600 }
+  .num { background: var(--soft); color: var(--muted); width: 54px; line-height: 32px; text-align: right; padding-right: 10px; position: sticky; left: 0 }
+  code { font: 12px/1.5 var(--mono) }
+  .jump { display: flex; align-items: baseline; flex-wrap: wrap; width: 100%; text-align: left; gap: 5px 14px; margin-top: 10px; padding: 11px 13px; color: var(--blue) }
+  .jump code { flex: 1 1 280px; min-width: 0; color: var(--ink); white-space: pre-wrap }
+  .jump code { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+  pre { font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; background: #eaf0f7; padding: 12px; border-radius: 7px; margin: 0 }
+  footer { padding-block: 9px; border-top: 1px solid var(--line); gap: 16px }
+  footer b { color: var(--blue); margin-right: 5px }
+  @media(max-width: 850px) {
+    aside { grid-template-columns: 1fr }
+    header, nav, footer { gap: 6px; padding: 7px 10px }
+    header .push { margin-left: 0 }
+    #fileName, .wide { display: none }
+    #timeline, #viewport { max-height: 36dvh }
+    #activity .group { padding: 4px 9px }
+    #orderNote { flex-basis: 100% }
+    #save { margin-left: auto }
+    #activity .legend { font-size: 11px; gap: 4px }
+    #findings { max-width: 137px }
+    #search { width: 34vw }
+    section { padding: 12px 16px }
+    .toggle button, button, input, select { padding-inline: 7px }
+  }
+</style>
+<header>
+  <div class="group">
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+      <rect width="26" height="26" rx="6" fill="#1b55cb"/>
+      <path d="M8 6V20M8 9L18 16V6" fill="none" stroke="white" stroke-width="1.7"/>
+      <circle cx="8" cy="9" r="2.6" fill="white"/><circle cx="18" cy="16" r="2.6" fill="white"/>
+    </svg>
+    <span class="wide">Component UI &nbsp; /</span><h1>Trace explorer</h1>
+  </div>
+  <span class="badge">P3 prototype</span>
+  <span class="push quiet" id="fileName"></span>
+  <select id="sample" aria-label="Example traces">
+    <option value="timed">HTTP wait · 250 ms</option>
+    <option value="stream">Stream &amp; future</option>
+    <option value="overlap">Overlapping exports</option>
+    <option value="handoff">Returned stream</option>
+    <option value="drop">Resource drop</option>
+    <option value="local" disabled hidden>Local trace</option>
+  </select>
+  <button id="open" class="brand">Open trace…</button><input id="file" hidden type="file">
+</header>
+<nav>
+  <div class="toggle" aria-label="View">
+    <button id="lanes" aria-pressed="true">Activity</button><button id="source" aria-pressed="false">JSONL</button>
+  </div>
+  <div class="group">
+    <input id="search" type="search" aria-label="Find in events" placeholder="Find event or value">
+    <span id="hits" class="quiet" aria-live="polite"></span>
+  </div>
+  <select id="findings" class="push" aria-label="Jump to a finding"></select>
+  <button id="join" class="push">Next join →</button>
+</nav>
+<div id="alert" role="alert"></div>
+<main>
+  <div id="workspace">
+    <div id="activity" hidden>
+      <div class="group">
+        <span id="schedule" class="badge"></span>
+        <span id="orderNote" role="status"></span>
+        <button id="undo">Undo</button><button id="reset">Reset</button>
+        <button id="save" class="brand">Save for replay ↓</button>
+      </div>
+      <div id="editNote" class="quiet" hidden></div>
+      <div id="timeline" aria-label="Task and endpoint activity"></div>
+      <div class="group legend quiet">
+        <b class="stable" title="Even in recorded order, runtimes can choose different ready events.">No new competition detected</b><b class="conditional">Move may change a wait</b>
+        <span class="wide">Outside the band · blocked</span>
+        <span class="push wide">○ Call &nbsp; ━ Import &nbsp; ● Guest &nbsp; ◆ Host &nbsp; ◇ Shared</span>
+      </div>
+    </div>
+    <div id="viewport" hidden aria-label="Observations in file order"><div id="table"></div></div>
+  </div>
+  <aside aria-label="Event inspector"></aside>
+</main>
+<footer>
+  <span id="stats"></span>
+  <span class="push wide">← → Activity &nbsp; · &nbsp; ↑ ↓ file order &nbsp; · &nbsp; Alt + ← → move host work &nbsp; · &nbsp; Esc cancels drag</span>
+</footer>
+
+<!-- Recorded examples from proxy-component p3-v2 at 1fa193f. In order: the upstream viewer's
+     ex-timed, http.trace (1–36), the p3 driver recording (1–32), streams.trace (54–63)
+     and resources.trace (1–44). All times are the original recorder's nanoseconds. -->
+<script type="application/jsonl" id="timed">
+{"side":{"Guest":"#task-1"},"Export":{"method":"wasi:http/handler@0.3.2.handle","args":["#request-1"]},"at":231666,"overhead":226166}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"wasi:http/types/request@0.3.2.get-method","args":["#borrow-request-1"]},"at":520250,"overhead":217251}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"get"},"at":576583,"overhead":36541}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":"wasi:http/types/request@0.3.2.get-path-with-query","args":["#borrow-request-1"]},"at":604916,"overhead":26167}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-2","ret":"some(\"/wait?ms=250\")"},"at":643791,"overhead":25583}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-3","method":"wasi:clocks/monotonic-clock@0.3.2.now","args":[]},"at":675541,"overhead":17375}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-3","ret":"1294750"},"at":696000,"overhead":15834}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-4","method":"wasi:clocks/monotonic-clock@0.3.2.wait-for","args":["250000000"]},"at":735250,"overhead":16291}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":null,"at":805458,"overhead":17874}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Yield","at":819750,"overhead":12959}
+{"side":{"Guest":"#task-1"},"Callback":null,"at":882750,"overhead":15125}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":895083,"overhead":10999}
+{"side":{"Guest":"#task-1"},"Callback":{"source":"#subtask-4","event":{"Subtask":{"ret":null}}},"at":253375750,"overhead":49084,"called_at":747291,"returned_at":253255166}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-5","method":"wasi:clocks/monotonic-clock@0.3.2.now","args":[]},"at":253688875,"overhead":217833}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-5","ret":"254421750"},"at":253832625,"overhead":139292}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-6","method":"wasi:http/types/fields@0.3.2.from-list","args":["[(\"content-type\", b\"text/plain\")]"]},"at":254063041,"overhead":154832}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-6","ret":"ok(#fields-1)"},"at":254276250,"overhead":147875}
+{"side":{"Guest":"#task-1"},"Write":{"end":"@0:7","len":null,"result":"Blocked"},"at":254454708,"overhead":123791}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-7","method":"wasi:http/types/response@0.3.2.new","args":["#fields-1","some(#stream-1)","#future-1"]},"at":254662875,"overhead":186167}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-7","ret":"(#response-1, #future-2)"},"at":254874833,"overhead":121291}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-8","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-1","200"]},"at":255032750,"overhead":148751}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-8","ret":"ok"},"at":255162958,"overhead":95958}
+{"side":{"Guest":"#task-1"},"GuestDrop":"#request-1","at":255256416,"overhead":81375}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:5","len":33,"result":"Blocked"},"at":255407125,"overhead":80709}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":null,"at":255520916,"overhead":98625}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Yield","at":255574375,"overhead":50584}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"},"at":255722208,"overhead":113833}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":255968791,"overhead":66041}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":33,"items":"b\"asked for 250ms, slept 253.127ms\\n\"","result":"Completed"},"at":256124583,"overhead":132126}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":256262500,"overhead":90125}
+{"side":{"Host":"#future-1"},"HostRead":{"capacity":1},"at":256431958,"overhead":77791}
+{"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":"[ok(none)]","result":"Completed"},"at":256578750,"overhead":88959}
+{"side":{"Host":"#future-1"},"HostDrop":null,"at":256712541,"overhead":87083}
+{"side":{"Host":"#future-2"},"HostWrite":{"items":"[ok]"},"at":256929000,"overhead":73959}
+{"side":{"Host":"#future-2"},"HostDone":{"count":0,"items":null,"result":"Dropped"},"at":257029916,"overhead":98166}
+{"side":{"Host":"#future-2"},"HostDrop":null,"at":257085625,"overhead":47917}
+{"side":{"Guest":"#task-1"},"Callback":null,"at":257144791,"overhead":33541}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257185000,"overhead":36334}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}},"at":257225583,"overhead":33958}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257278250,"overhead":35626}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":257316083,"overhead":28875}
+{"side":{"Host":"#stream-1"},"HostDrop":null,"at":257374458,"overhead":30709}
+{"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}},"at":257421208,"overhead":32916}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":257464958,"overhead":32041}
+</script>
+<script type="application/jsonl" id="stream">
+{"side":{"Guest":"#task-1"},"Export":{"method":"wasi:http/handler@0.3.2.handle","args":["#request-1"]},"at":279292,"overhead":273542}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"wasi:http/types/request@0.3.2.get-method","args":["#borrow-request-1"]},"at":1451167,"overhead":1067583}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"get"},"at":2529458,"overhead":53583}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":"wasi:http/types/request@0.3.2.get-path-with-query","args":["#borrow-request-1"]},"at":2564625,"overhead":31959}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-2","ret":"some(\"/\")"},"at":3026083,"overhead":25458}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-3","method":"wasi:http/types/fields@0.3.2.from-list","args":["[(\"content-type\", b\"text/plain\")]"]},"at":3083625,"overhead":35667}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-3","ret":"ok(#fields-1)"},"at":3802542,"overhead":21709}
+{"side":{"Guest":"#task-1"},"Write":{"end":"@0:6","len":null,"result":"Blocked"},"at":3851708,"overhead":23374}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-4","method":"wasi:http/types/response@0.3.2.new","args":["#fields-1","some(#stream-1)","#future-1"]},"at":3910958,"overhead":38458}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-4","ret":"(#response-1, #future-2)"},"at":4457167,"overhead":22001}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-5","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-1","200"]},"at":4497167,"overhead":37291}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-5","ret":"ok"},"at":4675875,"overhead":14500}
+{"side":{"Guest":"#task-1"},"GuestDrop":"#request-1","at":4704500,"overhead":15667}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:4","len":88,"result":"Blocked"},"at":5113917,"overhead":14918}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":null,"at":5148667,"overhead":21792}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Yield","at":5162125,"overhead":11791}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"},"at":5211792,"overhead":37667}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":5355333,"overhead":12875}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":64,"items":"b\"routes: GET /, POST /echo, GET /wait?ms=250, GET /random, GET /f\"","result":"Completed"},"at":5380500,"overhead":11042}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":6080833,"overhead":10916}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":24,"items":"b\"etch/<authority>/<path>\\n\"","result":"Completed"},"at":6098958,"overhead":10500}
+{"side":{"Host":"#future-1"},"HostRead":{"capacity":1},"at":6178000,"overhead":11375}
+{"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":"[ok(none)]","result":"Completed"},"at":6229917,"overhead":27626}
+{"side":{"Host":"#future-1"},"HostDrop":null,"at":6347500,"overhead":15458}
+{"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":6377167,"overhead":13584}
+{"side":{"Host":"#future-2"},"HostWrite":{"items":"[ok]"},"at":6884542,"overhead":13250}
+{"side":{"Host":"#future-2"},"HostDone":{"count":0,"items":null,"result":"Dropped"},"at":6909250,"overhead":22083}
+{"side":{"Host":"#future-2"},"HostDrop":null,"at":6928792,"overhead":12958}
+{"side":{"Guest":"#task-1"},"Callback":null,"at":6960125,"overhead":13249}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":6974458,"overhead":12625}
+{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:4","event":{"StreamWrite":{"count":88,"result":"Completed"}}},"at":6992750,"overhead":13376}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":7015250,"overhead":13250}
+{"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":7029667,"overhead":9584}
+{"side":{"Host":"#stream-1"},"HostDrop":null,"at":7063917,"overhead":9584}
+{"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:6","event":{"FutureWrite":"Completed"}},"at":7087625,"overhead":11583}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":7105292,"overhead":11875}
+</script>
+<script type="application/jsonl" id="overlap">
+{"side":{"Guest":"#task-1"},"Export":{"method":"test:p3/api.run","args":["1"]},"at":82375,"overhead":79625}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"test:p3/host.get","args":["1"]},"at":178042,"overhead":77083}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"10"},"at":201292,"overhead":12041}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":"test:p3/host.get","args":["101"]},"at":224958,"overhead":11457}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":null,"at":241833,"overhead":8959}
+{"side":{"Guest":"#task-2"},"Export":{"method":"test:p3/api.run","args":["2"]},"at":262958,"overhead":9667}
+{"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-3","method":"test:p3/host.get","args":["2"]},"at":278167,"overhead":8542}
+{"side":{"Guest":"#task-2"},"Ret":{"subtask":"#subtask-3","ret":"20"},"at":290417,"overhead":6583}
+{"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-4","method":"test:p3/host.get","args":["102"]},"at":301917,"overhead":7708}
+{"side":{"Guest":"#task-2"},"WaitableSetPoll":null,"at":313833,"overhead":6958}
+{"side":{"Guest":"#task-3"},"Export":{"method":"test:p3/api.fetch","args":["5"]},"at":330125,"overhead":7917}
+{"side":{"Guest":"#task-3"},"Call":{"subtask":"#subtask-5","method":"test:p3/host.get","args":["105"]},"at":344542,"overhead":7917}
+{"side":{"Guest":"#task-3"},"CallbackCode":"Wait","at":358875,"overhead":7250}
+{"side":{"Guest":"#task-4"},"Export":{"method":"test:p3/api.block","args":["3"]},"at":377792,"overhead":7500}
+{"side":{"Guest":"#task-4"},"Call":{"subtask":"#subtask-6","method":"test:p3/host.get","args":["103"]},"at":393583,"overhead":8208}
+{"side":{"Guest":"#task-5"},"Export":{"method":"test:p3/api.tick","args":["7"]},"at":413042,"overhead":7459}
+{"side":{"Guest":"#task-5"},"CallbackCode":"Yield","at":422875,"overhead":6666}
+{"side":{"Guest":"#task-5"},"Callback":null,"at":447208,"overhead":5458}
+{"side":{"Guest":"#task-5"},"CallbackCode":"Exit","at":453500,"overhead":5167}
+{"side":{"Host":"#task-5"},"ExportRet":{"ret":"8"},"at":465583,"overhead":6083}
+{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}},"at":493833,"overhead":9083,"called_at":231042,"returned_at":487792}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":501542,"overhead":6209}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"1020"},"at":512292,"overhead":5584}
+{"side":{"Guest":"#task-2"},"WaitableSetWait":{"source":"#subtask-4","event":{"Subtask":{"ret":"1020"}}},"at":525417,"overhead":6416,"called_at":306833,"returned_at":521625}
+{"side":{"Guest":"#task-2"},"CallbackCode":"Exit","at":532167,"overhead":5459}
+{"side":{"Host":"#task-2"},"ExportRet":{"ret":"1040"},"at":542167,"overhead":5250}
+{"side":{"Guest":"#task-3"},"Callback":{"source":"#subtask-5","event":{"Subtask":{"ret":"1050"}}},"at":554458,"overhead":6291,"called_at":349958,"returned_at":550750}
+{"side":{"Guest":"#task-3"},"CallbackCode":"Exit","at":561417,"overhead":5626}
+{"side":{"Host":"#task-3"},"ExportRet":{"ret":"1050"},"at":568417,"overhead":5042}
+{"side":{"Guest":"#task-4"},"Ret":{"subtask":"#subtask-6","ret":"1030"},"at":579833,"overhead":5458,"called_at":398833,"returned_at":576583}
+{"side":{"Guest":"#task-4"},"CallbackCode":"Exit","at":586417,"overhead":5584}
+{"side":{"Host":"#task-4"},"ExportRet":{"ret":"1030"},"at":596708,"overhead":5041}
+</script>
+<script type="application/jsonl" id="handoff">
+{"side":{"Guest":"#task-5"},"Export":{"method":"test:p3s/api.produce","args":["6"]},"at":2692875,"overhead":7084}
+{"side":{"Guest":"#task-5"},"Write":{"end":"@0:2","len":6,"result":"Blocked"},"at":2704625,"overhead":7583}
+{"side":{"Host":"#task-5"},"with":["#stream-5"],"ExportRet":{"ret":"#stream-5"},"at":2717917,"overhead":10959}
+{"side":{"Host":"#stream-5"},"HostRead":{"capacity":64},"at":2727459,"overhead":5917}
+{"side":{"Host":"#stream-5"},"HostDone":{"count":6,"items":"[1, 2, 3, 4, 5, 6]","result":"Completed"},"at":2734584,"overhead":5167}
+{"side":{"Host":"#stream-5"},"HostRead":{"capacity":64},"at":2740709,"overhead":5209}
+{"side":{"Guest":"#task-5"},"with":["#stream-5"],"WaitableSetWait":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}},"at":2747709,"overhead":5667}
+{"side":{"Guest":"#task-5"},"CallbackCode":"Exit","at":2755000,"overhead":6166}
+{"side":{"Host":"#stream-5"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":2762250,"overhead":4542}
+{"side":{"Host":"#stream-5"},"HostDrop":null,"at":2767792,"overhead":4333}
+</script>
+<script type="application/jsonl" id="drop">
+{"side":{"Guest":"#task-1"},"Export":{"method":"new test:guest/api/session@0.1.0","args":["\"a\""]},"at":99667,"overhead":97208}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"new test:host/types/counter@0.1.0","args":["1"]},"at":199875,"overhead":87916}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"#counter-1"},"at":239209,"overhead":26001}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":"new test:host/types/counter@0.1.0","args":["2"]},"at":251667,"overhead":11333}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-2","ret":"#counter-2"},"at":260500,"overhead":7958}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-3","method":"test:host/types/counter@0.1.0.merge","args":["#borrow-counter-1","#counter-2"]},"at":272625,"overhead":9709}
+{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-3","ret":"#counter-3"},"at":281917,"overhead":7417}
+{"side":{"Guest":"#task-1"},"GuestDrop":"#counter-1","at":289959,"overhead":6625}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"#session-1"},"at":300542,"overhead":9000}
+{"side":{"Guest":"#task-2"},"Export":{"method":"test:guest/api@0.1.0.begin","args":["#counter-4"]},"at":315042,"overhead":11166}
+{"side":{"Guest":"#task-2"},"Call":{"subtask":"#subtask-4","method":"test:host/types/counter@0.1.0.add","args":["#borrow-counter-4","1"]},"at":324292,"overhead":7958}
+{"side":{"Guest":"#task-2"},"Ret":{"subtask":"#subtask-4","ret":null},"at":330209,"overhead":5459}
+{"side":{"Host":"#task-2"},"ExportRet":{"ret":"#session-2"},"at":338250,"overhead":6916}
+{"side":{"Guest":"#task-3"},"Export":{"method":"test:guest/api/session@0.1.0.name","args":["#borrow-session-2"]},"at":347500,"overhead":7792}
+{"side":{"Host":"#task-3"},"ExportRet":{"ret":"\"begun\""},"at":354959,"overhead":5959}
+{"side":{"Guest":"#task-4"},"Export":{"method":"test:guest/api@0.1.0.peek","args":["#borrow-session-2"]},"at":370459,"overhead":7458}
+{"side":{"Host":"#task-4"},"ExportRet":{"ret":"\"begun\""},"at":377959,"overhead":6125}
+{"side":{"Guest":"#task-5"},"Export":{"method":"new test:guest/api/session@0.1.0","args":["\"c\""]},"at":385959,"overhead":6333}
+{"side":{"Guest":"#task-5"},"Call":{"subtask":"#subtask-5","method":"new test:host/types/counter@0.1.0","args":["1"]},"at":393000,"overhead":6082}
+{"side":{"Guest":"#task-5"},"Ret":{"subtask":"#subtask-5","ret":"#counter-5"},"at":400167,"overhead":6334}
+{"side":{"Guest":"#task-5"},"Call":{"subtask":"#subtask-6","method":"new test:host/types/counter@0.1.0","args":["2"]},"at":406875,"overhead":5916}
+{"side":{"Guest":"#task-5"},"Ret":{"subtask":"#subtask-6","ret":"#counter-6"},"at":413500,"overhead":5875}
+{"side":{"Guest":"#task-5"},"Call":{"subtask":"#subtask-7","method":"test:host/types/counter@0.1.0.merge","args":["#borrow-counter-5","#counter-6"]},"at":421667,"overhead":7042}
+{"side":{"Guest":"#task-5"},"Ret":{"subtask":"#subtask-7","ret":"#counter-7"},"at":428875,"overhead":6166}
+{"side":{"Guest":"#task-5"},"GuestDrop":"#counter-5","at":435917,"overhead":5876}
+{"side":{"Host":"#task-5"},"ExportRet":{"ret":"#session-3"},"at":443042,"overhead":5917}
+{"side":{"Guest":"#task-6"},"Export":{"method":"test:guest/api@0.1.0.end","args":["#session-3"]},"at":451834,"overhead":7375}
+{"side":{"Guest":"#task-6"},"Call":{"subtask":"#subtask-8","method":"test:log/sink@0.1.0.write","args":["\"drop session c\""]},"at":462625,"overhead":7166}
+{"side":{"Guest":"#task-6"},"Ret":{"subtask":"#subtask-8","ret":null},"at":492042,"overhead":5500}
+{"side":{"Guest":"#task-6"},"GuestDrop":"#counter-7","at":499375,"overhead":6125}
+{"side":{"Host":"#task-6"},"ExportRet":{"ret":"\"c\""},"at":505834,"overhead":5001}
+{"side":{"Guest":"#task-7"},"Export":{"method":"new test:guest/tally/counter@0.1.0","args":["3"]},"at":514542,"overhead":7083}
+{"side":{"Host":"#task-7"},"ExportRet":{"ret":"#counter-8"},"at":522167,"overhead":6459}
+{"side":{"Guest":"#task-8"},"Export":{"method":"test:guest/tally/counter@0.1.0.get","args":["#borrow-counter-8"]},"at":530375,"overhead":6624}
+{"side":{"Host":"#task-8"},"ExportRet":{"ret":"3"},"at":536792,"overhead":5417}
+{"side":{"Guest":"#task-9"},"HostDrop":"#counter-8","at":548709,"overhead":9459}
+{"side":{"Guest":"#task-10"},"HostDrop":"#session-1","at":557750,"overhead":6040}
+{"side":{"Guest":"#task-10"},"Call":{"subtask":"#subtask-9","method":"test:log/sink@0.1.0.write","args":["\"drop session a\""]},"at":564750,"overhead":5708}
+{"side":{"Guest":"#task-10"},"Ret":{"subtask":"#subtask-9","ret":null},"at":580792,"overhead":5209}
+{"side":{"Guest":"#task-10"},"GuestDrop":"#counter-3","at":587834,"overhead":5875}
+{"side":{"Guest":"#task-11"},"HostDrop":"#session-2","at":596042,"overhead":5416}
+{"side":{"Guest":"#task-11"},"Call":{"subtask":"#subtask-10","method":"test:log/sink@0.1.0.write","args":["\"drop session begun\""]},"at":602792,"overhead":5625}
+{"side":{"Guest":"#task-11"},"Ret":{"subtask":"#subtask-10","ret":null},"at":618125,"overhead":5167}
+{"side":{"Guest":"#task-11"},"GuestDrop":"#counter-4","at":624959,"overhead":5751}
+</script>
+<script type="module">
+const $ = selector => document.querySelector(selector)
+const guest = 'Guest'
+const hostEvents = ['HostWrite', 'HostRead', 'HostDone', 'ExportRet']
+const guestEvents = ['Export', 'Call', 'Ret', 'GuestDrop', 'WaitableSetWait', 'WaitableSetPoll',
+  'ThreadYield', 'Read', 'Write', 'CancelRead', 'CancelWrite', 'SubtaskCancel', 'CallbackCode', 'Callback']
+const label = s => typeof s === 'string' && s.startsWith('#')
+const colors = ['#1b55cb', '#007666', '#8040bc', '#a45009', '#b02b62']
+const object = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+// Match known tags rather than counting keys. Fields such as at and overhead sit beside the event.
+const timeKeys = ['at', 'overhead', 'called_at', 'returned_at']
+function parse(text) {
+  const events = [], skipped = []
+  for (const [i, raw] of text.split(/\r?\n/).entries()) {
+    if (!raw.trim()) continue
+    let line
+    try {
+      line = JSON.parse(raw, (key, v, context) => {
+        if (!timeKeys.includes(key) || v == null) return v
+        // Modern engines provide the original integer token, including for u64s above 2^53.
+        if (typeof v !== 'number') return null
+        if (context?.source && /^\d+$/.test(context.source)) return BigInt(context.source)
+        return Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null
+      })
+    } catch { /* Include program output and malformed rows in the skipped-line notice. */ }
+    const host = line?.side?.Host, side = host ?? line?.side?.Guest
+    const tags = object(line) ? Object.keys(line).filter(k =>
+      k === 'HostDrop' || hostEvents.includes(k) || guestEvents.includes(k)) : []
+    const tag = tags[0], body = line?.[tag], chain = host ?? guest
+    const ends = line?.with === undefined ? [] : line.with
+    const valid = tag === 'HostDrop' ? (host ? body === null : label(body))
+      : (host ? hostEvents : guestEvents).includes(tag)
+    if (tags.length !== 1 || !object(line.side) || Object.keys(line.side).length !== 1 ||
+        !valid || !label(side) || !Array.isArray(ends) || !ends.every(label) ||
+        new Set([chain, ...ends]).size !== ends.length + 1) {
+      skipped.push(i + 1)
+      continue
+    }
+    const {at, overhead, called_at, returned_at} = line
+    events.push({raw, n: i + 1, index: events.length, side, tag, body, chain, chains: [chain, ...ends],
+      at, overhead, called_at, returned_at, prev: new Map(), next: new Map()})
+  }
+  if (!events.length) throw Error('No p3-v2 observations found')
+  return {events, skipped}
+}
+
+// One edge per pair, with all the reasons. No edge for a label found inside WAVE.
+function index(events) {
+  const last = new Map(), returns = []
+  function link(from, to, reason) {
+    if (!to.prev.has(from)) {
+      const reasons = []
+      to.prev.set(from, reasons)
+      from.next.set(to, reasons)
+    }
+    to.prev.get(from).push(reason)
+  }
+  for (const e of events) {
+    for (const key of e.chains) {
+      if (last.has(key)) link(last.get(key), e, key)
+      last.set(key, e)
+    }
+    if (e.tag === 'ExportRet') returns.push(e)
+    if (e.tag === 'HostDrop' && e.chain === guest)
+      for (const ret of returns) link(ret, e, 'Return before resource drop')
+  }
+}
+
+// These are navigation links only. Reuse a label only within its current binding.
+function relate(events) {
+  const tasks = new Map(), calls = new Map(), copies = new Map()
+  function pair(bindings, key, e, terminal = true) {
+    const start = bindings.get(key)
+    if (!start) return
+    start.paired.push(e)
+    e.paired.push(start)
+    if (terminal) {
+      start.end = e
+      e.start = start
+      bindings.delete(key)
+    }
+  }
+  for (const e of events) {
+    e.paired = []
+    const b = e.body
+    switch (e.tag) {
+      case 'HostRead':
+      case 'HostWrite': copies.set(e.side, e); break
+      case 'HostDone': pair(copies, e.side, e); break
+      case 'Export': tasks.set(e.side, e); break
+      case 'ExportRet': pair(tasks, e.side, e); break
+      case 'Call': if (label(b?.subtask)) calls.set(b.subtask, e); break
+      case 'Ret': pair(calls, b?.subtask, e); break
+      case 'SubtaskCancel': pair(calls, b?.subtask, e, b?.result !== 'Blocked'); break
+      case 'Callback':
+      case 'WaitableSetWait':
+      case 'WaitableSetPoll':
+        if (b?.event?.Subtask || b?.event === 'SubtaskCancelled') pair(calls, b.source, e)
+    }
+  }
+}
+
+const movable = e => e.chain !== guest && e.tag !== 'ExportRet'
+const waitPoint = e => e.tag === 'WaitableSetWait' || e.tag === 'WaitableSetPoll' ||
+  (e.tag === 'Callback' && e.body?.event)
+
+// Keep UI constraints separate from the cursor's edges. A first host action can
+// need a binding established in a WAVE value even when no 'with' edge says so.
+function handoffs(events) {
+  const names = new Map()
+  let lastPinned
+  for (const e of events) {
+    if (!movable(e)) {
+      lastPinned = e
+      for (const [name] of (JSON.stringify(e.body) ?? '').matchAll(/#[\w.-]+/g))
+        if (!names.has(name)) names.set(name, e)
+    } else if (![...e.prev.keys()].some(p => p.chains.includes(e.side))) {
+      e.handoff = names.get(e.side) ?? lastPinned
+    }
+  }
+}
+
+// Compare readiness to the recording. Several ends can already be ready at
+// one wait. Making another ready earlier could change a pick or a poll miss.
+function waitBounds(events) {
+  let previous, next
+  for (const e of events) {
+    if (waitPoint(e)) previous = e
+    if (movable(e)) e.afterWait = previous
+  }
+  const joins = new Map()
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]
+    if (waitPoint(e)) next = e
+    if (movable(e)) {
+      const join = joins.get(e.side)
+      // Delaying a known later delivery's producer past another wait removes
+      // a losing candidate. With no clear delivery, flag either direction.
+      const delivered = join?.chains.length === 2 && waitPoint(join) &&
+        Object.keys(join.body?.event ?? {}).some(k => /^(Stream|Future)/.test(k))
+      e.beforeWait = delivered ? undefined : next
+    }
+    for (const end of e.chains.slice(1)) joins.set(end, e)
+  }
+}
+
+// Bounds are insertion slots in the remaining order. Keep every edge of the
+// original graph, including all candidate ends. Group adjacent actions on one end.
+function windowFor(order, e, single = false) {
+  const center = order.indexOf(e)
+  let first = center, last = center
+  const same = p => p && movable(p) && p.side === e.side
+  if (!single) {
+    while (same(order[first - 1])) first--
+    while (same(order[last + 1])) last++
+  }
+  const group = order.slice(first, last + 1)
+  const rest = order.slice(0, first).concat(order.slice(last + 1))
+  const pos = new Map(rest.map((p, i) => [p, i]))
+  let lo = 0, hi = rest.length
+  for (const p of group) {
+    for (const prev of [...p.prev.keys(), p.handoff])
+      if (pos.has(prev)) lo = Math.max(lo, pos.get(prev) + 1)
+    for (const next of p.next.keys())
+      if (pos.has(next)) hi = Math.min(hi, pos.get(next))
+  }
+  let greenStart = lo, greenEnd = hi
+  for (const p of group) {
+    if (p.afterWait) greenStart = Math.max(greenStart, pos.get(p.afterWait) + 1)
+    if (p.beforeWait) greenEnd = Math.min(greenEnd, pos.get(p.beforeWait))
+  }
+  return {first, last, group, rest, lo, hi, greenStart, greenEnd}
+}
+
+function placement(w, slot) {
+  if (slot < w.lo || slot > w.hi) return 'blocked'
+  return slot < w.greenStart || slot > w.greenEnd ? 'conditional' : 'stable'
+}
+
+function isEdited(order) {
+  return order.some((e, i) => e.index !== i)
+}
+
+function replayText(order) {
+  if (!isEdited(order)) return order.map(e => e.raw).join('\n') + '\n'
+  return order.map(e => {
+    const row = JSON.parse(e.raw)
+    for (const field of timeKeys) delete row[field]
+    return JSON.stringify(row)
+  }).join('\n') + '\n'
+}
+
+// Account for gaps like the upstream trace viewer. Busy includes synchronous host
+// calls. Wall-clock host intervals can overlap idle time and are never added twice.
+function budget(events) {
+  if (!events.every((e, i) => !i || (e.overhead != null && e.overhead <= e.at - events[i-1].at))) return
+  const sum = {idle:0n, busy:0n, recorder:0n}
+  const starts = ['Export','Callback','WaitableSetWait','ThreadYield','Ret','HostDrop']
+  let after
+  for (let i = events.length - 1, next; i >= 0; i--) {
+    if (events[i].chain === guest) next = events[i]
+    events[i].nextGuest = next
+  }
+  events[0].clock = 0n
+  for (const e of events.slice(1)) {
+    const prev = events[e.index - 1]
+    if (prev.chain === guest) after = prev
+    const immediate = e.tag === 'Ret' && e.start === prev
+    const idle = !immediate && (!after || after.tag === 'CallbackCode' || starts.includes(e.nextGuest?.tag))
+    e.gap = e.at - prev.at - e.overhead
+    e.activity = immediate ? 'In the host' : idle ? 'Guest idle' : 'Guest running'
+    e.clock = prev.clock + e.gap
+    sum[idle ? 'idle' : 'busy'] += e.gap
+    sum.recorder += e.overhead
+  }
+  return sum
+}
+
+// Recorder work in the gap containing the return could straddle it.
+function pickup(events, end) {
+  let i = end.index, work = 0n
+  while (i > 0 && events[i-1].at >= end.returned_at) work += events[i--].overhead
+  if (!i) return [end.delivery - work, end.delivery - work]
+  const gap = events[i], before = end.returned_at - events[i-1].at, after = gap.at - end.returned_at
+  const min = work + (gap.overhead > before ? gap.overhead - before : 0n)
+  const max = work + (gap.overhead < after ? gap.overhead : after)
+  return [end.delivery - max, end.delivery - min]
+}
+
+function duration(ns) {
+  if (ns < 1000n) return ns + ' ns'
+  const [factor, unit] = ns < 1000000n ? [1000, ' µs'] : [1000000, ' ms']
+  return (Number(ns) / factor).toFixed(3) + unit
+}
+
+function analyze(events) {
+  const timed = events.every((e, i) => e.at != null && (!i || e.at >= events[i-1].at))
+  const totals = timed && budget(events)
+  const blocked = new Map()
+  const slow = [], open = [], candidates = [], late = []
+  for (const e of events) {
+    if (timed) e.elapsed = e.at - events[0].at
+    if (totals && e.chain === guest) {
+      const {end, result, source, event} = e.body ?? {}
+      if (['Read','Write'].includes(e.tag) && end) {
+        if (result === 'Blocked') blocked.set(end, e)
+        else blocked.delete(end)
+      }
+      if (['CancelRead','CancelWrite'].includes(e.tag) && result !== 'Blocked') blocked.delete(end)
+      const start = blocked.get(source)
+      if (start && Object.keys(event ?? {}).some(k => k === 'Stream'+start.tag || k === 'Future'+start.tag)) {
+        e.blocked = start.blocked = e.clock - start.clock
+        blocked.delete(source)
+      }
+    }
+    if (e.chains.length > 2 && e.chain === guest) candidates.push(e)
+    if (['Export','Call','HostRead','HostWrite'].includes(e.tag) && !e.end) open.push(e)
+    if (!timed || e.tag !== 'Call' || !e.end || !e.body?.method) continue
+    const end = e.end
+    const {at, called_at, returned_at, overhead} = end
+    if (called_at != null && returned_at != null && e.at <= called_at && called_at <= returned_at && returned_at <= at) {
+      e.hostTime = end.hostTime = returned_at - called_at
+      e.delivery = end.delivery = at - returned_at
+      if (totals) e.pickup = end.pickup = pickup(events, end)
+      if (end.delivery > 0n) late.push(end)
+    } else if (end.tag === 'Ret' && end.index === e.index + 1 && called_at == null &&
+               returned_at == null && overhead != null && overhead <= at - e.at) {
+      e.hostTime = end.hostTime = at - e.at - overhead
+    }
+    if (e.hostTime != null) slow.push(e)
+  }
+  slow.sort((a,b) => Number(b.hostTime - a.hostTime))
+  late.sort((a,b) => Number(b.delivery - a.delivery))
+  return {timed, totals, slow, open, candidates, late}
+}
+
+// Mirror trace::Event and trace::Line Display for the standalone HTML.
+// Adapted from proxy-component/trace-viewer at 1fa193f.
+const ret = v => v == null ? '()' : v, call = (m, a) => `${m}(${a.join(', ')})`
+const ended = r => r === 'Dropped' ? ', dropped' : r === 'Cancelled' ? ', cancelled' : ''
+const returned = r => r === 'Blocked' ? ' -> blocked' : ` -> ${r.Copied.count}${ended(r.Copied.result)}`
+const copy = (op, d) => `${d.len == null ? 'future' : 'stream'}.${op} ${d.end}${d.len == null ? '' : ' ' + d.len}${returned(d.result)}`
+const delivered = e => {
+  const k = typeof e.event === 'string' ? e.event : Object.keys(e.event)[0], v = e.event[k]
+  if (k === 'Subtask') return `${e.source} -> ${ret(v.ret)}`
+  if (k === 'SubtaskCancelled') return `${e.source} cancelled`
+  const op = k.endsWith('Read') ? 'read' : 'write'
+  return `${e.source} ` + (k.startsWith('Stream') ? `${op} ${v.count}${ended(v.result)}` : op + ended(v))
+}
+const EVENTS = {
+  Export: d => call(d.method, d.args),
+  ExportRet: d => ret(d.ret),
+  HostDrop: d => d == null ? 'drop' : `drop ${d}`,
+  Call: d => `${d.subtask} = ${call(d.method == null ? '<internal>' : d.method, d.args)}`,
+  Ret: d => `${d.subtask} -> ${ret(d.ret)}`,
+  GuestDrop: d => `drop ${d}`,
+  WaitableSetWait: d => `waitable-set.wait -> ${delivered(d)}`,
+  WaitableSetPoll: d => `waitable-set.poll -> ${d == null ? 'none' : delivered(d)}`,
+  ThreadYield: () => 'thread.yield',
+  Read: d => copy('read', d),
+  Write: d => copy('write', d),
+  CancelRead: d => `cancel-read ${d.end}${returned(d.result)}`,
+  CancelWrite: d => `cancel-write ${d.end}${returned(d.result)}`,
+  SubtaskCancel: d => `subtask.cancel ${d.subtask} -> ` + (typeof d.result === 'object' ? ret(d.result.Returned.ret)
+    : { Blocked: 'blocked', CancelledBeforeStarted: 'cancelled before started', CancelledBeforeReturned: 'cancelled before returned' }[d.result]),
+  CallbackCode: d => `-> CallbackCode::${d}`,
+  Callback: d => d == null ? 'resume' : `callback ${delivered(d)}`,
+  HostWrite: d => `write ${d.items}`,
+  HostRead: d => `read ${d.capacity}`,
+  HostDone: d => `done ${d.items == null ? d.count : d.items}${ended(d.result)}`,
+}
+
+function displayLine(e) {
+  let text
+  try { text = EVENTS[e.tag](e.body) }
+  catch { text = e.tag + ' ' + JSON.stringify(e.body) }
+  return (e.chain === guest ? '' : 'host ') + e.side + ': ' + text
+}
+
+function element(tag, text, cls) {
+  const el = document.createElement(tag)
+  el.textContent = text
+  if (cls) el.className = cls
+  return el
+}
+const viewport = $('#viewport'), table = $('#table'), aside = $('aside')
+let events, selected, totals, hits = new Set()
+const timeline = $('#timeline')
+let activity = true, order, pitch, undoStack
+
+function showFindings({slow, late, open, candidates}) {
+  const menu = $('#findings')
+  menu.replaceChildren(new Option('Jump to…', ''))
+  function group(title, entries, describe) {
+    if (!entries.length) return
+    const list = element('optgroup', '')
+    list.label = title
+    for (const e of entries) list.append(new Option('L' + e.n + ' · ' + describe(e), e.index))
+    menu.append(list)
+  }
+  group('Unfinished at end of trace', open, displayLine)
+  group('Longest host calls', slow, e => duration(e.hostTime) + ' · ' + e.body.method)
+  group('Host return to observation', late, e => duration(e.delivery) + ' · ' + e.tag)
+  group('Multiple candidate ends', candidates, e => e.tag + ' · ' + (e.chains.length-1) + ' candidates')
+  menu.hidden = menu.options.length === 1
+}
+$('#findings').onchange = ({target}) => {
+  if (target.value !== '') select(events[Number(target.value)], true)
+  target.value = ''
+}
+
+// The lane of a task includes its result for browsing. It never changes DAG membership.
+function drawActivity() {
+  const edited = isEdited(order)
+  order.forEach((e, i) => { e.column = i })
+  const warning = order.some(e => (e.afterWait && e.column < e.afterWait.column) ||
+    (e.beforeWait && e.column > e.beforeWait.column))
+  $('#undo').disabled = !undoStack.length
+  $('#reset').disabled = !edited
+  $('#schedule').textContent = edited ? 'Edited order' : 'Recorded order'
+  $('#save').title = edited ? 'Download this schedule without timestamps' : 'Download the recording with its original timestamps'
+  $('#editNote').hidden = !edited
+  $('#editNote').classList.toggle('warn', warning)
+  $('#editNote').textContent = (warning ? 'A wait may pick a different event. ' : '') +
+    'Replay follows the lane order. The download omits timestamps from the original run.'
+  pitch = Math.max(27, Math.min(48, Math.floor((timeline.clientWidth - 154) / Math.max(1, events.length - 1))))
+  const height = 56, x = e => 135 + pitch * e.column
+  const lanes = new Map()
+  timeline.replaceChildren()
+  function lane(name) {
+    const row = element('div', '', 'lane')
+    row.style.width = Math.max(timeline.clientWidth, 154 + pitch * (events.length - 1)) + 'px'
+    const caption = element('span', name, 'laneName')
+    caption.title = name
+    row.append(caption)
+    timeline.append(row)
+    return row
+  }
+  const showTime = !edited && events[0].elapsed != null
+  const axis = lane(showTime ? 'Elapsed\nSource line' : 'Source line')
+  for (const e of events) {
+    for (const name of [e.side, ...e.chains.slice(1)]) {
+      if (!lanes.has(name)) lanes.set(name, {row:lane(name), i:lanes.size})
+    }
+  }
+  order.forEach((e, i) => {
+    e.marks = []
+    e.tick = element('span', e.n, 'tick')
+    e.tick.style.left = x(e) + 'px'
+    axis.append(e.tick)
+    if (showTime && i % Math.ceil(100 / pitch) === 0 && (events.length - i - 1) * pitch >= 70) {
+      const time = element('span', duration(e.elapsed), 'elapsed')
+      time.style.left = x(e) + 'px'
+      axis.append(time)
+    }
+  })
+  for (const e of events) {
+    const {row, i} = lanes.get(e.side)
+    if (e.tag === 'Call') {
+      const span = element('div', '', 'track' + (e.end ? '' : ' open'))
+      e.track = span
+      span.style.left = x(e) + 'px'
+      span.style.width = ((e.end ? x(e.end) : x(order.at(-1)) + 14) - x(e)) + 'px'
+      if (e.hostTime != null && e.end && x(e.end) - x(e) > 84)
+        span.append(element('span', duration(e.hostTime)))
+      row.append(span)
+    }
+    const names = [e.side, ...e.chains.slice(1)]
+    if (names.length > 1) {
+      const indices = names.map(n => lanes.get(n).i)
+      const stem = element('div', '', 'stem')
+      stem.style.left = x(e) + 'px'
+      stem.style.top = (28 + height * (Math.min(...indices) - i)) + 'px'
+      stem.style.height = (height * (Math.max(...indices) - Math.min(...indices))) + 'px'
+      row.append(stem)
+    }
+    for (const name of names) {
+      const own = name === e.side
+      const symbol = !own ? '◇' : e.tag === 'Call' ? '○' : e.tag === 'Export' ? '▶' : e.chain === guest ? '●' : '◆'
+      const mark = element('button', symbol, 'mark')
+      mark.style.left = x(e) + 'px'
+      const tone = own && e.chain === guest ? colors[0] : colors[1 + lanes.get(name).i % (colors.length - 1)]
+      mark.style.setProperty('--tone', tone)
+      mark.title = 'L' + e.n + ' · ' + displayLine(e) + (own ? '' : ' · ' + name)
+      if (own && movable(e)) {
+        mark.classList.add('draggable')
+        mark.title += ' · Drag together, Shift-drag one'
+        mark.onpointerdown = event => grab(event, e)
+      }
+      mark.ariaLabel = mark.title
+      mark.tabIndex = -1
+      mark.onclick = event => { if (!movable(e) || !event.detail) select(e) }
+      lanes.get(name).row.append(mark)
+      e.marks.push(mark)
+    }
+  }
+}
+
+const guide = $('#orderNote')
+let drag, frame
+function hint(w) {
+  if (w.lo === w.hi) return 'Pinned between its dependencies.'
+  const range = (a, b) => (a ? 'after L' + w.rest[a-1].n : 'from start') +
+    (b < w.rest.length ? ' and before L' + w.rest[b].n : ' to end')
+  const label = w.group.length === 1 ? 'L' + w.group[0].n : w.group.length + ' events together'
+  return label + ' · ' + (w.greenStart > w.greenEnd ? 'All moves may affect a wait' :
+    'No new competition detected ' + range(w.greenStart, w.greenEnd))
+}
+
+function showRange(e, w) {
+  for (const bar of timeline.querySelectorAll('.range,.caret')) bar.remove()
+  for (const mark of timeline.querySelectorAll('.moving')) mark.classList.remove('moving')
+  if (!w) {
+    guide.textContent = order.some(movable) ? 'Drag an underlined diamond to change replay order' : 'No host endpoints to move'
+    return
+  }
+  guide.textContent = hint(w)
+  const row = e.marks[0].parentElement
+  for (const p of w.group) p.marks[0].classList.add('moving')
+  // Insertion slots before/after the original block occupy the corresponding
+  // columns. Its current slot spans the full block.
+  function band(a, b, type) {
+    if (a > b) return
+    if (a > w.first) a += w.group.length - 1
+    if (b >= w.first) b += w.group.length - 1
+    const bar = element('div', '', 'range ' + type)
+    bar.style.left = (135 + pitch * (a - .5)) + 'px'
+    bar.style.width = pitch * (b - a + 1) + 'px'
+    row.append(bar)
+  }
+  if (w.greenStart > w.greenEnd) return band(w.lo, w.hi, 'conditional')
+  band(w.lo, w.greenStart - 1, 'conditional')
+  band(w.greenStart, w.greenEnd, 'stable')
+  band(w.greenEnd + 1, w.hi, 'conditional')
+}
+
+function move(w, slot) {
+  const state = placement(w, slot)
+  if (state === 'blocked') {
+    guide.textContent = 'Move blocked by a dependency or handoff'
+    return
+  }
+  if (slot === w.first) return
+  undoStack.push({order, selected})
+  order = w.rest.slice()
+  order.splice(slot, 0, ...w.group)
+  drawActivity()
+  select(selected, true)
+}
+
+function grab(event, e) {
+  if (drag || event.button !== 0 || !event.isPrimary) return
+  select(e)
+  const w = windowFor(order, e, event.shiftKey)
+  showRange(e, w)
+  const mark = event.currentTarget
+  mark.setPointerCapture(event.pointerId)
+  drag = {id:event.pointerId, x:event.clientX, w, mark, slot:w.first, active:false}
+}
+
+function point(x) {
+  const {w, mark} = drag
+  drag.x = x
+  const box = timeline.getBoundingClientRect()
+  const col = Math.round((x - box.left + timeline.scrollLeft - 135) / pitch)
+  const slot = col < w.first ? col : col > w.last ? col - w.group.length + 1 : w.first
+  drag.slot = slot
+  const state = placement(w, slot)
+  const target = Math.max(0, Math.min(order.length, slot < w.first ? slot : slot + w.group.length))
+  const caret = timeline.querySelector('.caret') ?? element('div')
+  caret.className = 'caret ' + state
+  caret.classList.toggle('left', box.right - x < 140)
+  caret.dataset.label = state === 'blocked' ? 'Blocked' : slot === w.first ? 'Original slot'
+    : slot ? 'After L' + w.rest[slot-1].n : 'At start'
+  caret.style.left = (135 + pitch * (target - .5)) + 'px'
+  mark.parentElement.append(caret)
+  guide.textContent = state === 'blocked' ? 'Blocked by a dependency or handoff' : slot === w.first
+    ? hint(w) : caret.dataset.label +
+      (state === 'stable' ? ' · No new competition detected' : ' · May change which event a wait picks')
+}
+
+function scrollDrag() {
+  const box = timeline.getBoundingClientRect()
+  const delta = drag.x < box.left + 135 ? -9 : drag.x > box.right - 24 ? 9 : 0
+  if (delta) {
+    timeline.scrollLeft += delta
+    point(drag.x)
+  }
+  frame = requestAnimationFrame(scrollDrag)
+}
+timeline.onpointermove = event => {
+  if (!drag || event.pointerId !== drag.id) return
+  if (!drag.active) {
+    if (Math.abs(event.clientX - drag.x) < 4) return
+    drag.active = true
+    frame = requestAnimationFrame(scrollDrag)
+  }
+  point(event.clientX)
+}
+function finishDrag(commit) {
+  if (!drag) return
+  const {mark, id, w, slot, active} = drag
+  drag = null
+  cancelAnimationFrame(frame)
+  if (mark.hasPointerCapture(id)) mark.releasePointerCapture(id)
+  showRange(selected, windowFor(order, selected))
+  if (commit && active) move(w, slot)
+}
+timeline.onpointerup = event => { if (drag?.id === event.pointerId) finishDrag(true) }
+timeline.onlostpointercapture = timeline.onpointercancel = event => {
+  if (drag?.id === event.pointerId) finishDrag(false)
+}
+$('#undo').onclick = () => {
+  const previous = undoStack.pop()
+  order = previous.order
+  selected = previous.selected
+  render()
+}
+$('#reset').onclick = () => {
+  order = events
+  undoStack = []
+  render()
+}
+$('#save').onclick = () => {
+  const link = element('a')
+  link.href = URL.createObjectURL(new Blob([replayText(order)], {type:'application/x-ndjson'}))
+  link.download = 'replay.trace'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+function followActivity(e) {
+  showRange(e, movable(e) ? windowFor(order, e) : null)
+  for (const other of events) {
+    other.tick.classList.toggle('active', other === e)
+    other.track?.classList.toggle('selected', e === other || e.start === other)
+    for (const mark of other.marks) {
+      mark.tabIndex = -1
+      mark.setAttribute('aria-current', other === e)
+      mark.classList.toggle('match', hits.has(other))
+      mark.classList.toggle('linked', e.prev.has(other) || e.next.has(other))
+    }
+  }
+  const mark = e.marks[0]
+  mark.tabIndex = 0
+  const box = mark.getBoundingClientRect(), view = timeline.getBoundingClientRect()
+  if (box.left < view.left + 116 || box.right > view.right)
+    timeline.scrollLeft += box.left - view.left - (view.width + 116) / 2
+  if (box.top < view.top + 53 || box.bottom > view.bottom)
+    timeline.scrollTop += box.top - view.top - (view.height + 53) / 2
+}
+
+function render() {
+  $('#activity').hidden = !activity
+  viewport.hidden = activity
+  if (activity) drawActivity()
+  else {
+    table.replaceChildren()
+    for (const e of events) {
+      const row = element('button', '', 'row')
+      row.append(element('span', e.n, 'num'), element('span', e.raw))
+      row.onclick = () => select(e)
+      table.append(row)
+      e.row = row
+    }
+    viewport.scrollLeft = 0
+  }
+  $('#lanes').setAttribute('aria-pressed', activity)
+  $('#source').setAttribute('aria-pressed', !activity)
+  $('#stats').textContent = events.length + ' events' +
+    (events[0].elapsed == null ? '' : ' · ' + duration(events.at(-1).elapsed) + ' elapsed')
+  $('#join').disabled = !events.some(isJoin)
+  select(selected)
+}
+
+function operationLink(target) {
+  const names = {
+    Call: 'Call', Export: 'Export', ExportRet: 'Return', HostRead: 'Host read',
+    HostWrite: 'Host write', HostDone: 'Completion', SubtaskCancel: 'Cancel request',
+  }
+  const role = names[target.tag] ?? (target.body?.event === 'SubtaskCancelled' ? 'Cancellation' : 'Result')
+  const button = element('button', role + ' at L' + target.n + ' →', 'jump')
+  button.append(element('code', displayLine(target)))
+  button.onclick = () => select(target, true)
+  return button
+}
+
+function timingPanel(e) {
+  const panel = element('section')
+  panel.append(element('h3', 'In the recording'))
+  const metrics = element('dl', '', 'metrics')
+  function metric(label, value) {
+    metrics.append(element('dt', label), element('dd', value))
+  }
+  if (e.hostTime != null) metric(e.delivery == null ? 'Estimated host time' : 'Host took', duration(e.hostTime))
+  if (e.delivery != null) metric('Return to guest pickup', duration(e.delivery))
+  if (e.pickup) {
+    const [lo, hi] = e.pickup
+    metric('Excluding recorder', lo === hi ? duration(lo) : duration(lo) + ' – ' + duration(hi))
+  }
+  const start = e.start ?? e
+  if (start.end?.clock != null && start.tag !== 'Call')
+    metric(start.tag === 'Export' ? 'Export to return¹' : 'Relay to completion¹', duration(start.end.clock - start.clock))
+  if (e.blocked != null) metric('Blocked to delivery¹', duration(e.blocked))
+  if (!metrics.children.length && e.gap != null) metric(e.activity + ' since L' + events[e.index-1].n + '¹', duration(e.gap))
+  if (metrics.children.length) panel.append(metrics)
+  if (metrics.textContent.includes('¹')) panel.append(element('small', '¹ Excludes recording work.'))
+  if (totals) {
+    const bar = element('div', '', 'budget'), breakdown = element('dl', '', 'metrics')
+    for (const [key, label] of [['idle','Guest idle'], ['busy','Busy, including sync calls'], ['recorder','Recording']]) {
+      const segment = element('span', '', key)
+      segment.style.flexGrow = Number(totals[key])
+      bar.append(segment)
+      breakdown.append(element('dt', label, key), element('dd', duration(totals[key])))
+    }
+    panel.append(element('h3', 'Whole trace · ' + duration(events.at(-1).elapsed)), bar, breakdown)
+  } else panel.append(element('small', 'A breakdown needs consistent timestamps and recording overhead.'))
+  return panel
+}
+
+function inspect(e) {
+  const section = element('section')
+  const top = element('div', '', 'section-head')
+  const step = element('div', '', 'group')
+  const position = events.indexOf(e)
+  for (const delta of [-1, 1]) {
+    const target = events[position + delta]
+    const button = element('button', delta < 0 ? '↑' : '↓')
+    button.ariaLabel = delta < 0 ? 'Previous event' : 'Next event'
+    button.disabled = !target
+    button.onclick = () => select(target, true)
+    step.append(button)
+  }
+  const heading = element('div', '', 'group')
+  heading.append(element('span', 'Line ' + e.n, 'badge'), element('span', e.tag, 'label'))
+  top.append(heading, step)
+  section.append(top, element('h2', displayLine(e)))
+  if (e.tag === 'HostDrop' && e.chain === guest) {
+    const count = [...e.prev.keys()].filter(p => p.tag === 'ExportRet').length
+    if (count) section.append(element('p', 'This drop must follow ' +
+      (count === 1 ? 'the earlier export return.' : 'all ' + count + ' earlier export returns.'), 'quiet'))
+  }
+  if (activity && movable(e)) {
+    section.append(element('p', 'Drag adjacent actions together. Shift-drag moves one event. Colors estimate the effect of a move. Runtimes can break ties differently even in recorded order.', 'quiet'))
+  } else if (e.tag === 'ExportRet') section.append(element('p', 'Pinned · the guest determines this return.', 'quiet'))
+  if (e.chains.length > 1) {
+    section.append(element('p', (e.tag === 'ExportRet' ? 'Hands off ' : 'Also ordered on ') + e.chains.slice(1).join(', '), 'quiet'))
+    if (e.chains.length > 2 && e.tag !== 'ExportRet')
+      section.append(element('p', 'Multiple candidates. The handle does not identify a unique end.', 'quiet'))
+  }
+  for (const target of e.paired) section.append(operationLink(target))
+  const raw = element('section')
+  const disclosure = element('details')
+  disclosure.append(element('summary', 'Original JSONL · L' + e.n), element('pre', e.raw))
+  raw.append(disclosure)
+  const detail = element('div')
+  detail.append(section, raw)
+  aside.replaceChildren(detail, timingPanel(e))
+  aside.scrollTop = 0
+}
+
+function select(e, focusRow = false) {
+  selected = e
+  if (activity) {
+    followActivity(e)
+    if (focusRow) e.marks[0].focus({preventScroll:true})
+  } else {
+    for (const other of events) {
+      const row = other.row
+      row.tabIndex = other === e ? 0 : -1
+      row.setAttribute('aria-current', other === e)
+      row.classList.toggle('match', hits.has(other))
+    }
+    const box = e.row.getBoundingClientRect(), view = viewport.getBoundingClientRect()
+    if (box.top < view.top || box.bottom > view.bottom)
+      viewport.scrollTop += box.top - view.top - view.height / 2
+    if (focusRow) e.row.focus({preventScroll:true})
+  }
+  inspect(e)
+}
+
+const isJoin = e => e.chains.length > 1 || (e.tag === 'HostDrop' && e.chain === guest && e.prev.size > 1)
+function cycle(test, reverse = false) {
+  const order = reverse ? events.slice().reverse() : events
+  const target = order.slice(order.indexOf(selected) + 1).find(test) ?? order.find(test)
+  if (target) select(target)
+}
+$('#join').onclick = () => cycle(isJoin)
+for (const view of ['lanes','source']) {
+  $('#'+view).onclick = () => {
+    activity = view === 'lanes'
+    render()
+  }
+}
+$('#search').oninput = ({target}) => {
+  const query = target.value.trim().toLowerCase()
+  hits = new Set(query ? events.filter(e => e.raw.toLowerCase().includes(query) || displayLine(e).toLowerCase().includes(query)) : [])
+  $('#hits').textContent = query ? hits.size + ' found' : ''
+  select(hits.values().next().value ?? selected)
+}
+$('#search').onkeydown = event => {
+  if (event.key === 'Enter') cycle(e => hits.has(e), event.shiftKey)
+}
+document.addEventListener('keydown', event => {
+  if (drag) {
+    if (event.key === 'Escape') finishDrag(false)
+    return
+  }
+  if (activity && !event.target.matches('input,select') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
+    event.preventDefault()
+    const delta = event.key === 'ArrowLeft' ? -1 : 1
+    if (event.altKey && movable(selected)) {
+      const w = windowFor(order, selected, event.shiftKey)
+      move(w, w.first + delta)
+      return
+    }
+    const next = order[selected.column + delta]
+    if (next) {
+      select(next)
+      next.marks[0].focus({preventScroll:true})
+    }
+    return
+  }
+  if (event.target.matches('input,select') || !['ArrowUp','ArrowDown'].includes(event.key)) return
+  event.preventDefault()
+  const next = events[events.indexOf(selected) + (event.key === 'ArrowDown' ? 1 : -1)]
+  if (next) select(next, true)
+})
+
+function load(text, name, initial) {
+  const {events:parsed, skipped} = parse(text)
+  finishDrag(false)
+  undoStack = []
+  index(parsed)
+  relate(parsed)
+  handoffs(parsed)
+  waitBounds(parsed)
+  order = events = parsed
+  selected = events[initial] ?? events.find(isJoin) ?? events[0]
+  hits.clear()
+  const findings = analyze(events)
+  totals = findings.totals
+  showFindings(findings)
+  $('#hits').textContent = $('#search').value = ''
+  $('#alert').textContent = skipped.length ? 'Skipped ' + skipped.length + ' unrecognized lines · ' +
+    skipped.slice(0,8).map(n => 'L' + n).join(', ') + (skipped.length > 8 ? '…' : '') : ''
+  $('#fileName').textContent = name
+  viewport.scrollTop = 0
+  render()
+}
+function example() {
+  const id = $('#sample').value
+  load($('#' + id).textContent.trim(), '', {timed:12, stream:30, overlap:20, handoff:2, drop:35}[id])
+}
+async function openFile(file) {
+  if (!file) return
+  try {
+    load(await file.text(), file.name)
+    $('#sample').value = 'local'
+  } catch (err) { $('#alert').textContent = file.name + ' · ' + err.message }
+}
+window.addEventListener('resize', () => {
+  finishDrag(false)
+  if (activity) {
+    drawActivity()
+    select(selected)
+  }
+})
+$('#sample').onchange = example
+$('#open').onclick = () => $('#file').click()
+$('#file').onchange = e => { openFile(e.target.files[0]); e.target.value = '' }
+document.ondragover = e => e.preventDefault()
+document.ondrop = e => { e.preventDefault(); openFile(e.dataTransfer.files[0]) }
+example()
+</script>
+</html>
