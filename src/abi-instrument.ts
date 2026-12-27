@@ -1,6 +1,8 @@
 import { bindgenForGuest } from './bindgen';
 import type { HookSite, Session } from './obj/interfaces/local-bindgen-abi';
 import { PairIds, provider } from './abi-provider';
+import { StreamPairs } from './stream-pairs';
+import { MockEnds } from './mock-ends';
 import { HostCopies } from './host-copies';
 import { ResourceRegistry } from './resources';
 import type { InterfaceClass, AsyncHandle } from './wit';
@@ -23,6 +25,8 @@ export class AbiStore {
     return new AbiStore(session, new ResourceRegistry(imports, session), ids, check?.guide ?? false);
   }
 
+  readonly pairs: StreamPairs;
+  readonly mocks = new MockEnds(this);
   private readonly copies = new HostCopies(this);
   readonly hooks;
   readonly modules;
@@ -34,12 +38,14 @@ export class AbiStore {
   private constructor(
     readonly session: Session, readonly registry: ResourceRegistry, private readonly ids: PairIds | undefined, guide: boolean,
   ) {
+    this.pairs = new StreamPairs(session);
     this.modules = provider(session, ids, guide, this.copies);
     this.hooks = {
       before: session.before.bind(session),
       after: session.after.bind(session),
       event: session.event.bind(session),
     };
+    registry.mockReader = (type, label) => this.mocks.reader(type, label);
     registry.asyncHandleId = (type, value) => this.asyncHandleId(type, value);
   }
 
@@ -56,13 +62,16 @@ export class AbiStore {
       label = this.session.hostLabel(type.kind === 'stream', undefined);
       this.ids.labels.set(value, label);
     }
-    if (type.kind !== 'error-context') this.copies.payload(label, type._ty);
+    if (type.kind !== 'error-context') this.copies.payload(label, type);
     return label.slice(1);
   }
 
   dispose() {
     if (this.stopped) return;
     this.stopped = true;
+    this.mocks.dispose();
+    this.pairs.dispose();
+    this.registry.mockReader = undefined;
     this.registry.asyncHandleId = undefined;
     try {
       this.stopGuest?.();
@@ -71,17 +80,26 @@ export class AbiStore {
     }
   }
 
-  startExport(id: string, method: string, args: string[]) {
-    this.session.startExport(id, method, args);
-    const handed: string[] = [];
-    const labels = {
+  // Readers handed to an export caller or a mocked import are controlled
+  // by the UI. A JavaScript implementation manages its own readers.
+  mockLabels(handed?: string[]) {
+    return {
       idOf: (obj: unknown) => this.registry.idOf(obj),
       asyncHandleId: (type: AsyncHandle, value: object | number) => {
         const label = this.asyncHandleId(type, value);
-        if (type.kind !== 'error-context') handed.push('#' + label);
+        if (type.kind !== 'error-context') {
+          this.mocks.accept('#' + label, type);
+          handed?.push('#' + label);
+        }
         return label;
       },
     };
+  }
+
+  startExport(id: string, method: string, args: string[]) {
+    this.session.startExport(id, method, args);
+    const handed: string[] = [];
+    const labels = this.mockLabels(handed);
     const returned = (value?: string) => {
       if (!this.stopped) this.session.exportRet(id, value, handed);
     };

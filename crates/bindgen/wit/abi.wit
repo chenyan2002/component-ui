@@ -7,7 +7,7 @@ interface pairs {
 
 interface abi {
     use proxy:recorder/types@0.1.0.{copy-result};
-    use proxy:util/gamma-types.{resource-type, sender, elaborated};
+    use proxy:util/gamma-types.{resource-type, sender, elaborated, end-kind, end-pair, place};
     use gamma.{binding};
 
     enum site-kind { canonical, entry, callback, post-return }
@@ -59,6 +59,11 @@ interface abi {
         ret: func(subtask: string, value: option<string>, timing: option<times>) -> result<_, string>;
         host-label: func(is-stream: bool, recorded: option<string>) -> result<string, string>;
         open-pair: func(id: u64, is-stream: bool, label: option<string>) -> result<string, string>;
+        /// Live pair locations in Γ. A missing end has been dropped.
+        pair-bindings: func() -> list<tuple<string, end-pair>>;
+        move-reader: func(label: string, to: place) -> result<_, string>;
+        /// Return the last holder before Γ forgets the end.
+        drop-end: func(label: string, end: end-kind) -> result<place, string>;
         host-write: func(label: string, items: string) -> result<_, string>;
         host-read: func(label: string, capacity: u32) -> result<_, string>;
         host-done: func(label: string, count: u32, items: option<string>, status: copy-result) -> result<_, string>;

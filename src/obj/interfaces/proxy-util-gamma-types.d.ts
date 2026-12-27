@@ -28,3 +28,23 @@ export interface ElaboratedExisting {
   tag: 'existing',
   val: number,
 }
+/**
+ * # Variants
+ *
+ * ## `"readable"`
+ *
+ * ## `"writable"`
+ */
+export type EndKind = "readable" | "writable";
+/**
+ * # Variants
+ *
+ * ## `"guest"`
+ *
+ * ## `"out"`
+ */
+export type Place = "guest" | "out";
+export interface EndPair {
+  readable?: Place,
+  writable?: Place,
+}

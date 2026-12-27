@@ -1,6 +1,6 @@
 import * as WIT from './wit';
-import { Instance, ResourceRegistry } from './resources';
-import { formatArgList, formatHandle } from './wave';
+import { Instance } from './resources';
+import { formatArgList, formatHandle, type Labels } from './wave';
 
 // Who makes a call and who serves it: the UI calling an export of the guest, the UI calling the
 // host directly, e.g. a method of a host resource, or the guest calling an import.
@@ -77,7 +77,7 @@ export function callParameters(func: WIT.FuncClass, resource?: WIT.ResourceClass
 // Describes a call of `func`, jco's `key` on the callee, with `args`. Made before the call
 // takes the arguments, so owned ones show by the ids they have now.
 export function describeCall(
-  registry: ResourceRegistry, kind: CallSide, callee: Callee, func: WIT.FuncClass | undefined, key: string, args: any[],
+  registry: Labels, kind: CallSide, callee: Callee, func: WIT.FuncClass | undefined, key: string, args: any[],
 ): CallRecord {
   const name = callee.callKind === 'constructor' ? 'constructor' : func?.displayName(key) ?? WIT.kebabName(key);
   const self = callee.callKind === 'method' ? formatHandle(registry, callee.self, callee.resource, true) : undefined;

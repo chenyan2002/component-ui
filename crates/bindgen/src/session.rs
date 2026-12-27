@@ -4,7 +4,9 @@ use crate::abi::{self, GuestSession, HookSite, Times};
 use crate::rules::Binding;
 use crate::{document, pairs::Pairs};
 use abi_proxy::{Context, Error, LocalGamma, Op, Record, Runtime, Site, Writer};
-use gamma::{Elaborated, EndKind, Gamma, Kind, Location, ResourceType, Sender, Slot};
+use gamma::{
+    Elaborated, EndKind, EndPair, Gamma, Kind, Location, Place, ResourceType, Sender, Slot,
+};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
@@ -20,6 +22,16 @@ fn end_name(label: &str) -> Result<&str, Error> {
         .strip_prefix('#')
         .filter(|name| !name.is_empty())
         .ok_or_else(|| Error(format!("expected a stream or future label, got {label:?}")))
+}
+
+fn pair_binding(gamma: &Gamma, name: &str) -> Result<(Kind, EndPair), Error> {
+    let binding = gamma
+        .binding(name)
+        .ok_or_else(|| Error(format!("unknown pair #{name}")))?;
+    let Some(Location::Pair(ends)) = binding.location else {
+        return Err(Error(format!("#{name} is not a stream or future")));
+    };
+    Ok((binding.kind.clone(), ends))
 }
 
 // Same accounting as abi-proxy's component/record.rs, per execution.
@@ -482,16 +494,20 @@ impl GuestSession for Session {
     fn open_pair(&self, id: u64, stream: bool, label: Option<String>) -> Result<String, String> {
         self.hook(|rt| {
             let kind = if stream { Kind::Stream } else { Kind::Future };
+            let gamma = &mut rt.ctx_mut().0;
             let label = if let Some(label) = label {
-                let name = end_name(&label)?;
-                rt.ctx_mut()
-                    .0
-                    .attach_end(name, &kind, EndKind::Readable)
-                    .map_err(gamma_err)?;
-                name.to_owned()
+                end_name(&label)?.to_owned()
             } else {
-                rt.ctx_mut().0.open(kind, None, None).map_err(gamma_err)?
+                // A guest-created pair starts entirely inside the guest.
+                let name = gamma.open(kind.clone(), None, None).map_err(gamma_err)?;
+                gamma
+                    .attach_end(&name, &kind, EndKind::Writable)
+                    .map_err(gamma_err)?;
+                name
             };
+            gamma
+                .attach_end(&label, &kind, EndKind::Readable)
+                .map_err(gamma_err)?;
             rt.mode_mut()
                 .trace_mut()
                 .pairs
@@ -500,6 +516,45 @@ impl GuestSession for Session {
                 .bind(id, label.clone())
                 .map_err(Error)?;
             Ok(format!("#{label}"))
+        })
+    }
+
+    fn pair_bindings(&self) -> Vec<(String, EndPair)> {
+        self.gamma()
+            .bindings()
+            .filter_map(|(label, binding)| match binding.location {
+                Some(Location::Pair(ends)) => Some((format!("#{label}"), ends)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn move_reader(&self, label: String, to: Place) -> Result<(), String> {
+        self.hook(|rt| {
+            let name = end_name(&label)?;
+            let gamma = &mut rt.ctx_mut().0;
+            let (kind, ends) = pair_binding(gamma, name)?;
+            if ends.readable == Some(to) {
+                return Ok(());
+            }
+            match to {
+                Place::Guest => gamma.attach_end(name, &kind, EndKind::Readable),
+                Place::Out => gamma.detach_end(name, &kind, EndKind::Readable),
+            }
+            .map_err(gamma_err)
+        })
+    }
+
+    fn drop_end(&self, label: String, end: EndKind) -> Result<Place, String> {
+        self.hook(|rt| {
+            let name = end_name(&label)?;
+            let gamma = &mut rt.ctx_mut().0;
+            let (_, ends) = pair_binding(gamma, name)?;
+            let place = ends
+                .get(end)
+                .ok_or_else(|| Error(format!("end of {label} already dropped")))?;
+            gamma.drop_end(name, end).map_err(gamma_err)?;
+            Ok(place)
         })
     }
 

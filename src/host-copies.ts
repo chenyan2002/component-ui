@@ -22,12 +22,15 @@ export class HostCopies {
   private readonly pending = new Map<string, unknown[]>();
 
   // Flat lifts bypass jco's markHostHeld. Track both lift paths here.
-  readonly held = new Set<string>();
+  lifted(label: string) {
+    this.abi.pairs.moveReader(label, 'out');
+  }
 
   constructor(private readonly abi: AbiStore) {}
 
-  payload(label: string, type: WIT.Type) {
-    if (!this.lists.has(label)) this.lists.set(label, WIT.Vec(type));
+  payload(label: string, type: WIT.StreamClass | WIT.FutureClass) {
+    if (!this.lists.has(label)) this.lists.set(label, WIT.Vec(type._ty));
+    this.abi.pairs.typed(label, type.name);
   }
 
   private list(label: string) {
@@ -69,60 +72,85 @@ export class HostCopies {
         }
       }
       session.hostDone(label, count, values && formatValue(registry, list, values), result);
+      const mock = this.abi.mocks.get(label, values ? 'readable' : 'writable');
+      mock?.completed(values ? { count, result, items: Array.from(values) } : { count, result });
     });
   }
 
   // A lifted reader can be returned to the guest. Only its current owner
   // may drop it. For injected values jco also closes the source when the
   // guest drops its reader without pulling another chunk.
-  private drops(label: string, pair: runtime.InternalStream | runtime.InternalFuture, injected: boolean) {
+  private track(label: string, kind: 'stream' | 'future', pair: runtime.InternalStream | runtime.InternalFuture, injected: boolean) {
+    const { pairs, session, mocks } = this.abi;
+    pairs.track(label, kind, pair);
     const reader = pair.readEnd();
     const writer = pair.writeEnd();
-    const held = this.held;
-    let closed = false;
-    const close = () => {
-      if (!closed && this.abi.active) this.abi.session.hostDrop(label);
-      closed = true;
+    const mock = mocks.bind(label, writer);
+    if (mock) {
+      // jco normally pulls a JS source on the guest's first read. A mock
+      // uses the native pair directly so the writer can also go first.
+      const ignore = () => {};
+      Object.assign(reader, {
+        setHostInjectFn: ignore, setHostDropFn: ignore, setHostSource: ignore, setHostCancelFn: ignore,
+      });
+      Object.assign(writer, { setSourceRebufferFn: ignore });
+    }
+    const close = (end: 'readable' | 'writable') => {
+      if (pairs.drop(label, end) === 'out') {
+        mocks.release(label, end);
+        if (this.abi.active) session.hostDrop(label);
+      }
     };
     const clear = reader.clearHostHeld.bind(reader);
-    const drop = reader.drop.bind(reader);
+    const dropReader = reader.drop.bind(reader);
+    const dropWriter = writer.drop.bind(writer);
     Object.assign(reader, {
-      clearHostHeld() { clear(); held.delete(label); },
+      clearHostHeld() {
+        clear();
+        mocks.release(label, 'readable');
+        pairs.moveReader(label, 'guest');
+      },
       drop(options?: { allowPendingEvent?: boolean }) {
-        drop(options);
-        if (held.delete(label) || injected) close();
+        dropReader(options);
+        close('readable');
+        if (injected && !mock) close('writable');
       },
     });
-    if (injected) {
-      const dropWriter = writer.drop.bind(writer);
-      Object.assign(writer, { drop() { dropWriter(); close(); } });
-    }
-    return close;
+    Object.assign(writer, {
+      drop(options?: { allowPendingEvent?: boolean }) {
+        dropWriter(options);
+        close('writable');
+      },
+    });
+    return () => close('writable');
   }
 
   stream(label: string, pair: runtime.InternalStream, injected: boolean) {
-    const close = this.drops(label, pair, injected);
+    const close = this.track(label, 'stream', pair, injected);
     const reader = pair.readEnd();
     const read = reader.read.bind(reader);
     const take = reader.getPendingEvent.bind(reader);
     // jco queues concurrent JS reads on one end. A second event can be
     // taken before the first read's promise callback runs.
     const results: CopyResult[] = [];
+    let reading = 0;
     Object.assign(reader, {
       getPendingEvent: () => {
         const event = take();
-        if (event && this.held.has(label)) results.push(status[event.payload1 & 15]);
+        if (event && reading) results.push(status[event.payload1 & 15]);
         return event;
       },
       read: (options?: number | runtime.StreamReadOptions) => {
         const capacity = typeof options === 'number' ? options : options?.count ?? 1;
         if (this.abi.active) this.abi.session.hostRead(label, capacity);
+        reading++;
         return read(options).then(chunk => {
+          reading--;
           const many = reader.getElemMeta().typedArray || capacity !== 1;
           const values = chunk.done ? [] : many ? chunk.value as ArrayLike<unknown> : [chunk.value];
           this.done(label, values.length, results.shift() ?? (chunk.done ? 'dropped' : 'completed'), values);
           return chunk;
-        });
+        }, err => { reading--; throw err; });
       },
     });
     if (!injected) return;
@@ -138,6 +166,9 @@ export class HostCopies {
       // when jco publishes the copy, before the guest can observe readiness.
       _transfer: (args: runtime.StreamInnerCopyOptions) => {
         const complete = (code: number) => {
+          // A blocked host write owns its event. Taking it releases the
+          // shared buffer before another guest read or drop can reuse it.
+          if (writer.isCopying() && this.abi.mocks.get(label, 'writable')) writer.getPendingEvent();
           this.done(label, args.buffer.processed, status[code]);
           if (args.dropAfterCopy) close();
         };
@@ -157,7 +188,7 @@ export class HostCopies {
   }
 
   future(label: string, pair: runtime.InternalFuture, injected: boolean) {
-    this.drops(label, pair, injected);
+    this.track(label, 'future', pair, injected);
     const reader = pair.readEnd();
     const read = reader.hostRead.bind(reader);
     Object.assign(reader, {

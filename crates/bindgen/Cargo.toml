@@ -35,9 +35,9 @@ cpp_demangle = "0.5.1"
 wasm-wave = { git = "https://github.com/chenyan2002/wasm-tools.git", branch = "extend-wave-2", version = "0.263.0", default-features = false }
 
 # Pin the rewriter, runtime, label rules and trace types together.
-abi-instrument = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a3adceae0e7d537f72b630dedcccc0b4e657a1d9" }
-abi-proxy = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a3adceae0e7d537f72b630dedcccc0b4e657a1d9" }
-gamma = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a3adceae0e7d537f72b630dedcccc0b4e657a1d9" }
-trace = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a3adceae0e7d537f72b630dedcccc0b4e657a1d9" }
+abi-instrument = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a138ea0e4c5c1101f3beead0baa3c901ff7cffd4" }
+abi-proxy = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a138ea0e4c5c1101f3beead0baa3c901ff7cffd4" }
+gamma = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a138ea0e4c5c1101f3beead0baa3c901ff7cffd4" }
+trace = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a138ea0e4c5c1101f3beead0baa3c901ff7cffd4" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

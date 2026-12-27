@@ -220,6 +220,128 @@ test('error-context is a distinct WIT handle and instrumentation rejects reserve
   await assert.rejects(loadComponent(nodePlatform, reserved), /reserved for instrumentation/);
 });
 
+// Wait for a concrete jco state, without polling the trace or consuming a waitable.
+async function blocked(driver: Driver, label: string, end: 'readable' | 'writable') {
+  const { pairs } = driver.abi;
+  while (pairs.rows().find(row => row.label === label)?.[end].status !== 'blocked') {
+    await new Promise<void>(resolve => pairs.addEventListener('change', () => resolve(), { once: true }));
+  }
+}
+
+test('a mock write can block before a guest read, complete partially or lose its reader', { timeout: 5000 }, async t => {
+  const bytes = await parse(await readFile('tests/fixtures/async/copies.wat', 'utf8'));
+  const driver = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {}, true);
+  t.after(() => driver.abi.dispose());
+  const { mocks, session } = driver.abi;
+  for (const size of [1, 0]) {
+    const stream = mocks.create(WIT.Stream(WIT.U8)).writer;
+    const future = mocks.create(WIT.Future(WIT.U32)).writer;
+    await assert.rejects(driver.run(`test:mock/api.take(${future.label}, ${stream.label})`), /Expected a live/);
+    const run = driver.run(`test:mock/api.take(${stream.label}, ${future.label})`);
+    const write = stream.write(Uint8Array.of(7, 8, 9));
+    await blocked(driver, stream.label, 'writable');
+    await blocked(driver, future.label, 'readable');
+    assert.equal(session.snapshot().split('\n').filter(line =>
+      line.includes(stream.label) && line.includes('HostDone')).length, 0);
+    await assert.rejects(future.drop(), /without first writing/);
+    assert.deepEqual(await future.write(size), { count: 1, result: 'completed' });
+    await assert.rejects(future.write(2), /already finished/);
+    assert.deepEqual(await write, { count: size, result: size ? 'completed' : 'dropped' });
+    await Promise.all([stream.drop(), future.drop()]);
+    assert.equal(await run, undefined);
+    assert.deepEqual(session.pairBindings(), []);
+  }
+  const trace = session.finish().trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(trace.filter(row => row.side.Host?.startsWith('#stream') && row.HostDone)
+    .map(row => row.HostDone), [
+      { count: 1, items: null, result: 'Completed' }, { count: 0, items: null, result: 'Dropped' },
+    ]);
+});
+
+test('mock futures work in both directions and an import can return one before it is written', { timeout: 5000 }, async t => {
+  const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
+    answers: { answer: () => ({ source: 'test', value: '#future-1' }) },
+  });
+  t.after(() => driver.abi.dispose());
+  const { writer } = driver.abi.mocks.create(WIT.Future(WIT.U32));
+  const run = driver.run('test:p3s/api.resolve(4)', '42');
+  await blocked(driver, writer.label, 'readable');
+  await writer.write(42);
+  await writer.drop();
+  assert.equal(await run, undefined);
+  assert.deepEqual(driver.abi.session.pairBindings(), []);
+
+  const bytes = await parse(await readFile('tests/fixtures/async/copies.wat', 'utf8'));
+  const other = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {}, true);
+  t.after(() => other.abi.dispose());
+  await other.run('test:mock/api.make(23)', '#future-1');
+  const reader = other.abi.mocks.get('#future-1', 'readable')!;
+  assert.deepEqual(await reader.read(), { count: 1, items: [23], result: 'completed' });
+  await assert.rejects(reader.read(), /already finished/);
+  await reader.drop();
+  await other.ctx.exports._util.whenIdle();
+  assert.deepEqual(other.abi.session.pairBindings(), []);
+});
+
+test('mock streams queue host operations and drain a returned reader', { timeout: 5000 }, async t => {
+  const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
+    answers: { answer: () => undefined },
+  });
+  t.after(() => driver.abi.dispose());
+  const { mocks, session } = driver.abi;
+  const { writer } = mocks.create(WIT.Stream(WIT.U8));
+  const first = writer.write([1, 2]);
+  const next = writer.write([3, 4]);
+  const close = writer.drop();
+  assert.equal(writer.pending, 3);
+  assert.doesNotMatch(session.snapshot(), /HostWrite/);
+  const run = driver.run('test:p3s/api.count(#stream-1)', '10');
+  await Promise.all([first, next, close, run]);
+  assert.equal(writer.pending, 0);
+  await assert.rejects(writer.write([5]), /closed/);
+  await driver.run('test:p3s/api.produce(4)', '#stream-2');
+  const reader = mocks.get('#stream-2', 'readable')!;
+  const chunks = [];
+  for await (const chunk of reader.drain(2)) chunks.push(...chunk.items!);
+  assert.deepEqual(chunks, [1, 2, 3, 4]);
+  await reader.drop();
+  await driver.ctx.exports._util.whenIdle();
+  const trace = session.finish().trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(trace.filter(row => row.side.Host === '#stream-1').map(row =>
+    row.HostWrite?.items ?? row.HostDone?.count ?? 'drop'), ['[1, 2]', 2, '[3, 4]', 2, 'drop']);
+  assert.deepEqual(session.pairBindings(), []);
+});
+
+test('the host can read a stream while the import receiving it still awaits an answer', { timeout: 5000 }, async t => {
+  const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
+    answers: { answer: () => undefined },
+  });
+  t.after(() => driver.abi.dispose());
+  const run = driver.run('test:p3s/api.make(4)', '10', true);
+  await blocked(driver, '#stream-1', 'writable');
+  const reader = driver.abi.mocks.get('#stream-1', 'readable')!;
+  const chunk = await reader.read(8);
+  assert.deepEqual(chunk.items, [1, 2, 3, 4]);
+  await reader.drop();
+  const entry = entries(driver.log).find(e => e.kind === 'import');
+  assert.ok(entry?.kind === 'import' && entry.prompt);
+  assert.ok(entry.prompt.answer({ kind: 'text', text: '10' }));
+  assert.equal(await run, undefined);
+  assert.deepEqual(driver.abi.session.pairBindings(), []);
+});
+
+test('disposing the store rejects queued mock operations', async () => {
+  const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
+    answers: { answer: () => undefined },
+  });
+  const { writer } = driver.abi.mocks.create(WIT.Stream(WIT.U8));
+  const write = writer.write([1]);
+  const drop = writer.drop();
+  driver.abi.dispose();
+  await assert.rejects(write, /closed/);
+  await assert.rejects(drop, /closed/);
+});
+
 test('host streams and futures keep their labels when lowered into the guest', async t => {
   const bytes = await parse(await readFile('tests/fixtures/async/inputs.wat', 'utf8'));
   const driver = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {
@@ -232,6 +354,14 @@ test('host streams and futures keep their labels when lowered into the guest', a
   t.after(() => driver.abi.dispose());
   assert.equal(driver.importType('test:p3/host.get')?.name, 'tuple<stream<tuple<u32, item>>, future<u32>>');
   await driver.run('test:p3/api.inputs(1)', '1234');
+  assert.deepEqual(driver.abi.session.pairBindings(), []);
+  const pairs = driver.abi.pairs.rows();
+  assert.equal(pairs.length, 4);
+  for (const pair of pairs) {
+    assert.equal(pair.creator, 'host');
+    assert.deepEqual(pair.writable, { holder: 'host', status: 'dropped' });
+    assert.deepEqual(pair.readable, { holder: 'guest', status: 'dropped' });
+  }
   const trace = driver.abi.session.finish();
   assert.match(trace, /\(#stream-1, #future-1\)/);
   assert.match(trace, /"end":"#future-2"/);
@@ -304,9 +434,15 @@ test('stream lifts and a top-level future result keep their labels through host 
   api.produce = async (n: number) => readable = await produce(n);
   await driver.run('test:p3s/api.produce(4)');
   assert.ok(readable);
+  assert.deepEqual(driver.abi.pairs.rows().find(pair => pair.label === '#stream-2'), {
+    label: '#stream-2', type: 'stream<u8>', creator: 'guest', ended: false,
+    writable: { holder: 'guest', status: 'blocked' },
+    readable: { holder: 'host', status: 'idle' },
+  });
   assert.deepEqual((await readable.read(64)).value, Uint8Array.of(1, 2, 3, 4));
   await readable.return();
   await driver.ctx.exports._util.whenIdle();
+  assert.deepEqual(driver.abi.session.pairBindings(), []);
   await driver.run('test:p3s/api.resolve(4)', '40');
   const rows = driver.abi.session.finish().trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(rows.find(row => row.Call)?.Call.args, ['#stream-1']);

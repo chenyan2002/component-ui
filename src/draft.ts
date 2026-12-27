@@ -366,6 +366,16 @@ class Parse extends IDL.Visitor<Draft, any> {
       return value;
     });
   }
+  public visitAsyncHandle(t: IDL.AsyncHandle, d: Draft): any {
+    if (t.kind === 'error-context') return this.visitType(t, d);
+    return this.leaf(d, () => {
+      const label = (d as TextDraft).text.replace(/^#/, '');
+      const value = this.registry.mockReader?.(t, '#' + label);
+      if (!value) throw new Error(`Expected a live ${t.name} reader`);
+      this.use(label, false);
+      return value;
+    });
+  }
   public visitResource(t: IDL.ResourceClass, d: Draft): any {
     return this.handle(t, d, false);
   }

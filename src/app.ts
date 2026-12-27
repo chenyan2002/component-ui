@@ -27,6 +27,7 @@ const EXAMPLES: Array<[file: string, label: string]> = [
   ['variants.wasm', 'Variants'],
   ['resource.wasm', 'Resource'],
   ['wasi-http.wasm', 'WASI HTTP'],
+  ['wasi_http_p3.wasm', 'WASI HTTP (P3)'],
   ['printer.wasm', 'Printer'],
   ['fastly.wasm', 'Fastly demo app'],
 ];
@@ -218,7 +219,7 @@ export class ComponentApp extends LitElement {
   private renderWorkspace(s: Session) {
     // Shown for exports involving resources, or once the guest gets one, e.g. a stdout stream.
     // It is collapsed rather than removed, so the export cards keep their state.
-    const resources = s.exportsResources || (s.driver?.registry.rows().length ?? 0) > 0;
+    const resources = s.exportsResources || !!s.driver?.registry.rows().length || !!s.driver?.abi.pairs.size;
     return html`<wa-split-panel id="workspace" class="workspace" orientation="vertical" position="50">
       <div slot="start" class="workspace-top">
         <wa-split-panel
@@ -627,6 +628,12 @@ export class ComponentApp extends LitElement {
         return;
       }
       driver.registry.addEventListener('change', () => this.requestUpdate());
+      let hasPairs = driver.abi.pairs.size > 0;
+      driver.abi.pairs.addEventListener('change', () => {
+        const visible = driver.abi.pairs.size > 0;
+        if (visible !== hasPairs) this.requestUpdate();
+        hasPairs = visible;
+      });
       s.driver = driver;
       s.status = 'ready';
       this.interfacesOpen = true;

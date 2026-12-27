@@ -295,6 +295,6 @@ export class ImportDialogs implements MockFactory {
   }
 
   private describe(callee: Callee, func: WIT.FuncClass | undefined, key: string, args: any[]): CallRecord {
-    return describeCall(this.registry, 'import', callee, func, key, args);
+    return describeCall(this.host.mockLabels, 'import', callee, func, key, args);
   }
 }

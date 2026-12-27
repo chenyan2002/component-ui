@@ -118,6 +118,8 @@ export class ImportObserver {
     this.interfaces = byImportName(interfaces);
   }
 
+  get mockLabels() { return this.abi.mockLabels(); }
+
   public hostClass(resource: WIT.ResourceClass): Function | undefined {
     return this.classes.get(resource);
   }

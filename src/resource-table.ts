@@ -5,6 +5,7 @@ import { repeat } from 'lit/directives/repeat.js';
 import { drop, ExportsContext, watchContext } from './calls';
 import { MOCK } from './import-observer';
 import { callable, Holding, holdersText, undroppable, Instance, ResourceRegistry, Status } from './resources';
+import type { PairEnd } from './stream-pairs';
 
 const STATUS_VARIANTS: Record<Status, string> = { bound: 'success', lent: 'brand', held: 'success', moved: 'warning', dropped: 'neutral' };
 
@@ -32,12 +33,28 @@ function renderType(registry: ResourceRegistry, instance: Instance) {
 }
 
 // The header's counts, e.g. `3 bound · 1 lent · 2 ended`.
-function countsText(registry: ResourceRegistry): string {
+function countsText(registry: ResourceRegistry, livePairs: number, endedPairs: number): string {
   const counts = registry.counts();
   const parts: Array<[number, string]> = [
-    [counts.bound, 'bound'], [counts.lent, 'lent'], [counts.held, 'held'], [counts.moved + counts.dropped, 'ended'],
+    [livePairs, livePairs === 1 ? 'live pair' : 'live pairs'],
+    [counts.bound, 'bound'], [counts.lent, 'lent'], [counts.held, 'held'], [counts.moved + counts.dropped + endedPairs, 'ended'],
   ];
   return parts.filter(([n]) => n > 0).map(([n, name]) => `${n} ${name}`).join(' · ');
+}
+
+function renderEnd({ holder, status }: PairEnd, operation: 'read' | 'write') {
+  const description = {
+    idle: `No ${operation} is in progress`,
+    blocked: operation === 'write' ? 'Waiting for a read' : 'Waiting for a write',
+    pending: 'A copy or cancellation is in progress',
+    ready: 'A waitable event is ready to be taken',
+    done: 'The operation finished and this end is still open',
+    cancelled: 'The operation was cancelled',
+    dropped: 'This end is closed',
+  };
+  const variant = status === 'ready' ? 'success' : status === 'blocked' || status === 'pending' ? 'brand' : 'neutral';
+  return html`<wa-tag size="s" variant=${variant} title=${description[status]}>${status}</wa-tag>
+    <div class="instance-holders">${status === 'dropped' ? 'dropped by' : 'held by'} ${holder}</div>`;
 }
 
 // The resource instances of a component instance, one row each, by their labels in Γ, which is
@@ -57,30 +74,56 @@ export class ResourceTable extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     watchContext(this.ctx, this.onContextChange, true);
+    this.ctx.abi.pairs.addEventListener('change', this.onContextChange);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     watchContext(this.ctx, this.onContextChange, false);
+    this.ctx.abi.pairs.removeEventListener('change', this.onContextChange);
   }
 
   protected render() {
-    const { registry } = this.ctx;
+    const { registry, abi } = this.ctx;
     const rows = registry.rows();
-    const ended = rows.some((instance) => instance.state !== 'live');
+    const pairs = abi.pairs.rows();
+    const endedPairs = pairs.filter(pair => pair.ended).length;
+    const ended = endedPairs > 0 || rows.some(instance => instance.state !== 'live');
     return html`
       <div class="panel-header">
         <span class="panel-title">
           <wa-icon name="cube"></wa-icon> Resources
-          <span class="muted">${countsText(registry)}</span>
+          <span class="muted">${countsText(registry, pairs.length - endedPairs, endedPairs)}</span>
         </span>
-        <wa-button size="s" appearance="plain" ?disabled=${!ended} @click=${() => registry.dismissEnded()}>
+        <wa-button size="s" appearance="plain" ?disabled=${!ended} @click=${() => {
+          registry.dismissEnded();
+          abi.pairs.dismissEnded();
+        }}>
           Clear ended
         </wa-button>
       </div>
       <div class="resource-scroll">
-        ${rows.length === 0
-          ? html`<div class="console-empty">No resource instances yet. Call a constructor or a function that returns a resource.</div>`
+        ${pairs.length === 0 ? nothing : html`
+          <table class="resource-table pair-table" aria-label="Streams and futures">
+            <thead>
+              <tr><th>Pair</th><th>Writer</th><th aria-hidden="true"></th><th>Reader</th></tr>
+            </thead>
+            <tbody>
+              ${repeat(pairs, pair => pair.label, pair => html`
+                <tr class=${classMap({ 'pair-row': true, dead: pair.ended })} data-id=${pair.label}>
+                  <td>
+                    <code class="instance-id">${pair.label}</code>
+                    <div class="instance-type"><code>${pair.type}</code> · created by ${pair.creator}</div>
+                  </td>
+                  <td>${renderEnd(pair.writable, 'write')}</td>
+                  <td class="pair-flow" aria-hidden="true">→</td>
+                  <td>${renderEnd(pair.readable, 'read')}</td>
+                </tr>`)}
+            </tbody>
+          </table>`}
+        ${!rows.length && !pairs.length
+          ? html`<div class="console-empty">No resource instances, streams or futures yet.</div>` : nothing}
+        ${rows.length === 0 ? nothing
           : html`<table class="resource-table">
               <thead>
                 <tr><th>Instance</th><th>Status</th><th>History</th><th></th></tr>

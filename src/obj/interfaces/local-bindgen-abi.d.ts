@@ -7,6 +7,9 @@ export type CopyResult = import('./proxy-recorder-types.js').CopyResult;
 export type ResourceType = import('./proxy-util-gamma-types.js').ResourceType;
 export type Sender = import('./proxy-util-gamma-types.js').Sender;
 export type Elaborated = import('./proxy-util-gamma-types.js').Elaborated;
+export type EndKind = import('./proxy-util-gamma-types.js').EndKind;
+export type EndPair = import('./proxy-util-gamma-types.js').EndPair;
+export type Place = import('./proxy-util-gamma-types.js').Place;
 export type Binding = import('./local-bindgen-gamma.js').Binding;
 /**
  * # Variants
@@ -120,6 +123,15 @@ export class Session implements Disposable {
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
   openPair(id: bigint, isStream: boolean, label: string | undefined): string;
+  pairBindings(): Array<[string, EndPair]>;
+  /**
+  * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
+  */
+  moveReader(label: string, to: Place): void;
+  /**
+  * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
+  */
+  dropEnd(label: string, end: EndKind): Place;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */

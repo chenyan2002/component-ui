@@ -888,8 +888,19 @@ trace-pane {
 .resource-row {
   animation: row-highlight 1.5s ease-out;
 }
-.resource-row.dead > td:not(.row-actions) {
+.resource-table .dead > td:not(.row-actions) {
   opacity: 0.6;
+}
+.pair-table td:first-child {
+  width: 44%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pair-table .pair-flow {
+  color: var(--wa-color-text-quiet);
+  vertical-align: middle;
+  text-align: center;
+  font-size: var(--wa-font-size-l);
 }
 @keyframes row-highlight {
   from {

@@ -10,7 +10,7 @@ its own memory and live jco pair lookup.
 ## Shared definitions
 
 [Cargo.toml](Cargo.toml) pins the rewriter, runtime, label rules and trace
-reader to [one revision](https://github.com/chenyan2002/proxy-component/tree/a3adceae0e7d537f72b630dedcccc0b4e657a1d9).
+reader to [one revision](https://github.com/chenyan2002/proxy-component/tree/a138ea0e4c5c1101f3beead0baa3c901ff7cffd4).
 Run `npm run build:bindgen` at the repository root to sync [wit/deps](wit/deps)
 from Cargo's checkout, then build and transpile the component into [src/obj](../../src/obj).
 The tests check that both WIT files match their pinned sources.

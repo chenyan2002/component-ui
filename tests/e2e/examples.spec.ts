@@ -344,6 +344,43 @@ test('async callbacks show their signature and keep instrumentation private', as
   await arg(card, 0).locator('input').fill('1');
   await call(card);
   await expectCall(page, 'test:ready/api.callback(1)', 'ok', '21');
+  const pairs = page.locator('.pair-row');
+  await expect(pairs).toHaveCount(2);
+  await expect(pairs.locator('.instance-holders')).toHaveText(Array(4).fill('dropped by guest'));
+  await page.locator('resource-table wa-button', { hasText: 'Clear ended' }).click();
+  await expect(page.locator('.resource-pane')).toBeHidden();
+});
+
+test('stream and future pairs show both holders without pulling data', async ({ page }) => {
+  await loadExample(page, 'wasi_http_p3.wasm');
+  await applyImports(page, {
+    'wasi:http/types@0.3.2': `
+      export class Fields { static fromList() { return new Fields(); } }
+      export class Response {
+        static new() { return [new Response(), Promise.resolve({ tag: 'ok' })]; }
+        setStatusCode() {}
+      }`,
+  });
+  await call(funcCard(page, 'handle'));
+  const request = 'wasi:http/types/request@0.3.2';
+  await answerImport(page, request + '.get-method(#borrow-request-1)', prompt => choose(picker(prompt), 'get'));
+  await answerImport(page, request + '.get-path-with-query(#borrow-request-1)');
+  await expectCall(page, 'wasi:http/handler@0.3.2.handle(#request-1)', 'ok', 'ok(#response-1)');
+  const pairs = page.locator('.pair-row');
+  await expect(pairs).toHaveCount(3);
+  for (const label of ['#stream-1', '#future-1']) {
+    const pair = pairs.filter({ hasText: label });
+    await expect(pair).toContainText('created by guest');
+    await expect(pair.locator('.instance-holders')).toHaveText(['held by guest', 'held by host']);
+  }
+  const ends = pairs.first().locator('wa-tag');
+  await expect(ends).toHaveText(['blocked', 'idle']);
+  await expect(ends.first()).toHaveAttribute('title', 'Waiting for a read');
+  await expect(ends.last()).toHaveAttribute('title', 'No read is in progress');
+  await expect(pairs.last()).toContainText('created by host');
+  await expect(pairs.last().locator('.instance-holders')).toHaveText(['dropped by host', 'dropped by guest']);
+  await page.locator('resource-table wa-button', { hasText: 'Clear ended' }).click();
+  await expect(pairs).toHaveCount(2);
 });
 
 test('two async imports can be pending before the guest resumes', async ({ page }) => {

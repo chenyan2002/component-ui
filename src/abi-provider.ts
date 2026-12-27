@@ -15,6 +15,7 @@ import * as resource from '@bytecodealliance/jco-cm-runtime/intrinsics/resource'
 import * as stream from '@bytecodealliance/jco-cm-runtime/intrinsics/stream';
 import * as string from '@bytecodealliance/jco-cm-runtime/intrinsics/string';
 import * as waitable from '@bytecodealliance/jco-cm-runtime/intrinsics/waitable';
+import { MockFuture } from './mock-ends';
 import { FutureResult, type HostCopies } from './host-copies';
 import type { Session } from './obj/interfaces/local-bindgen-abi';
 
@@ -113,7 +114,7 @@ export function provider(session: Session, ids: PairIds | undefined, guide: bool
       const [handle] = lift.liftFlatU32({ ...args, params: args.params?.slice() });
       const label = session.sourceOf(instance, Number(handle));
       const result = fn(args);
-      copies.held.add(label);
+      copies.lifted(label);
       pairs.labels.set(result[0] as object, label);
       return result;
     };
@@ -127,14 +128,14 @@ export function provider(session: Session, ids: PairIds | undefined, guide: bool
   const streamNewFromLift: typeof stream.streamNewFromLift = (context, options) => {
     const name = session.sourceOf(options.componentIdx, options.streamEndWaitableIdx);
     const value = stream.streamNewFromLift(context, options);
-    copies.held.add(name);
+    copies.lifted(name);
     pairs.labels.set(value, name);
     return value;
   };
   const futureNewFromLift: typeof future.futureNewFromLift = (context, options) => {
     const name = session.sourceOf(options.componentIdx, options.futureEndWaitableIdx);
     const value = future.futureNewFromLift(context, options);
-    copies.held.add(name);
+    copies.lifted(name);
     pairs.labels.set(value, name);
     return value;
   };
@@ -156,6 +157,47 @@ export function provider(session: Session, ids: PairIds | undefined, guide: bool
     };
   }
 
+  // In direct trampolines jco creates a pair first, then supplies the
+  // host value to the injection helper. Match those steps by writer,
+  // so the host label is never mistaken for a new guest pair.
+  const deferred = new WeakMap<object, (label: string | undefined) => void>();
+  let direct = false;
+  function createDirect<T>(create: () => T) {
+    const previous = direct;
+    direct = true;
+    try { return create(); } finally { direct = previous; }
+  }
+  function register(writer: object, open: (label: string | undefined) => void) {
+    if (direct) deferred.set(writer, open);
+    else open(label);
+  }
+  function inject(writer: object, source: unknown) {
+    const open = deferred.get(writer);
+    if (!open) return;
+    deferred.delete(writer);
+    open(pairs.labels.get(source as object));
+  }
+  const createStream: typeof stream.createStream = (...args) => createDirect(() => stream.createStream(...args));
+  const createFuture: typeof future.createFuture = (...args) => createDirect(() => future.createFuture(...args));
+  const genReadFnFromLowerableStream: typeof stream.genReadFnFromLowerableStream = (context, source) => {
+    const read = stream.genReadFnFromLowerableStream(context, source);
+    const name = pairs.labels.get(source as object);
+    if (name) pairs.labels.set(read, name);
+    return read;
+  };
+  const genStreamHostInjectFn: typeof stream.genStreamHostInjectFn = (context, options) => {
+    inject(options.hostWriteEnd, options.readFn);
+    return stream.genStreamHostInjectFn(context, options);
+  };
+  const isFutureLowerableObject: typeof future.isFutureLowerableObject = value =>
+    value instanceof MockFuture || future.isFutureLowerableObject(value);
+  const genFutureHostInjectFn: typeof future.genFutureHostInjectFn = (context, options) => {
+    const { promise } = options;
+    inject(options.hostWriteEnd, promise);
+    return future.genFutureHostInjectFn(context, promise instanceof FutureResult
+      ? { ...options, promise: Promise.resolve(promise.value) } : options);
+  };
+
   const initializeComponentAsyncStateClass: typeof component.initializeComponentAsyncStateClass =
     context => class extends component.initializeComponentAsyncStateClass(context) {
       constructor(options: { componentIdx: number }) {
@@ -167,16 +209,20 @@ export function provider(session: Session, ids: PairIds | undefined, guide: bool
     context => class extends stream.initializeInternalStreamClass(context) {
       constructor(options: runtime.InternalStreamOptions) {
         super(options);
-        const name = session.openPair(pairs.register(this), true, label);
-        copies.stream(name, this, label !== undefined);
+        register(this.writeEnd(), label => {
+          const name = session.openPair(pairs.register(this), true, label);
+          copies.stream(name, this, label !== undefined);
+        });
       }
     };
   const initializeInternalFutureClass: typeof future.initializeInternalFutureClass =
     context => class extends future.initializeInternalFutureClass(context) {
       constructor(options: runtime.InternalFutureOptions) {
         super(options);
-        const name = session.openPair(pairs.register(this), false, label);
-        copies.future(name, this, label !== undefined);
+        register(this.writeEnd(), label => {
+          const name = session.openPair(pairs.register(this), false, label);
+          copies.future(name, this, label !== undefined);
+        });
       }
     };
   const lowerFlatStream: typeof lower.lowerFlatStream = (...args) => lowering(lower.lowerFlatStream(...args));
@@ -184,8 +230,9 @@ export function provider(session: Session, ids: PairIds | undefined, guide: bool
   return {
     ...modules,
     'intrinsics/component': { ...component, initializeComponentAsyncStateClass },
-    'intrinsics/stream': { ...stream, initializeInternalStreamClass, streamNewFromLift },
-    'intrinsics/future': { ...future, initializeInternalFutureClass, futureNewFromLift },
+    'intrinsics/stream': { ...stream, initializeInternalStreamClass, streamNewFromLift, createStream,
+      genReadFnFromLowerableStream, genStreamHostInjectFn },
+    'intrinsics/future': { ...future, initializeInternalFutureClass, futureNewFromLift, createFuture, genFutureHostInjectFn, isFutureLowerableObject },
     'intrinsics/lift': { ...lift, liftFlatStream, liftFlatFuture },
     'intrinsics/lower': { ...lower, lowerFlatStream, lowerFlatFuture },
   };
