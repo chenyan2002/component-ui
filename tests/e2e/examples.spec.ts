@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
@@ -168,7 +169,7 @@ test('kv-store: host resources created in the UI are passed to handle', async ({
   const pollable = resource(page, 'fastly:compute/async-io/pollable@0.1.0');
   await pollable.locator('.section-summary').click();
   await call(funcCard(pollable, 'new-ready'));
-  await expectCall(page, 'fastly:compute/async-io/pollable@0.1.0.new-ready()', 'ok', '#pollable-2// javascript');
+  await expectCall(page, 'fastly:compute/async-io/pollable@0.1.0.new-ready()', 'ok', '#pollable-1// javascript');
 
   const setMethod = funcCard(request, 'set-method');
   await choose(picker(arg(setMethod, 0)), 'request-1');
@@ -184,17 +185,17 @@ test('kv-store: host resources created in the UI are passed to handle', async ({
   // The guest accepts them; imports the stubs leave out are mocked.
   const handle = funcCard(page, 'handle');
   await choose(picker(arg(handle, 0)), 'request-1');
-  await choose(picker(arg(handle, 1)), 'pollable-2');
+  await choose(picker(arg(handle, 1)), 'pollable-1');
   await call(handle);
   await answerImport(page, 'fastly:private/privileged-kv-store-service.get()', async (prompt) => {
     await choose(picker(prompt), 'ok');
     await choose(picker(prompt, 1), { label: 'New mock service' });
   });
-  await expect(row(page, 'service-3').locator('.instance-type')).toHaveText('service · mock');
+  await expect(row(page, 'service-1').locator('.instance-type')).toHaveText('service · mock');
   // The guest goes on to the next import; failing it fails the call.
   await expect(importPrompt(page)).toBeVisible();
   await importPrompt(page).locator('wa-button', { hasText: 'Trap' }).click();
-  await expectCall(page, 'fastly:compute/http-incoming@0.1.0.handle(#request-1, #pollable-2)', 'error', /^Trapped at /);
+  await expectCall(page, 'fastly:compute/http-incoming@0.1.0.handle(#request-1, #pollable-1)', 'error', /^Trapped at /);
 });
 
 test('kv-store: a host resource function the UI calls prompts in the call entry, not again under it', async ({ page }) => {
@@ -332,4 +333,24 @@ test('loading: upload, switching components and rejecting other files', async ({
   await page.locator('#wasmFileInput').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hi') });
   await expectCall(page, 'load notes.txt', 'error', 'notes.txt is not a .wasm file.');
   await expect(callEntry(page, 'load notes.txt')).toHaveCount(1);
+});
+
+test('async callbacks show their signature and keep instrumentation private', async ({ page }) => {
+  await uploadFixture(page, 'async/pick.wat');
+  await expect(page.locator('body')).not.toContainText('proxy:abi/hooks');
+  const card = funcCard(page, 'callback');
+  await expect(card.locator('.signature')).toContainText('async callback');
+  await arg(card, 0).locator('input').fill('1');
+  await call(card);
+  await expectCall(page, 'test:ready/api.callback(1)', 'ok', '21');
+});
+
+test('two async imports can be pending before the guest resumes', async ({ page }) => {
+  await uploadFixture(page, 'async/race.wat');
+  await applyImports(page, { 'test:p3/host': readFileSync('tests/fixtures/async/host.js', 'utf8') });
+  const card = funcCard(page, 'race');
+  await arg(card, 0).locator('input').fill('101');
+  await call(card);
+  await expectCall(page, 'test:p3/api.race(101)', 'ok', '10201010');
+  await expect(page.locator('.log-import-output')).toHaveCount(2);
 });

@@ -112,7 +112,7 @@ test('mock host resources stand in for the arguments a host would create', async
     await expect(chosen(picker(prompt))).toHaveText('New mock fields');
   });
   // Items are added and removed one by one. A `list<u8>` is typed as text, sent as UTF-8, or as hex.
-  await answerImport(page, 'wasi:http/types/fields@0.2.3.entries(#borrow-fields-3)', async (prompt) => {
+  await answerImport(page, 'wasi:http/types/fields@0.2.3.entries(#borrow-fields-1)', async (prompt) => {
     const add = prompt.locator('wa-button', { hasText: 'Add item' });
     await add.click();
     await add.click();
@@ -143,18 +143,18 @@ test('mock host resources stand in for the arguments a host would create', async
     await prompt.locator('wa-input input').fill('/');
   });
   await answerImport(page, 'wasi:http/types/incoming-request@0.2.3.consume(#borrow-incoming-request-1)', selectMock('incoming-body'));
-  await answerImport(page, 'wasi:http/types/incoming-body@0.2.3.stream(#borrow-incoming-body-4)', selectMock('input-stream'));
+  await answerImport(page, 'wasi:http/types/incoming-body@0.2.3.stream(#borrow-incoming-body-1)', selectMock('input-stream'));
 
   // The guest builds a real response with the shim, and hands it to the mock outparam: the
   // host can't handle a mock, so that call shows in the console, with the response it sends.
-  await expectCall(page, 'wasi:http/incoming-handler@0.2.3.handle(#incoming-request-1, #response-outparam-2)', 'ok', '');
-  const set = callEntry(page, 'wasi:http/incoming-handler@0.2.3.handle(#incoming-request-1, #response-outparam-2)')
-    .locator('.log-import', { hasText: 'wasi:http/types/response-outparam@0.2.3.set(#response-outparam-2' });
-  await expect(set.locator('.log-call')).toContainText('#outgoing-response-7');
+  await expectCall(page, 'wasi:http/incoming-handler@0.2.3.handle(#incoming-request-1, #response-outparam-1)', 'ok', '');
+  const set = callEntry(page, 'wasi:http/incoming-handler@0.2.3.handle(#incoming-request-1, #response-outparam-1)')
+    .locator('.log-import', { hasText: 'wasi:http/types/response-outparam@0.2.3.set(#response-outparam-1' });
+  await expect(set.locator('.log-call')).toContainText('#outgoing-response-1');
   await expect(set.locator('.log-output pre')).toHaveText('HTTP 200\ncontent-length: 30\n\nHello, wasi:http/proxy world!\n');
   await expect(row(page, 'incoming-request-1').locator('.instance-type')).toHaveText('incoming-request · mock');
-  await expect(row(page, 'response-outparam-2').locator('wa-tag')).toHaveText('moved');
-  await expect(row(page, 'outgoing-response-7').locator('.instance-type')).toHaveText('outgoing-response · host');
+  await expect(row(page, 'response-outparam-1').locator('wa-tag')).toHaveText('moved');
+  await expect(row(page, 'outgoing-response-1').locator('.instance-type')).toHaveText('outgoing-response · host');
 });
 
 test('Save writes the console as an answers file the CLI replays, with the happy path\'s answers marked', async ({ page }) => {

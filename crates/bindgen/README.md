@@ -1,0 +1,115 @@
+# Component UI bindings
+
+The [bindgen world](wit/bindgen.wit) exposes WIT decoding, symbol demangling,
+[WAVE](wit/wave.wit), [resource rules](wit/gamma.wit), [trace inspection](wit/trace.wit)
+and [ABI instrumentation and sessions](wit/abi.wit) in one component.
+[The app and CLI](../../src/bindgen.ts) compile its core modules once. A shared
+instance handles stateless operations. Each guest gets a fresh instance with
+its own memory and live jco pair lookup.
+
+## Shared definitions
+
+[Cargo.toml](Cargo.toml) pins the rewriter, runtime, label rules and trace
+reader to [one revision](https://github.com/chenyan2002/proxy-component/tree/a3adceae0e7d537f72b630dedcccc0b4e657a1d9).
+Run `npm run build:bindgen` at the repository root to sync [wit/deps](wit/deps)
+from Cargo's checkout, then build and transpile the component into [src/obj](../../src/obj).
+The tests check that both WIT files match their pinned sources.
+
+- `proxy:util/gamma-types` defines resource ownership, senders and elaborated
+  handles. `proxy:recorder/types@0.1.0` defines trace sides and copy results.
+  [wit-bindgen](src/lib.rs) maps these directly to `gamma::types` and `trace::types`.
+- The local session methods return recoverable errors for invalid user input.
+  They access the same Γ as the ABI hooks. Each label prefix has its own
+  counter, so the first resources named `x` and `y` are `#x-1` and `#y-1`.
+- Open the export task before relating its arguments. Pass its ID to `relate`
+  for lends. `exportRet` releases only that task's lends. Use `checkFree` for
+  form validation. `elab` reserves a new label until the object is attached.
+
+The [default loader](index.mjs) resolves Wasm files next to the generated JS.
+Bundlers can pass `getCoreModule(name)` to `createBindgen`.
+
+## Inspect a recording
+
+```js
+import { createBindgen } from './crates/bindgen/index.mjs';
+
+const { trace: { inspect, Cursor } } = await createBindgen();
+const { observations, skipped } = inspect(text);
+for (const row of observations) {
+  console.log(row.number, row.sourceLine, row.display, row.predecessors);
+}
+```
+
+`display` uses Rust's `Display` implementation. Observation numbers and
+predecessors start at one. `sourceLine` counts physical lines, including
+those reported in `skipped`. Keep `text` for repairs and `row.raw` for lossless
+reordering. The timing fields `at`, `overhead`, `calledAt` and `returnedAt` are
+optional `bigint` values in nanoseconds.
+
+`Cursor.parse(text)` and `Session.replay` reject malformed nonblank lines.
+The cursor's `next()`, `nextOf(side)` and `pending()` return JSON strings or
+`undefined`. Only a successful `push(json)` consumes an observation. Independent
+host operations can move across guest observations. `finish()` checks that
+every observation was consumed. Dispose cursors and sessions with
+`resource[Symbol.dispose]()` in a `finally` block.
+
+## Run a guest
+
+```js
+const { abi: { prepare, Session } } = await createBindgen({ pairId });
+const { component, sites } = prepare(originalBytes);
+const session = Session.recordRun(sites, true);
+try {
+  const hooks = {
+    before: session.before.bind(session),
+    after: session.after.bind(session),
+    event: session.event.bind(session),
+  };
+  // The caller supplies the jco loader and the guest's WIT imports.
+  const guest = await loadGuest(component, { 'proxy:abi/hooks': hooks });
+  const task = session.openExport();
+  session.startExport(task, 'm.run', ['1']);
+  const value = await guest.run(1);
+  session.exportRet(task, String(value), []);
+  console.log(session.finish());
+} finally {
+  session[Symbol.dispose]();
+}
+```
+
+The example assumes a numeric argument and return. Pass WAVE strings at WIT
+boundaries. For replay, use `Session.replay(sites, true, text)` and a fresh
+guest. Each session owns its labels, calls, pair bindings and cursor. The
+first failed hook stops the session. `snapshot()` retains the accepted JSONL
+prefix. `finish()` also checks for unfinished calls and export tasks.
+
+- Wrap a guest resource destructor in `startResourceDrop(handle)` and
+  `endResourceDrop()` so the runtime can attribute its imports to the drop.
+- Forward imports through `call` and `ret`. The former returns a subtask ID
+  and an optional recorded result. The host decides when to deliver it.
+  The runtime checks the guest's actual observations. The [replay tests](../../tests/node/replay.test.ts)
+  exercise both immediate and suspended waits.
+- With pair tracking enabled, `pairId(instance, handle)` must look up the
+  live stream or future in the current jco store. Create a runtime per independent
+  store. Bind each fresh pair with `openPair`. For host-created streams or futures,
+  pass through the label from `hostLabel` as in the [ABI store](../../src/abi-instrument.ts).
+  Labels such as `#stream-1` appear in the recording. The pair ID stays local.
+- Pass `false` for traces that name streams and futures by raw handles
+  such as `@0:1`. If allocation changes, those traces can diverge before the
+  first wait. The original trace lacks the mapping needed to recover pair IDs.
+
+## Verification and scope
+
+`npm run test:node` compares every upstream sample against its formatted
+lines and predecessor sets, then exercises the WIT resources. Run `npm test` to exercise
+[callback exports and overlapping imports](../../tests/e2e/examples.spec.ts) in Chromium. The [app loader](../../src/loader.ts) uses the
+[store](../../src/abi-instrument.ts) and [jco provider](../../src/abi-provider.ts) to run
+every guest, including those without hook sites. Imports called during
+instantiation appear only in the host call log because there is no export
+task yet.
+
+The internal `Driver.create` option `check` compares a live execution against
+a trace. Set `guide` to choose among ready waitables
+and `pairs` to resolve stream and future identities. This check still runs
+the supplied imports. Automatic recorder clock sampling, comprehensive
+resource forwarding and a replay scheduler remain separate work.

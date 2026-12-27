@@ -27,7 +27,8 @@ which lets the guest suspend while you answer/mock an import.
 
 The same engine runs without the UI, e.g. for an agent to debug a component. Calls are written
 as the console shows them, with [WAVE](https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-wave)
-arguments. It needs Node 23 or later; `--help` lists its options.
+arguments. It needs a JSPI-capable Node.
+Run `--help` to list its options.
 
 ```sh
 npm run build:cli
@@ -57,11 +58,13 @@ ln -s "$PWD/skills/component-ui" ~/.claude/skills/component-ui
    `wit-parser` and `wit-component`. It decodes the component's WIT and emits JavaScript that
    builds a type description (see [`src/wit.ts`](src/wit.ts)) of its imports and exports. It
    also reads and writes values in WAVE, with proxy-component's fork of `wasm-wave`.
-2. **Transpile.** The component itself is transpiled in the browser by
-   [jco](https://github.com/bytecodealliance/jco), with JSPI enabled for imports and exports.
-3. **Instantiate.** WASI imports come from the preview2 shim, unless it is turned off; other
-   imports come from your JavaScript, with console prompts and mocks standing in for whatever is
-   missing ([`src/dialog.ts`](src/dialog.ts)).
+2. **Transpile.** The [loader](src/loader.ts) runs the [ABI rewriter](src/abi-instrument.ts) on every component
+   and passes the result to [jco](https://github.com/bytecodealliance/jco).
+   Components without hook sites keep their original bytes. The original WIT
+   determines what you see in the UI.
+3. **Instantiate.** Each guest gets its own ABI session, pair bindings
+   and waitable sets. The Preview 2 shim supplies WASI 0.2 unless turned off.
+   WASI 0.3 imports keep their versions and use JavaScript or [mocks](src/dialog.ts).
 4. **Render.** The UI is built with [Lit](https://lit.dev/) and
    [Web Awesome](https://webawesome.com/), and is essentially an interpreter over WIT types.
 
@@ -84,17 +87,22 @@ npx playwright install chromium
 npm test
 ```
 
-The core also runs headless in Node, without the UI. [`tests/node`](tests/node) checks that, and
-needs a Node with JSPI.
+The [Node tests](tests/node) cover the CLI, shared engine and ABI runtime.
+They need Node with JSPI and use Cargo to fetch fixtures from the pinned
+proxy-component revision. The Node and browser suites share the
+[async guest fixtures](tests/fixtures/async).
 
 ```sh
 npm run test:node
 ```
 
-### Rebuilding the bindgen component
+### Regenerating bindings
 
-`src/obj` is checked in, so this is only needed after changing `crates/bindgen`. It requires
-Rust with the `wasm32-wasip2` target:
+The browser and CLI use the generated files checked into [`src/obj`](src/obj).
+One [Rust component](crates/bindgen/README.md) provides WIT decoding, WAVE,
+resource labels, ABI instrumentation and trace handling. After changing its
+Rust code, WIT or dependencies, regenerate the bindings with stable Rust and
+jco. The build syncs the WIT types from the pinned proxy-component checkout.
 
 ```sh
 rustup target add wasm32-wasip2
@@ -103,15 +111,18 @@ npm run build:bindgen
 
 ## Known limitations
 
-- Currently only supports p2 component. Deterministically replaying p3 component is future work.
+- P3 execution supports async functions, callbacks and suspended waits. The
+  current trace pane and CLI replay commands still use the existing call log.
+  P3 schedule editing and interactive stream and future controls are pending.
+  Provide live streams and futures from JavaScript. Error contexts are opaque.
 - A real host object's method that receives a mock argument isn't routed to a prompt, so it may still fail in the host code.
 - Calls are shown with their versioned interface, e.g. `wasi:http/types/fields@0.2.3.from-list(…)`,
   but the version isn't always the one the guest imported:
   - Semver-compatible versions of an interface (e.g., `wasi:io/streams@0.2.0` and `@0.2.3`) are
     merged into the newest one, so calls through either show as `@0.2.3`.
-  - jco merges incompatible versions (e.g., 0.2.0 and 0.3.0) into one unversioned import, so
-    a call can't be told apart by version: it is shown with, and a prompt asks for, the types
-    of the first version that has the function, which may be the wrong form for the other.
+  - jco may merge other incompatible interfaces into one unversioned import.
+    The loader rejects an ambiguous import before instantiation.
+    WASI 0.3 interfaces keep their versioned specifiers.
 - Component instantiation and resource destructor cannot be made asynchronous. This means, in browser,
   we can't mock import calls inside these two places. We either need a JS stub for these imports or provide
   the response via the answer file. CLI doesn't have this restriction, as the responses are given from the file.

@@ -1,9 +1,10 @@
 /// <reference lib="esnext.disposable" />
 
-import type { Root } from './target/js/p3-runtime.js';
-export type * from './target/js/interfaces/local-p3-api.js';
+import type { Root } from '../../src/obj/bindgen.js';
 
-export function createRuntime(options?: {
+export function createBindgen(options?: {
   pairId?: (instance: number, handle: number) => bigint | undefined;
   getCoreModule?: (name: string) => WebAssembly.Module | Promise<WebAssembly.Module>;
-}): Promise<Root['api']>;
+}): Promise<Root>;
+
+export function compileCore(url: URL): Promise<WebAssembly.Module>;

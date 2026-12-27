@@ -1,0 +1,39 @@
+package local:bindgen;
+
+interface trace {
+    use proxy:recorder/types@0.1.0.{side};
+    record observation {
+        /// Dense number, starting at one. Predecessors use this numbering.
+        number: u32,
+        source-line: u32,
+        raw: string,
+        display: string,
+        side: side,
+        %with: list<string>,
+        predecessors: list<u32>,
+        at: option<u64>,
+        overhead: option<u64>,
+        called-at: option<u64>,
+        returned-at: option<u64>,
+    }
+    record diagnostic {
+        source-line: u32,
+        message: string,
+    }
+    record document {
+        observations: list<observation>,
+        skipped: list<diagnostic>,
+    }
+    /// Inspect valid observations even in a file with interleaved console output.
+    inspect: func(text: string) -> result<document, string>;
+
+    /// The upstream DAG cursor. Only successful checks consume observations.
+    resource cursor {
+        parse: static func(text: string) -> result<cursor, string>;
+        next: func() -> option<string>;
+        next-of: func(owner: side) -> option<string>;
+        pending: func() -> option<string>;
+        push: func(json: string) -> result<_, string>;
+        finish: func() -> result<_, string>;
+    }
+}

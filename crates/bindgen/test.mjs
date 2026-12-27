@@ -1,17 +1,32 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { parse } from '@bytecodealliance/jco';
-import { createRuntime } from './index.mjs';
+import { createBindgen } from './index.mjs';
 
-const { Cursor, Session, inspect, prepare } = await createRuntime();
-const samples = new URL('../../../proxy-component/crates/trace/samples/', import.meta.url);
+const { trace: { Cursor, inspect }, abi: { Session, prepare } } = await createBindgen();
+// Use the samples shipped with the exact trace dependency in Cargo.lock.
+const metadata = JSON.parse(execFileSync('cargo', [
+  'metadata', '--locked', '--format-version', '1', '--filter-platform', 'wasm32-wasip2',
+], { cwd: import.meta.dirname, encoding: 'utf8' }));
+const trace = metadata.packages.find(pkg => pkg.name === 'trace');
+const samples = new URL('samples/', pathToFileURL(trace.manifest_path));
 const sample = name => readFileSync(new URL(name, samples), 'utf8');
 
 function own(t, resource) {
   t.after(() => resource[Symbol.dispose]());
   return resource;
 }
+
+test('WIT dependencies match the proxy-component revision pinned by Cargo', () => {
+  for (const name of ['util.wit', 'recorder.wit']) {
+    const vendored = new URL('wit/deps/' + name, import.meta.url);
+    const upstream = new URL('../../assets/' + name, pathToFileURL(trace.manifest_path));
+    assert.deepEqual(readFileSync(vendored), readFileSync(upstream), 'Regenerate ' + name + ' with npm run build:bindgen');
+  }
+});
 
 for (const name of readdirSync(samples).filter(name => name.endsWith('.trace'))) {
   test(`upstream display, predecessors and cursor for ${name}`, t => {
@@ -85,7 +100,7 @@ test('cursor rejects an early delivery without consuming it and permits independ
 test('prepare returns rewritten bytes and indexed hook metadata', async () => {
   const empty = await parse('(component)');
   assert.deepEqual(prepare(empty), { component: empty, sites: [] });
-  const guest = await parse(readFileSync(new URL('../../experiments/p3-jco/pick.wat', import.meta.url), 'utf8'));
+  const guest = await parse(readFileSync(new URL('../../tests/fixtures/async/pick.wat', import.meta.url), 'utf8'));
   const { component, sites } = prepare(guest);
   assert.notDeepEqual(component, guest);
   const callback = sites.find(site => site.kind === 'callback');
@@ -143,9 +158,9 @@ test('an async lift exiting does not count as its caller reporting the export re
   assert.throws(() => recording.finish(), /unfinished export/);
 });
 
-test('pair IDs stay local and endpoint labels survive a handoff to the host', async t => {
+test('pair IDs stay local and stream and future labels survive a handoff to the host', async t => {
   const id = 9007199254740993n;
-  const api = await createRuntime({ pairId: (i, h) => i === 2 && h === 4 ? id : undefined });
+  const { abi: api } = await createBindgen({ pairId: (i, h) => i === 2 && h === 4 ? id : undefined });
   const session = own(t, api.Session.recordRun([], true));
   const task = session.openExport();
   session.startExport(task, 'm.make', []);
@@ -162,4 +177,19 @@ test('pair IDs stay local and endpoint labels survive a handoff to the host', as
   assert.deepEqual(observations[1].with, [label]);
   assert.deepEqual([...observations[2].predecessors], [2]);
   assert.deepEqual([...observations[4].predecessors], [4]);
+});
+
+test('two guests can use the same handle for different pairs at the same time', async t => {
+  const [a, b] = await Promise.all([41n, 82n].map(id => createBindgen({
+    pairId: (instance, handle) => instance === 1 && handle === 2 ? id : undefined,
+  })));
+  const left = own(t, a.abi.Session.recordRun([], true));
+  const right = own(t, b.abi.Session.recordRun([], true));
+  left.openPair(41n, true, undefined);
+  right.openPair(82n, false, undefined);
+  assert.equal(left.sourceOf(1, 2), '#stream-1');
+  assert.equal(right.sourceOf(1, 2), '#future-1');
+  assert.throws(() => left.checkFree('stream-1'), /already bound/);
+  right.checkFree('stream-1');
+  assert.equal(left.sourceOf(1, 2), '#stream-1');
 });

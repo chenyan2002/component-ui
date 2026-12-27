@@ -1,4 +1,5 @@
 import * as WIT from './wit';
+import type { AbiStore } from './abi-instrument';
 import { CallRecord, Callee, describeCall, describeDrop } from './call-record';
 import { TRAP } from './answering';
 import { LogEntry } from './log';
@@ -10,6 +11,7 @@ import { formatHandle, formatResult, formatThrown, formatValue, labelsOf, sameSh
 export interface ExportsContext {
   // Exports of the instantiated component, as returned by jco's `instantiate`.
   exports: any;
+  abi: AbiStore;
   log(call: CallRecord): LogEntry;
   registry: ResourceRegistry;
   host: ImportObserver;
@@ -175,17 +177,20 @@ async function run(
       });
     });
   }
+  // Open the task before relating arguments so Γ can scope the host's lends.
+  const id = ctx.abi.session.openExport();
   try {
-    // The arguments cross into the guest as the call starts, before it can use them.
     try {
-      registry.sent(handles, record.label);
+      registry.sent(handles, record.label, id);
     } catch (err) {
       entry.error(err);
       return check.trapped();
     }
-    return await settle(ctx, target, func, invoke, entry, check, (owned) => (labels) => registry.returned(owned, record.label, labels));
+    const task = ctx.abi.startExport(id, record.callee, record.args);
+    return await settle(ctx, target, func, invoke, entry, check,
+      owned => labels => registry.returned(owned, record.label, labels), task);
   } finally {
-    registry.endScope();
+    registry.endScope(id);
   }
 }
 
@@ -194,6 +199,7 @@ async function run(
 async function settle(
   ctx: ExportsContext, target: CallTarget, func: WIT.FuncClass, invoke: () => any, entry: LogEntry, check: ResultCheck,
   relate: (owned: Array<[WIT.ResourceClass, object]>) => (labels?: string[]) => void,
+  task?: ReturnType<AbiStore['startExport']>,
 ): Promise<string | undefined> {
   const { registry } = ctx;
   let result: any;
@@ -212,11 +218,19 @@ async function settle(
       return check.trapped();
     }
     const owned = ownedHandles(thrownType(func)!, payload.value);
-    return check.returned({ tag: 'err', val: payload.value }, owned, relate(owned), () => entry.error(formatThrown(registry, func, payload.value)));
+    return check.returned({ tag: 'err', val: payload.value }, owned, relate(owned), () => {
+      const text = formatThrown(task?.labels ?? registry, func, payload.value);
+      task?.returned(text);
+      entry.error(text);
+    });
   }
   const owned = returnedHandles(target, func, result);
   return check.returned(wholeValue(target, func, result), owned, relate(owned), () => {
-    entry.result(target.type === 'constructor' ? formatHandle(registry, result, target.resource) : formatResult(registry, func, result));
+    const text = target.type === 'constructor'
+      ? formatHandle(registry, result, target.resource)
+      : formatResult(task?.labels ?? registry, func, result);
+    task?.returned(text || undefined);
+    entry.result(text);
   });
 }
 
@@ -279,9 +293,16 @@ class ResultCheck {
 
 // Drops an instance the UI holds. Whether the drop failed, e.g. as the destructor trapped.
 export function drop(ctx: ExportsContext, instance: string): boolean {
-  const entry = ctx.log(describeDrop(ctx.registry.instance(instance)!));
+  const record = describeDrop(ctx.registry.instance(instance)!);
+  const entry = ctx.log(record);
   try {
-    ctx.registry.drop(instance);
+    const session = record.kind === 'export' ? ctx.abi.session : undefined;
+    session?.startResourceDrop(record.self!);
+    try {
+      ctx.registry.drop(instance);
+    } finally {
+      session?.endResourceDrop();
+    }
     entry.result('dropped');
     return false;
   } catch (err) {

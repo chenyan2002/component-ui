@@ -1,0 +1,8 @@
+{"side":{"Guest":"#task-1"},"Export":{"method":"test:p3/api.race","args":["101"]},"at":103208,"overhead":99875}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"test:p3/host.get","args":["101"]},"at":216167,"overhead":80458}
+{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-2","method":"test:p3/host.get","args":["102"]},"at":253333,"overhead":14082}
+{"side":{"Guest":"#task-1"},"WaitableSetPoll":null,"at":271750,"overhead":8126}
+{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-1","event":{"Subtask":{"ret":"1010"}}},"at":330875,"overhead":13042,"called_at":225333,"returned_at":317000}
+{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1020"}}},"at":351167,"overhead":9124,"called_at":258625,"returned_at":345542}
+{"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":358875,"overhead":5583}
+{"side":{"Host":"#task-1"},"ExportRet":{"ret":"10101020"},"at":374625,"overhead":6833}

@@ -1,5 +1,5 @@
 import * as WIT from './wit';
-import { CallRecord, Callee, describeCall, unversioned } from './call-record';
+import { CallRecord, Callee, describeCall, importKey } from './call-record';
 import type { Answer } from './answering';
 import { ImportLog, ImportPrompt } from './log';
 import { initDraft, INVALID, MockFactory, parseDraft, randomize } from './draft';
@@ -14,7 +14,7 @@ import { sentResponse } from './wasi-http';
 export type Constructed = { label: string; by?: Answer } | { trap: Answer } | { stop: string };
 
 // What a host would do with a call that receives a mock, where that is worth showing in place
-// of the call's result. Keyed by unversioned interface and WIT name.
+// of the call's result. Keyed by import specifier and WIT name.
 const HOST_EFFECTS: Record<string, (args: any[]) => Promise<string>> = {
   // The response a WASI HTTP handler sends.
   'wasi:http/types#[static]response-outparam.set': ([_outparam, response]) => sentResponse(response),
@@ -48,7 +48,7 @@ export class ImportDialogs implements MockFactory {
   // the functions and resource classes it lacks, and for calls that receive a mock, which the
   // host can't handle since it didn't create it.
   public complete(pkg: string, mod: any, wasi: boolean): object {
-    const name = unversioned(pkg);
+    const name = importKey(pkg);
     const ifaces = this.host.interfaces.get(name);
     if (!ifaces) {
       return wasi ? mod : stubMissingImports(pkg, mod);

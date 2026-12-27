@@ -1,6 +1,7 @@
 import * as WIT from './wit';
 import { qualified } from './call-record';
-import { gamma } from './obj/bindgen';
+import { abi, gamma } from './bindgen';
+import type { Session } from './obj/interfaces/local-bindgen-abi';
 import type { Binding, ResourceType, Rule, Sender } from './obj/interfaces/local-bindgen-gamma';
 
 type InstanceState = 'live' | 'moved' | 'dropped';
@@ -42,8 +43,6 @@ export interface Instance {
   // Whether the UI holds a host object, e.g. as an export returned it. Γ doesn't bind it then:
   // the guest's handles on it are its bindings.
   ui: boolean;
-  // The export call the host object was last lent to.
-  lentTo?: string;
   // Bumped whenever the instance changes, so the table can highlight its row.
   version: number;
 }
@@ -73,7 +72,9 @@ export class ResourceRegistry extends EventTarget {
   // Called for each new instance, guest- or host-implemented.
   public onInstance?: (instance: Instance) => void;
 
-  private readonly gamma = new gamma.Context();
+  public asyncHandleId?: (type: WIT.AsyncHandle, value: object | number) => string;
+  // Each borrow is tied to the export task that received it.
+  private readonly lends = new Map<string, { call: string; instances: Set<Instance> }>();
   // The resources the host implements: those the imports define.
   private readonly imported: Set<WIT.ResourceClass>;
 
@@ -103,7 +104,7 @@ export class ResourceRegistry extends EventTarget {
   // Γ's bindings since it last changed.
   private snapshot?: Binding[];
 
-  constructor(imports: WIT.InterfaceClass[] = []) {
+  constructor(imports: WIT.InterfaceClass[] = [], private readonly gamma: Session = abi.Session.recordRun([], false)) {
     super();
     this.imported = new Set(imports.flatMap((iface) => iface.get_resources()));
   }
@@ -135,7 +136,7 @@ export class ResourceRegistry extends EventTarget {
   // Γ hasn't bound it, e.g. a host object that comes back to the guest; or take a fresh one.
   // Throws if the rule's premises don't hold, e.g. an instance that already moved.
   private relate(
-    resource: WIT.ResourceClass, obj: object, borrow: boolean, sender: Sender, origin: string, expected?: string,
+    resource: WIT.ResourceClass, obj: object, borrow: boolean, sender: Sender, origin: string, expected?: string, scope?: string,
   ): Instance {
     const ty = this.ty(resource);
     const identity = this.identity(obj);
@@ -145,21 +146,23 @@ export class ResourceRegistry extends EventTarget {
     const prefix = borrow ? 'borrow-' : '';
     const binds = rule === 'bind' || rule === 'lend';
     let handle: string | undefined;
+    const relate = (label?: string) => this.gamma.relate(ty, identity, borrow, sender,
+      label === undefined ? undefined : prefix + label, scope);
     const named = this.names.get(obj);
     if (expected !== undefined) {
-      handle = this.gamma.relate(ty, identity, borrow, sender, `${prefix}${expected}`);
+      handle = relate(expected);
     } else if (named !== undefined && binds) {
       this.names.delete(obj);
-      handle = this.gamma.relate(ty, identity, borrow, sender, `${prefix}${named}`);
+      handle = relate(named);
     } else if (instance && binds) {
       try {
-        handle = this.gamma.relate(ty, identity, borrow, sender, `${prefix}${instance.id}`);
+        handle = relate(instance.id);
       } catch {
         // The label is bound, e.g. as the guest already holds a handle on the object.
       }
     }
     // A fresh label is the registry's, which no instance has had (see `fresh`).
-    handle ??= this.gamma.relate(ty, identity, borrow, sender, binds ? `${prefix}${this.fresh(resource)}` : undefined);
+    handle ??= relate(binds ? this.fresh(resource) : undefined);
     instance ??= this.create(resource, obj, origin, handle.replace(/^borrow-/, ''), identity, false);
     return instance;
   }
@@ -167,14 +170,16 @@ export class ResourceRegistry extends EventTarget {
   // The UI calls an export, `call`, with `handles` among its arguments, including a method's
   // `self`: owned host objects are the guest's now, and owned guest resources move back to it.
   // Borrowed host objects are lent to the guest until the call returns.
-  public sent(handles: Array<[WIT.ResourceClass, object, boolean]>, call: string) {
+  public sent(handles: Array<[WIT.ResourceClass, object, boolean]>, call: string, task: string) {
     for (const [resource, obj, borrow] of handles) {
-      const instance = this.relate(resource, obj, borrow, 'host', 'new mock');
+      const instance = this.relate(resource, obj, borrow, 'host', 'new mock', undefined, task);
       if (!borrow) {
         instance.ui = false;
         this.update(instance, ['moved', `moved into ${call}`]);
       } else if (instance.host) {
-        instance.lentTo = call;
+        let scope = this.lends.get(task);
+        if (!scope) this.lends.set(task, scope = { call, instances: new Set() });
+        scope.instances.add(instance);
         instance.history.push(`lent to ${call}`);
         this.update(instance);
       }
@@ -241,11 +246,14 @@ export class ResourceRegistry extends EventTarget {
   }
 
   // Ends the export call: the guest's borrows of the host objects it was lent end with it.
-  public endScope() {
-    const lent = this.instances.filter((instance) => this.holding(instance).lent !== undefined);
-    this.gamma.endScope();
+  public endScope(task: string) {
+    const scope = this.lends.get(task);
+    if (!scope) return;
+    this.lends.delete(task);
+    // export-ret normally releases these in Γ. Also clean up after a trap.
+    this.gamma.endScope(task);
     this.snapshot = undefined;
-    lent.forEach((instance) => this.update(instance));
+    scope.instances.forEach(instance => this.update(instance));
   }
 
   // Registers a host object the UI holds without the guest, e.g. a mock it is about to pass, or
@@ -309,8 +317,9 @@ export class ResourceRegistry extends EventTarget {
     if (!instance.host) {
       return { status: 'bound', you: bindings.length > 0, guest: 0 };
     }
-    const guest = bindings.filter((b) => !b.scoped).length;
-    const lent = bindings.some((b) => b.scoped) ? instance.lentTo ?? 'the current call' : undefined;
+    const guest = bindings.filter((b) => b.scope === undefined).length;
+    const task = bindings.find(b => b.scope !== undefined)?.scope;
+    const lent = task === undefined ? undefined : this.lends.get(task)?.call ?? task;
     const status = lent !== undefined ? 'lent' : guest > 0 ? 'bound' : 'held';
     return { status, you: instance.ui, guest, lent };
   }
@@ -318,7 +327,7 @@ export class ResourceRegistry extends EventTarget {
   // Whether the instance is still held: by the UI, or by the guest, not lent.
   private held(instance: Instance): boolean {
     const bindings = this.bindingsOf(instance);
-    return instance.host ? instance.ui || bindings.some((b) => !b.scoped) : bindings.length > 0;
+    return instance.host ? instance.ui || bindings.some((b) => b.scope === undefined) : bindings.length > 0;
   }
 
   // Updates the instance once it changed hands: live while anyone holds it, else `ending`. An
@@ -396,11 +405,11 @@ export class ResourceRegistry extends EventTarget {
 
   // Throws unless a new resource can take the label at a Bind or Lend: Γ hasn't bound it, and no
   // live instance has it.
-  public checkFree(resource: WIT.ResourceClass, label: string, borrow: boolean) {
+  public checkFree(label: string) {
     if (this.byId.get(label)?.state === 'live') {
       throw new Error(`#${label} is live; a new mock needs a label of its own`);
     }
-    this.gamma.elab(`${borrow ? 'borrow-' : ''}${label}`, this.ty(resource), borrow);
+    this.gamma.checkFree(label);
   }
 
   public instanceOf(obj: unknown): Instance | undefined {

@@ -1,9 +1,10 @@
 //! Record actual ABI observations. Replay drives the same hooks and checks
 //! the resulting typed events against the source cursor before accepting them.
-use crate::api::{self, CopyStatus, GuestSession, HookSite, Times};
+use crate::abi::{self, GuestSession, HookSite, Times};
+use crate::rules::Binding;
 use crate::{document, pairs::Pairs};
 use abi_proxy::{Context, Error, LocalGamma, Op, Record, Runtime, Site, Writer};
-use gamma::{EndKind, Gamma, Kind, Location, Slot};
+use gamma::{Elaborated, EndKind, Gamma, Kind, Location, ResourceType, Sender, Slot};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use trace::{CopyResult, Cursor, Event, HostDone, HostRead, HostWrite, Line, Side, WaitableEvent};
@@ -12,12 +13,12 @@ fn gamma_err(e: gamma::Error) -> Error {
     Error(e.to_string())
 }
 
-// Endpoint labels cross the WIT boundary in the same form as WAVE values.
+// Stream and future labels cross the WIT boundary in the same form as WAVE values.
 fn end_name(label: &str) -> Result<&str, Error> {
     label
         .strip_prefix('#')
         .filter(|name| !name.is_empty())
-        .ok_or_else(|| Error(format!("expected an endpoint label, got {label:?}")))
+        .ok_or_else(|| Error(format!("expected a stream or future label, got {label:?}")))
 }
 
 struct Observations {
@@ -64,7 +65,7 @@ impl Session {
         sites: Vec<HookSite>,
         use_pairs: bool,
         lines: Option<Vec<Line>>,
-    ) -> Result<api::Session, String> {
+    ) -> Result<abi::Session, String> {
         let sites = sites
             .into_iter()
             .enumerate()
@@ -116,11 +117,17 @@ impl Session {
             mismatch: None,
         };
         let rt = Runtime::new(sites, LocalGamma(Gamma::new()), Record::new(writer));
-        Ok(api::Session::new(Self(RefCell::new(State {
+        Ok(abi::Session::new(Self(RefCell::new(State {
             rt,
             failure: None,
             finished: false,
         }))))
+    }
+
+    // Invalid form choices and failed resource checks are recoverable. Use the
+    // recorder's own Γ, without latching a trace mismatch through hook().
+    fn gamma(&self) -> std::cell::RefMut<'_, Gamma> {
+        std::cell::RefMut::map(self.0.borrow_mut(), |state| &mut state.rt.ctx_mut().0)
     }
 
     // Hooks can mutate the upstream runtime before reporting an error. Keep
@@ -147,12 +154,96 @@ impl Session {
 }
 
 impl GuestSession for Session {
-    fn record_run(sites: Vec<HookSite>, use_pairs: bool) -> Result<api::Session, String> {
+    fn record_run(sites: Vec<HookSite>, use_pairs: bool) -> Result<abi::Session, String> {
         Self::create(sites, use_pairs, None)
     }
 
-    fn replay(sites: Vec<HookSite>, use_pairs: bool, text: String) -> Result<api::Session, String> {
+    fn replay(sites: Vec<HookSite>, use_pairs: bool, text: String) -> Result<abi::Session, String> {
         Self::create(sites, use_pairs, Some(document::strict(&text)?))
+    }
+
+    fn relate(
+        &self,
+        ty: ResourceType,
+        id: u32,
+        borrow: bool,
+        sender: Sender,
+        expected: Option<String>,
+        scope: Option<String>,
+    ) -> Result<String, String> {
+        self.gamma()
+            .relate(
+                &ty,
+                id,
+                borrow,
+                sender,
+                expected.as_deref(),
+                scope.as_deref(),
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    fn elab(
+        &self,
+        handle: String,
+        ty: ResourceType,
+        borrow: bool,
+        scope: Option<String>,
+    ) -> Result<Elaborated, String> {
+        self.gamma()
+            .elab(&handle, &ty, borrow, scope.as_deref())
+            .map_err(|e| e.to_string())
+    }
+
+    fn attach(&self, label: String, ty: ResourceType, id: u32) -> Result<(), String> {
+        self.gamma()
+            .attach(&label, &Kind::Resource(ty), Location::ProxyHandle(id))
+            .map_err(|e| e.to_string())
+    }
+
+    fn take(&self, handle: String) -> Result<(ResourceType, u32), String> {
+        self.gamma().take(&handle).map_err(|e| e.to_string())
+    }
+
+    fn label_of(&self, ty: ResourceType, id: u32) -> Option<String> {
+        self.gamma()
+            .label_of(&Kind::Resource(ty), Location::ProxyHandle(id))
+            .map(str::to_owned)
+    }
+
+    fn choices(&self, ty: ResourceType, borrow: bool, used: Vec<String>) -> Vec<String> {
+        self.gamma().choices(&ty, borrow, &used)
+    }
+
+    fn bindings(&self) -> Vec<Binding> {
+        self.gamma()
+            .bindings()
+            .filter_map(|(label, b)| {
+                let (Kind::Resource(ty), Some(Location::ProxyHandle(id))) = (&b.kind, &b.location)
+                else {
+                    return None;
+                };
+                Some(Binding {
+                    label: label.to_owned(),
+                    ty: ty.clone(),
+                    id: *id,
+                    scope: b.scope.clone(),
+                })
+            })
+            .collect()
+    }
+
+    // Elab reserves the label. Form validation must leave it free until the
+    // user submits the value and the export task exists.
+    fn check_free(&self, label: String) -> Result<(), String> {
+        if self.gamma().binding(&label).is_some() {
+            return Err(gamma::Error::AlreadyBound { label }.to_string());
+        }
+        Ok(())
+    }
+
+    fn end_scope(&self, task: String) {
+        self.gamma().end_lends(&task);
     }
 
     fn open_export(&self) -> Result<String, String> {
@@ -246,7 +337,7 @@ impl GuestSession for Session {
         })
     }
 
-    // Name host endpoints before their JS values are lowered. Replay binds
+    // Name host streams and futures before their JS values are lowered. Replay binds
     // each name explicitly, even if another import settles first.
     fn host_label(&self, stream: bool, recorded: Option<String>) -> Result<String, String> {
         self.hook(|rt| {
@@ -291,24 +382,27 @@ impl GuestSession for Session {
         label: String,
         count: u32,
         items: Option<String>,
-        status: CopyStatus,
+        status: CopyResult,
     ) -> Result<(), String> {
         self.hook(|rt| {
-            let result = match status {
-                CopyStatus::Completed => CopyResult::Completed,
-                CopyStatus::Dropped => CopyResult::Dropped,
-                CopyStatus::Cancelled => CopyResult::Cancelled,
-            };
             rt.host_copy(
                 label,
                 Event::HostDone(HostDone {
                     count,
                     items,
-                    result,
+                    result: status,
                 }),
             );
             Ok(())
         })
+    }
+
+    fn start_resource_drop(&self, handle: String) -> Result<(), String> {
+        self.hook(|rt| rt.host_drop(handle))
+    }
+
+    fn end_resource_drop(&self) -> Result<(), String> {
+        self.hook(|rt| rt.host_dropped())
     }
 
     fn host_drop(&self, label: String) -> Result<(), String> {

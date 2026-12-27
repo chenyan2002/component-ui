@@ -45,6 +45,12 @@ export function unversioned(pkg: string): string {
   return pkg.replace(/@[^/]*$/, '');
 }
 
+// Keep non-P2 WASI versions distinct in jco's import map. In particular,
+// a Rust P3 guest can also import the 0.2 clock for its standard library.
+export function importKey(name: string): string {
+  return name.startsWith('wasi:') && name.includes('@') && !/@0\.2\.\d+$/.test(name) ? name : unversioned(name);
+}
+
 // A function of an interface as the console shows it, e.g. `wasi:cli/stdout@0.2.3.get-stdout`;
 // functions at the world level have no interface.
 export function qualified(iface: string, name: string): string {

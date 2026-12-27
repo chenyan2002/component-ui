@@ -169,7 +169,7 @@
         <button id="save" class="brand">Save for replay ↓</button>
       </div>
       <div id="editNote" class="quiet" hidden></div>
-      <div id="timeline" aria-label="Task and endpoint activity"></div>
+      <div id="timeline" aria-label="Task, stream and future activity"></div>
       <div class="group legend quiet">
         <b class="stable" title="Even in recorded order, runtimes can choose different ready events.">No new competition detected</b><b class="conditional">Move may change a wait</b>
         <span class="wide">Outside the band · blocked</span>
@@ -818,7 +818,7 @@ function showRange(e, w) {
   for (const bar of timeline.querySelectorAll('.range,.caret')) bar.remove()
   for (const mark of timeline.querySelectorAll('.moving')) mark.classList.remove('moving')
   if (!w) {
-    guide.textContent = order.some(movable) ? 'Drag an underlined diamond to change replay order' : 'No host endpoints to move'
+    guide.textContent = order.some(movable) ? 'Drag an underlined diamond to change replay order' : 'No host events to move'
     return
   }
   guide.textContent = hint(w)

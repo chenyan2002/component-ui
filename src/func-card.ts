@@ -10,7 +10,7 @@ import { FormContext, renderField, typeName } from './form';
 function renderSignature(name: string, func: WIT.FuncClass) {
   const args = func._args.map(([arg, type], i) =>
     html`${i > 0 ? ', ' : ''}<span class="sig-arg">${arg}</span>: ${typeName(type)}`);
-  return html`<code class="signature"><span class="sig-name">${name}</span>(${args})${func.ret ? html` → ${typeName(func.ret)}` : nothing}</code>`;
+  return html`<code class="signature">${func.isAsync ? 'async ' : nothing}<span class="sig-name">${name}</span>(${args})${func.ret ? html` → ${typeName(func.ret)}` : nothing}</code>`;
 }
 
 // A card with the signature, argument form and call buttons of one exported function.

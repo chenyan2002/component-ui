@@ -1,5 +1,11 @@
 /** @module Interface local:bindgen/wave **/
+/**
+ * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
+ */
 export function format(ty: Array<TypeNode>, value: Array<ValueNode>): string;
+/**
+ * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
+ */
 export function parse(ty: Array<TypeNode>, text: string): Array<ValueNode>;
 export type TypeNode = TypeNodeBool | TypeNodeS8 | TypeNodeS16 | TypeNodeS32 | TypeNodeS64 | TypeNodeU8 | TypeNodeU16 | TypeNodeU32 | TypeNodeU64 | TypeNodeF32 | TypeNodeF64 | TypeNodeChar | TypeNodeString | TypeNodeList | TypeNodeRecord | TypeNodeTuple | TypeNodeVariant | TypeNodeEnum | TypeNodeOption | TypeNodeResult | TypeNodeFlags | TypeNodeHandle;
 export interface TypeNodeBool {

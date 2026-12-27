@@ -5,8 +5,8 @@ use heck::{ToLowerCamelCase, ToUpperCamelCase};
 use std::collections::BTreeMap;
 use wit_component::DecodedWasm;
 use wit_parser::{
-    Function, FunctionKind, Handle, InterfaceId, Resolve, Type, TypeDefKind, TypeOwner,
-    WorldItem, WorldKey,
+    Function, FunctionKind, Handle, InterfaceId, Resolve, Type, TypeDefKind, TypeOwner, WorldItem,
+    WorldKey,
 };
 
 struct Bindgen<'a> {
@@ -157,10 +157,17 @@ impl<'a> Bindgen<'a> {
                 self.src.push_str(&name.to_upper_camel_case());
                 self.src.push_str(")");
             }
-            TypeDefKind::Future(_)
-            | TypeDefKind::Stream(_)
-            | TypeDefKind::Map(..)
-            | TypeDefKind::FixedLengthList(..) => todo!(),
+            TypeDefKind::Stream(t) => {
+                self.src.push_str("IDL.Stream(");
+                self.pp_optional_ty(t.as_ref());
+                self.src.push_str(")");
+            }
+            TypeDefKind::Future(t) => {
+                self.src.push_str("IDL.Future(");
+                self.pp_optional_ty(t.as_ref());
+                self.src.push_str(")");
+            }
+            TypeDefKind::Map(..) | TypeDefKind::FixedLengthList(..) => todo!(),
             TypeDefKind::Resource => unreachable!(),
             TypeDefKind::Unknown => unreachable!(),
         }
@@ -180,7 +187,7 @@ impl<'a> Bindgen<'a> {
             Type::F64 => self.src.push_str("IDL.F64"),
             Type::Char => self.src.push_str("IDL.Char"),
             Type::String => self.src.push_str("IDL.String"),
-            Type::ErrorContext => self.src.push_str("IDL.S32"),
+            Type::ErrorContext => self.src.push_str("IDL.ErrorContext"),
             Type::Id(id) => {
                 let ty = &self.resolve.types[*id];
                 if let Some(name) = &ty.name {
@@ -273,9 +280,7 @@ impl<'a> Bindgen<'a> {
     fn interface(&mut self, name: &str, id: InterfaceId) -> String {
         let id_name = self.resolve.id_of(id).unwrap_or_else(|| name.to_string());
         let identifier = interface_type_name(&id_name);
-        let (identifier, seen) = self
-            .local_names
-            .get_or_create(&id_name, &identifier);
+        let (identifier, seen) = self.local_names.get_or_create(&id_name, &identifier);
         let identifier = identifier.to_string();
         if seen {
             return identifier;
@@ -312,9 +317,8 @@ impl<'a> Bindgen<'a> {
         if funcs.is_empty() {
             return false;
         }
-        self.src.push_str(&format!(
-            "const {constant} = IDL.Interface('UNNAMED', {{\n"
-        ));
+        self.src
+            .push_str(&format!("const {constant} = IDL.Interface('UNNAMED', {{\n"));
         for func in funcs {
             self.func(func);
         }

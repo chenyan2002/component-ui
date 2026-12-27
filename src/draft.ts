@@ -402,7 +402,7 @@ class Parse extends IDL.Visitor<Draft, any> {
       if (this.giver === 'ui' && instance && this.registry.uiHeld(t).includes(instance)) {
         return instance.obj;
       }
-      this.registry.checkFree(t, label, borrow);
+      this.registry.checkFree(label);
     }
     if (!this.mock?.canMock(t)) {
       throw new Error(`${t.witName} can't be mocked`);

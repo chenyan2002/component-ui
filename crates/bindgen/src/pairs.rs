@@ -1,6 +1,6 @@
 //! Translate upstream's temporary @instance:handle names at observation
 //! time. The guest always sees jco's original handles and payloads.
-use crate::local::p3::pairs::pair_id;
+use crate::local::bindgen::pairs::pair_id;
 use std::collections::HashMap;
 use trace::{Event, Line};
 

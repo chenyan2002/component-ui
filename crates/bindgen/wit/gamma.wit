@@ -1,0 +1,10 @@
+package local:bindgen;
+
+// These queries let the UI offer valid choices and render its resource table.
+// The upstream proxy:util/gamma interface traps on failed resource rules.
+interface gamma {
+    use proxy:util/gamma-types.{resource-type, sender};
+    enum rule { bind, lend, move, %borrow }
+    record binding { label: string, ty: resource-type, id: u32, scope: option<string> }
+    rule-of: func(ty: resource-type, is-borrow: bool, sender: sender) -> result<rule, string>;
+}

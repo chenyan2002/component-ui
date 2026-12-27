@@ -4,13 +4,14 @@ import {
   MockFactory, OptDraft, parseDraft, SPECIAL_FLOATS, TextDraft, toInteger,
 } from './draft';
 import { errorText } from './log';
-import { wave } from './obj/bindgen';
+import { wave } from './bindgen';
 import type { TypeNode, ValueNode } from './obj/interfaces/local-bindgen-wave';
 import { ResourceRegistry, thrownType } from './resources';
 
 // What formatting needs of the registry: the label of an object's handle, if it has one.
 export interface Labels {
   idOf(obj: unknown): string | undefined;
+  asyncHandleId?(type: WIT.AsyncHandle, value: object | number): string;
 }
 
 // Writes every handle as `#h`, to compare values but for their labels.
@@ -107,6 +108,9 @@ class ToTypeNodes extends WIT.Visitor<null, number> {
   public visitResource(_t: WIT.ResourceClass, _d: null): number {
     return this.push({ tag: 'handle' });
   }
+  public visitAsyncHandle(): number {
+    return this.push({ tag: 'handle' });
+  }
   private child(ty: WIT.Type): number {
     return ty.accept(this, null);
   }
@@ -198,6 +202,12 @@ class ToValueNodes extends WIT.Visitor<any, number> {
   }
   public visitResource(t: WIT.ResourceClass, v: any): number {
     return this.handle(v, t);
+  }
+  public visitAsyncHandle(t: WIT.AsyncHandle, value: object | number): number {
+    this.check(value, t.kind === 'error-context' ? Number.isInteger(value) : value !== null && typeof value === 'object');
+    const label = this.registry.asyncHandleId?.(t, value) ?? this.registry.idOf(value);
+    if (!label) throw new Error(`Unbound ${t.name}`);
+    return this.push({ tag: 'handle', val: label });
   }
   public visitBorrow(t: WIT.BorrowClass, _ty: WIT.Type, v: any): number {
     return this.handle(v, t.resource, true);
@@ -328,6 +338,9 @@ class ToDraft extends WIT.Visitor<number, Draft> {
   }
   public visitResource(t: WIT.ResourceClass, i: number): Draft {
     return this.handle(i, t);
+  }
+  public visitAsyncHandle(_t: WIT.AsyncHandle, i: number): Draft {
+    return this.text(this.node(i, 'handle'));
   }
   public visitBorrow(t: WIT.BorrowClass, _ty: WIT.Type, i: number): Draft {
     return this.handle(i, t.resource, true);

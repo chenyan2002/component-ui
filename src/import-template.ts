@@ -1,5 +1,5 @@
 import * as WIT from './wit';
-import { unversioned } from './call-record';
+import { importKey } from './call-record';
 import { byImportName } from './import-observer';
 
 // Reserved words a WIT name can turn into, which can't name a JS function or parameter.
@@ -76,7 +76,7 @@ function firstByKey<T>(entries: Array<readonly [string, T]>): Map<string, T> {
 // its interface, to start editing from. Left commented out, its calls are still mocked.
 // `answered` says where the mocked imports left out are answered, the UI's console by default.
 export function importTemplate(imports: WIT.InterfaceClass[], pkg: string, answered = 'in the console'): string {
-  const ifaces = byImportName(imports).get(unversioned(pkg)) ?? [];
+  const ifaces = byImportName(imports).get(importKey(pkg)) ?? [];
   // jco gives all versions of an interface one import object; the first one's types stand for all.
   const funcs = firstByKey(ifaces.flatMap((iface) => Object.entries(iface._fields)));
   // jco takes a resource class from the import that defines it, not those that `use` it.

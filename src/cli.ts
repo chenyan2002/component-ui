@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import * as WIT from './wit';
-import { callParameters, unversioned } from './call-record';
+import { callParameters, importKey } from './call-record';
 import { implementedImports, parseAnswer, parseScript, Script, scriptHeader, ScriptLine, scriptOf, scriptText } from './answers';
 import { Answer, DEFAULTS_LEVELS, DefaultsLevel } from './answering';
 import { answeredValue, CallEntry, CallLog, ImportEntry, isOwnCall, StreamEntry } from './call-log';
@@ -93,7 +93,7 @@ function namedTypes(t: WIT.Type, found: Map<string, WIT.Type>) {
   if (t._typeName && !found.has(t._typeName)) {
     found.set(t._typeName, t);
   }
-  if (t instanceof WIT.OptClass || t instanceof WIT.VecClass) {
+  if (t instanceof WIT.OptClass || t instanceof WIT.VecClass || t instanceof WIT.StreamClass || t instanceof WIT.FutureClass) {
     namedTypes(t._ty, found);
   } else if (t instanceof WIT.RecordClass || t instanceof WIT.VariantClass) {
     Object.values(t._fields).forEach((ty) => namedTypes(ty, found));
@@ -109,7 +109,7 @@ function signature(callee: string, func: WIT.FuncClass, types: Map<string, WIT.T
   [...func._args.map(([_, ty]) => ty), ...(func.ret ? [func.ret] : [])].forEach((ty) => namedTypes(ty, types));
   const params = callParameters(func, resource).map(([name, ty]) => `${name}: ${ty.name}`);
   const ret = func.ret ? ` -> ${func.ret.name}` : '';
-  return `${callee}(${params.join(', ')})${ret}`;
+  return `${func.isAsync ? 'async ' : ''}${callee}(${params.join(', ')})${ret}`;
 }
 
 async function inspect(file: string, wasiShim: boolean, print: (line: string) => void) {
@@ -129,7 +129,7 @@ async function inspect(file: string, wasiShim: boolean, print: (line: string) =>
     allCallables([], exports.hostResources));
   // As jco names them: world-level functions are imports of their own, e.g. `log-line`.
   const ifaces = byImportName(component.imports);
-  const imported = allCallables(component.customImports.flatMap((pkg) => ifaces.get(unversioned(pkg)) ?? []).map(interfaceCallables));
+  const imported = allCallables(component.customImports.flatMap((pkg) => ifaces.get(importKey(pkg)) ?? []).map(interfaceCallables));
   const needsAnswer = ({ func }: Callable) => func.ret !== undefined && func.callKind !== 'constructor';
   section('Mocked imports to answer, unless implemented with --imports:', imported.filter(needsAnswer));
   section('Mocked imports answered on their own, with a new mock for a constructor, and nothing for a function without a result:',

@@ -91,6 +91,13 @@ test('text that isn\'t WAVE of the type is rejected, e.g. fields the record does
   assert.throws(() => parseWave(point, '{x: 1, lable: some("a")}'));
 });
 
+test('streams, futures and error contexts use opaque WAVE handles', () => {
+  const pair = WIT.Tuple([WIT.Stream(WIT.U32), WIT.Future(WIT.U32)]);
+  assert.equal(canonicalWave(pair, '(#stream-2,#future-2)'), '(#stream-2, #future-2)');
+  assert.equal(parseWave(pair, '(#stream-1, #future-1)').kind, 'fields');
+  assert.equal(canonicalWave(WIT.ErrorContext, '#error-context-2'), '#error-context-2');
+});
+
 test('handles select instances by label, and a free label makes a new mock', () => {
   const rec = WIT.Rec();
   const y = WIT.Resource('Y', {}, 'imports');

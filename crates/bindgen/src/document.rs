@@ -1,5 +1,5 @@
 //! Retain physical source positions alongside the dense upstream trace.
-use crate::api::{self, Diagnostic, Document, GuestCursor, Observation};
+use crate::reader::{self, Diagnostic, Document, GuestCursor, Observation};
 use serde::{
     Deserialize, Deserializer,
     de::{self, IgnoredAny, MapAccess, Visitor},
@@ -119,10 +119,7 @@ pub fn inspect(text: &str) -> Result<Document, String> {
                 source_line,
                 raw: raw.to_owned(),
                 display: line.to_string(),
-                side: match line.side {
-                    Side::Guest(t) => api::Side::Guest(t),
-                    Side::Host(h) => api::Side::Host(h),
-                },
+                side: line.side,
                 with: line.with,
                 predecessors: preds.into_iter().map(|p| p as u32 + 1).collect(),
                 at: line.at,
@@ -141,8 +138,8 @@ pub fn inspect(text: &str) -> Result<Document, String> {
 pub struct Cursor(RefCell<trace::Cursor>);
 
 impl GuestCursor for Cursor {
-    fn parse(text: String) -> Result<api::Cursor, String> {
-        Ok(api::Cursor::new(Self(RefCell::new(trace::Cursor::new(
+    fn parse(text: String) -> Result<reader::Cursor, String> {
+        Ok(reader::Cursor::new(Self(RefCell::new(trace::Cursor::new(
             strict(&text)?,
         )))))
     }
@@ -151,11 +148,7 @@ impl GuestCursor for Cursor {
         self.0.borrow().next().map(trace::json)
     }
 
-    fn next_of(&self, owner: api::Side) -> Option<String> {
-        let side = match owner {
-            api::Side::Guest(task) => Side::Guest(task),
-            api::Side::Host(object) => Side::Host(object),
-        };
+    fn next_of(&self, side: Side) -> Option<String> {
         self.0.borrow().next_of(&side).map(trace::json)
     }
 

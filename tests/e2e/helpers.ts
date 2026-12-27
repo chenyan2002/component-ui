@@ -29,7 +29,15 @@ export async function uploadFixture(page: Page, file: string) {
   if (!page.url().includes('/component-ui/')) {
     await page.goto('./');
   }
-  await page.locator('#wasmFileInput').setInputFiles(`tests/fixtures/${file}`);
+  const path = `tests/fixtures/${file}`;
+  const input = page.locator('#wasmFileInput');
+  if (file.endsWith('.wat')) {
+    const { parse } = await import('@bytecodealliance/jco');
+    const bytes = await parse(readFileSync(path, 'utf8'));
+    await input.setInputFiles({ name: file.split('/').pop()!.replace(/\.wat$/, '.wasm'), mimeType: 'application/wasm', buffer: Buffer.from(bytes) });
+  } else {
+    await input.setInputFiles(path);
+  }
   await expect(page.locator('func-card').filter({ visible: true }).first()).toBeVisible();
 }
 

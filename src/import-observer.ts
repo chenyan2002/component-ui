@@ -1,6 +1,6 @@
 import * as WIT from './wit';
 import type { Answer } from './answering';
-import { CallRecord, Callee, describeCall, describeDrop, unversioned } from './call-record';
+import { CallRecord, Callee, describeCall, describeDrop, importKey } from './call-record';
 import { ImportLog } from './log';
 import { dispose, Instance, involvesResources, ownedHandles, ResourceRegistry, returnedType, thrownPayload, thrownType } from './resources';
 import { formatHandle, formatResult, formatThrown } from './wave';
@@ -64,9 +64,8 @@ export function ownFunc(fields: Record<string, WIT.FuncClass>, key: string): WIT
   return Object.prototype.hasOwnProperty.call(fields, key) ? fields[key] : undefined;
 }
 
-// Imported interfaces by unversioned name, as jco keys imports: it gives all versions of an
-// interface one import object. The bindgen already merges semver-compatible versions, e.g.
-// `wasi:io/streams@0.2.0` into `@0.2.3`, so a name only has several for incompatible ones.
+// Group by jco import specifier. The loader preserves newer WASI versions
+// explicitly, so they never share the Preview 2 shim's import object.
 // World-level functions are each an import of their own, named as in WIT, e.g. `log-line`,
 // whose default export is the function.
 export function byImportName(interfaces: WIT.InterfaceClass[]): Map<string, WIT.InterfaceClass[]> {
@@ -76,7 +75,7 @@ export function byImportName(interfaces: WIT.InterfaceClass[]): Map<string, WIT.
       Object.values(iface._fields).forEach((func) => grouped.set(func._witName, [WIT.Interface(iface._name, { default: func })]));
       continue;
     }
-    const name = unversioned(iface._name);
+    const name = importKey(iface._name);
     grouped.set(name, [...(grouped.get(name) ?? []), iface]);
   }
   return grouped;
@@ -141,7 +140,7 @@ export class ImportObserver {
 
   // Wraps the import object for `pkg`, e.g. `wasi:cli/stdout`, which for `wasi` is the shim's.
   public wrap(pkg: string, mod: any, wasi: boolean): any {
-    const name = unversioned(pkg);
+    const name = importKey(pkg);
     const ifaces = this.interfaces.get(name);
     if (!ifaces) {
       return mod;

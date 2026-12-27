@@ -1,7 +1,7 @@
 // Bundles the core for Node: the CLI into dist-cli, and tests/node into tests/node/.build.
 // Run by `npm run build:cli` and `npm run test:node`; `node scripts/build-node.mjs [cli] [tests]`.
 import * as esbuild from 'esbuild';
-import { chmod, copyFile, mkdir } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,10 +21,13 @@ const options = {
   external: ['node:*', '@bytecodealliance/jco', '@bytecodealliance/jco/*'],
 };
 
-// src/obj/bindgen.js loads its core module from next to itself, which is now the bundle.
-async function copyBindgen(outdir) {
+// The bindgen component loads its core modules next to the bundle.
+async function copyWasm(outdir) {
   await mkdir(outdir, { recursive: true });
-  await copyFile(resolve(root, 'src/obj/bindgen.core.wasm'), resolve(outdir, 'bindgen.core.wasm'));
+  const obj = resolve(root, 'src/obj');
+  for (const name of await readdir(obj)) {
+    if (name.endsWith('.wasm')) await copyFile(resolve(obj, name), resolve(outdir, name));
+  }
 }
 
 const targets = {
@@ -38,12 +41,12 @@ const targets = {
     });
     // So that it runs as a command, e.g. through `npm link`.
     await chmod(resolve(outdir, 'component-ui.mjs'), 0o755);
-    await copyBindgen(outdir);
+    await copyWasm(outdir);
   },
   async tests() {
     const outdir = resolve(root, 'tests/node/.build');
     await esbuild.build({ ...options, entryPoints: ['tests/node/*.test.ts'], outdir, outExtension: { '.js': '.mjs' } });
-    await copyBindgen(outdir);
+    await copyWasm(outdir);
   },
 };
 

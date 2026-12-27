@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
+import { parse } from '@bytecodealliance/jco';
+import type { TraceCheck } from '../../src/abi-instrument';
 import { CallLine, parseScript, Script, ScriptLine, scriptLinesText, scriptOf, scriptText } from '../../src/answers';
 import { DefaultsLevel } from '../../src/answering';
 import { CallEntry, CallLog, ImportEntry } from '../../src/call-log';
 import { CallRecord } from '../../src/call-record';
 import { Driver } from '../../src/driver';
-import { loadComponent } from '../../src/loader';
+import { loadComponent, type LoadedComponent } from '../../src/loader';
 import { nodePlatform } from '../../src/platform-node';
 import { replay, ReplayCall } from '../../src/replay';
 import { parseTrace } from '../../src/trace';
@@ -71,12 +73,12 @@ function call(driver: Driver, label: string): CallEntry | undefined {
 }
 
 test('a live replay that the guest\'s calls leave goes on without the trace, which drops the lines it didn\'t get to', async () => {
-  assert.ok(RECORDED.endsWith(`drop #y-7\n${LAST_CALL}`), RECORDED);
+  assert.ok(RECORDED.endsWith(`drop #y-6\n${LAST_CALL}`), RECORDED);
   const edits: Array<[string, RegExp, RegExp]> = [
     // An import the file lacks, the next line being another.
-    [RECORDED.replace(/^imports\/y\.set-a\(#borrow-y-2, 20\)\n/m, ''), /trace:\d+: the answer is for imports\/y\.get-a, but the guest called imports\/y\.set-a/, /^imports\/y\.get-a\(#borrow-y-2\) = 20$/],
+    [RECORDED.replace(/^imports\/y\.set-a\(#borrow-y-1, 20\)\n/m, ''), /trace:\d+: the answer is for imports\/y\.get-a, but the guest called imports\/y\.set-a/, /^imports\/y\.get-a\(#borrow-y-1\) = 20$/],
     // A drop the file lacks.
-    [RECORDED.replace(/^drop #y-3\n/m, ''), /trace:\d+: the guest dropped #y-3, but the file has the answer for new imports\/y here/, /^new imports\/y\(1\) = #y-4$/],
+    [RECORDED.replace(/^drop #y-2\n/m, ''), /trace:\d+: the guest dropped #y-2, but the file has the answer for new imports\/y here/, /^new imports\/y\(1\) = #y-3$/],
   ];
   for (const [text, reason, at] of edits) {
     // The CLI's run stops there.
@@ -106,22 +108,22 @@ test('a live replay goes on past a result that differs, and past an answer that 
   assert.deepEqual(differs.outcome!.rest.map((c) => c.text), ['exports.test-imports()', 'drop #x-1']);
   assert.equal(differs.text, '> new exports/x(5) = #x-1\n> exports/x.get-a(#borrow-x-1) = 5\n');
   // With mocks for Y: past the trace, an s32 has no happy path, so the guest waits for it.
-  const typed = script(RECORDED.replace('imports/y.get-a(#borrow-y-2) = 10', 'imports/y.get-a(#borrow-y-2) = "ten"'), true);
+  const typed = script(RECORDED.replace('imports/y.get-a(#borrow-y-1) = 10', 'imports/y.get-a(#borrow-y-1) = "ten"'), true);
   const wrong = await run(RESOURCE, typed);
   assert.match(typed.left!.reason, /trace:\d+: "ten" is no s32/);
-  assert.equal(wrong.waiting?.record.label, 'imports/y.get-a(#borrow-y-2)');
-  assert.ok(wrong.text.endsWith('imports/y.get-a(#borrow-y-2) = ?  // expects s32\n'), wrong.text);
+  assert.equal(wrong.waiting?.record.label, 'imports/y.get-a(#borrow-y-1)');
+  assert.ok(wrong.text.endsWith('imports/y.get-a(#borrow-y-1) = ?  // expects s32\n'), wrong.text);
 });
 
 test('a replay that ignores the arguments of imports answers the guest\'s calls with the lines of the same imports', async () => {
   const edits: Array<[string, RegExp]> = [
-    [RECORDED.replace('imports/y.set-a(#borrow-y-2, 20)', 'imports/y.set-a(#borrow-y-2, 99)'),
-      /trace:\d+: the answer is for imports\/y\.set-a\(#borrow-y-2, 99\), but the guest called imports\/y\.set-a\(#borrow-y-2, 20\)/],
+    [RECORDED.replace('imports/y.set-a(#borrow-y-1, 20)', 'imports/y.set-a(#borrow-y-1, 99)'),
+      /trace:\d+: the answer is for imports\/y\.set-a\(#borrow-y-1, 99\), but the guest called imports\/y\.set-a\(#borrow-y-1, 20\)/],
     // Drops are ignored: other, missing or extra ones.
-    [RECORDED.replace(/^drop #y-3$/m, 'drop #y-9'), /trace:\d+: the guest dropped #y-3, but the file has drop #y-9 here/],
-    [RECORDED.replace(/^drop #y-3\n/m, ''), /trace:\d+: the guest dropped #y-3, but the file has the answer for new imports\/y here/],
-    [RECORDED.replace(/^drop #y-3\n/m, 'drop #y-3\ndrop #y-2\n'), /trace:\d+: the guest called new imports\/y\(1\), but the file has it drop #y-2 here/],
-    [RECORDED.replace(/^drop #y-7\n/m, 'drop #y-7\ndrop #y-8\n'), /trace:\d+: the guest didn't drop #y-8 before the next call, drop #x-1/],
+    [RECORDED.replace(/^drop #y-2$/m, 'drop #y-9'), /trace:\d+: the guest dropped #y-2, but the file has drop #y-9 here/],
+    [RECORDED.replace(/^drop #y-2\n/m, ''), /trace:\d+: the guest dropped #y-2, but the file has the answer for new imports\/y here/],
+    [RECORDED.replace(/^drop #y-2\n/m, 'drop #y-2\ndrop #y-1\n'), /trace:\d+: the guest called new imports\/y\(1\), but the file has it drop #y-1 here/],
+    [RECORDED.replace(/^drop #y-6\n/m, 'drop #y-6\ndrop #y-8\n'), /trace:\d+: the guest didn't drop #y-8 before the next call, drop #x-1/],
   ];
   for (const [edited, reason] of edits) {
     assert.notEqual(edited, RECORDED);
@@ -140,18 +142,18 @@ test('a replay that ignores the arguments of imports answers the guest\'s calls 
     }
   }
   // Another import still differs.
-  const other = RECORDED.replace('imports/y.set-a(#borrow-y-2, 20)', 'imports/y.get-a(#borrow-y-2) = 1');
+  const other = RECORDED.replace('imports/y.set-a(#borrow-y-1, 20)', 'imports/y.get-a(#borrow-y-1) = 1');
   const differs = await run(RESOURCE, new Script(parseScript(other, 'trace'), 'happy', false, true), Y);
   assert.match(differs.outcome!.stopped?.reason ?? '', /the answer is for imports\/y\.get-a, but the guest called imports\/y\.set-a/);
 });
 
 test('a live replay uses a fresh label when the constructor answer is invalid', async () => {
   // A new mock takes a fresh label in its place; past the trace, the guest waits for an s32.
-  const constructs = script(RECORDED.replace('new imports/y(10) = #y-2', 'new imports/y(10) = 5'), true);
+  const constructs = script(RECORDED.replace('new imports/y(10) = #y-1', 'new imports/y(10) = 5'), true);
   const constructed = await run(RESOURCE, constructs);
   assert.match(constructs.left!.reason, /trace:\d+: 5 is no new y/);
-  assert.equal(constructed.waiting?.record.label, 'imports/y.get-a(#borrow-y-2)');
-  assert.match(constructed.text, /^new imports\/y\(10\) = #y-2\nimports\/y\.get-a\(#borrow-y-2\) = \? /m);
+  assert.equal(constructed.waiting?.record.label, 'imports/y.get-a(#borrow-y-1)');
+  assert.match(constructed.text, /^new imports\/y\(10\) = #y-1\nimports\/y\.get-a\(#borrow-y-1\) = \? /m);
 });
 
 test('strict replay stops and live replay falls back to the WASI shim', async (t) => {
@@ -179,9 +181,9 @@ test('strict replay stops and live replay falls back to the WASI shim', async (t
 });
 
 test('a replay at a hole has the lines after it ahead: the CLI\'s stops, and a live one goes on once answered', async () => {
-  const holed = RECORDED.replace('imports/y.get-a(#borrow-y-2) = 10', 'imports/y.get-a(#borrow-y-2) = ?');
+  const holed = RECORDED.replace('imports/y.get-a(#borrow-y-1) = 10', 'imports/y.get-a(#borrow-y-1) = ?');
   // What it did, then the rest of the file: the file, with the hole noted.
-  const noted = holed.replace('(#borrow-y-2) = ?', '(#borrow-y-2) = ?  // expects s32');
+  const noted = holed.replace('(#borrow-y-1) = ?', '(#borrow-y-1) = ?  // expects s32');
   const stops = script(holed);
   const stopped = await run(RESOURCE, stops);
   assert.equal(stopped.outcome?.stopped?.unanswered, true);
@@ -189,7 +191,7 @@ test('a replay at a hole has the lines after it ahead: the CLI\'s stops, and a l
   assert.equal(stopped.text, noted);
   const goes = script(holed, true);
   const waiting = await run(RESOURCE, goes);
-  assert.equal(waiting.waiting?.record.label, 'imports/y.get-a(#borrow-y-2)');
+  assert.equal(waiting.waiting?.record.label, 'imports/y.get-a(#borrow-y-1)');
   assert.equal(waiting.text, noted);
   // Answered, the replay goes on with the rest of the file, and makes all its calls.
   const answered = await waiting.answer(waiting.waiting!, '10');
@@ -231,13 +233,68 @@ test('the console\'s edit of a trace: an answer, or a hole that asks again, noti
   const lines: TraceLine[] = scriptOf(driver.log, { header: [] }).lines;
   const calls = driver.log.entries.filter((e): e is CallEntry => e.kind === 'call');
   const imports = calls.find((c) => c.label === 'exports.test-imports()')!;
-  const getA = imports.imports.find((i) => i.record.label === 'imports/y.get-a(#borrow-y-2)')!;
+  const getA = imports.imports.find((i) => i.record.label === 'imports/y.get-a(#borrow-y-1)')!;
   const edited = (edit: TraceEdit) => scriptText(editTrace(lines, edit));
   // The line takes the answer, which drops the happy path's note; the lines after it stay.
-  assert.equal(edited({ entry: getA, value: '11' }), RECORDED.replace('imports/y.get-a(#borrow-y-2) = 10', 'imports/y.get-a(#borrow-y-2) = 11'));
-  assert.equal(edited({ entry: getA, value: '?' }), RECORDED.replace('imports/y.get-a(#borrow-y-2) = 10', 'imports/y.get-a(#borrow-y-2) = ?  // was 10'));
+  assert.equal(edited({ entry: getA, value: '11' }), RECORDED.replace('imports/y.get-a(#borrow-y-1) = 10', 'imports/y.get-a(#borrow-y-1) = 11'));
+  assert.equal(edited({ entry: getA, value: '?' }), RECORDED.replace('imports/y.get-a(#borrow-y-1) = 10', 'imports/y.get-a(#borrow-y-1) = ?  // was 10'));
   // Asked again, the note of the old answer is the last one's.
-  const again = lines.map((line) => (line.entry === getA ? { ...line, text: 'imports/y.get-a(#borrow-y-2) = 11  // was 10' } : line));
-  assert.equal(scriptText(editTrace(again, { entry: getA, value: '?' })), RECORDED.replace('imports/y.get-a(#borrow-y-2) = 10', 'imports/y.get-a(#borrow-y-2) = ?  // was 11'));
+  const again = lines.map((line) => (line.entry === getA ? { ...line, text: 'imports/y.get-a(#borrow-y-1) = 11  // was 10' } : line));
+  assert.equal(scriptText(editTrace(again, { entry: getA, value: '?' })), RECORDED.replace('imports/y.get-a(#borrow-y-1) = 10', 'imports/y.get-a(#borrow-y-1) = ?  // was 11'));
   assert.throws(() => edited({ entry: getA, value: '' }), /Expected a value after =/);
+});
+
+// Check actual guest observations against a recording while the host runs live.
+const fixture = (name: string) => readFileSync(`tests/fixtures/async/${name}`, 'utf8');
+async function guest(name: string) {
+  return loadComponent(nodePlatform, await parse(fixture(name + '.wat')));
+}
+
+async function start(t: TestContext, component: LoadedComponent, check?: TraceCheck, importCode = {}) {
+  const driver = await Driver.create(nodePlatform, component, new CallLog(), {
+    answers: { answer: () => undefined }, check, importCode,
+  });
+  t.after(() => driver.abi.dispose());
+  return driver;
+}
+
+test('poll, wait and callback each take the recorded stream when both are ready', async t => {
+  const component = await guest('pick');
+  assert.deepEqual(component.imports, []);
+  await Promise.all(['pick', 'wait', 'callback'].map(async method => {
+    const trace = fixture(method + '.trace');
+    const driver = await start(t, component, { trace, pairs: false, guide: true });
+    await driver.run(`test:ready/api.${method}(1)`, '12');
+    driver.abi.session.finish();
+    assert.doesNotMatch(JSON.stringify(driver.log.entries), /proxy:abi/);
+  }));
+});
+
+test('an unavailable recorded source fails before consuming another ready event', async t => {
+  const trace = fixture('wait.trace').replace('"source":"@0:1"', '"source":"@0:99"');
+  const driver = await start(t, await guest('pick'), { trace, pairs: false, guide: true });
+  await driver.run('test:ready/api.wait(1)');
+  assert.match(driver.lastFailure()?.output ?? '', /Expected @0:99, ready/);
+  assert.doesNotMatch(driver.abi.session.snapshot(), /WaitableSetWait/);
+});
+
+test('a suspended wait delivers host replies in recorded order even if they resolve in reverse', async t => {
+  const check = { trace: fixture('race.trace'), pairs: true, guide: true };
+  const driver = await start(t, await guest('race'), check, { 'test:p3/host': fixture('host.js') });
+  await driver.run('test:p3/api.race(101)', '10101020');
+  driver.abi.session.finish();
+});
+
+test('stream and future labels survive transfer between components and handle reuse', async t => {
+  const component = await guest('transfer');
+  const call = 'test:ready/api.transfer(1)';
+  const record = await start(t, component);
+  await record.run(call, '42');
+  const trace = record.abi.session.finish();
+  assert.match(trace, /"end":"#stream-1"/);
+  assert.match(trace, /#future-2/);
+  assert.doesNotMatch(trace, /@\d+:\d+/);
+  const replay = await start(t, component, { trace, pairs: true, guide: true });
+  await replay.run(call, '42');
+  assert.equal(replay.abi.session.finish(), trace);
 });

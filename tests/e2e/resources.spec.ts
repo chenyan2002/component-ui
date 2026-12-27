@@ -100,41 +100,41 @@ test('borrowed arguments stay live, and Drop runs the destructor', async ({ page
   await expect(row(page, 'z-1')).toHaveCount(0);
 });
 
-test('labels are numbered across resources, and Clear ended removes ended rows', async ({ page }) => {
+test('labels are numbered per resource name, and Clear ended removes ended rows', async ({ page }) => {
   await construct(page, 'x', '5');
   await row(page, 'x-1').locator('wa-button', { hasText: 'Drop' }).click();
   await expectCall(page, 'drop #x-1', 'ok', 'dropped');
-  // Labels are never reused, whatever the resource.
+  // The first z gets its own number even after the guest dropped an x.
   await construct(page, 'z', '2');
-  await expectCall(page, 'new exports/z(2)', 'ok', '#z-2');
+  await expectCall(page, 'new exports/z(2)', 'ok', '#z-1');
   await expect(row(page, 'x-1').locator('wa-tag')).toHaveText('dropped');
 
   // The id opens the instance's methods; picking one selects it as `self`, expanding its section.
   await resource(page, 'z').locator('.section-summary').click();
   await expect(resource(page, 'z')).not.toHaveAttribute('open');
-  await row(page, 'z-2').locator('button.instance-id').click();
+  await row(page, 'z-1').locator('button.instance-id').click();
   await page.locator('wa-dropdown-item', { hasText: 'get-a' }).click();
   const getA = funcCard(resource(page, 'z'), 'get-a');
   await expect(getA).toBeInViewport();
-  await expect(picker(arg(getA, 0))).toHaveJSProperty('value', 'z-2');
+  await expect(picker(arg(getA, 0))).toHaveJSProperty('value', 'z-1');
   await call(getA);
-  await expectCall(page, 'exports/z.get-a(#borrow-z-2)', 'ok', '2');
+  await expectCall(page, 'exports/z.get-a(#borrow-z-1)', 'ok', '2');
 
   // A method hidden by the search of the exports clears the search to show its card.
   const search = page.locator('.exports-toolbar wa-input input');
   await search.fill('num-dropped');
   await expect(getA).toBeHidden();
-  await row(page, 'z-2').locator('button.instance-id').click();
+  await row(page, 'z-1').locator('button.instance-id').click();
   await page.locator('wa-dropdown-item', { hasText: 'get-a' }).click();
   await expect(search).toHaveValue('');
   await expect(getA).toBeInViewport();
 
   await construct(page, 'z', '3');
-  await row(page, 'z-3').locator('wa-button', { hasText: 'Drop' }).click();
+  await row(page, 'z-2').locator('wa-button', { hasText: 'Drop' }).click();
   await expect(page.locator('resource-table .panel-title')).toContainText('1 bound · 2 ended');
   await page.locator('resource-table wa-button', { hasText: 'Clear ended' }).click();
   await expect(rows(page)).toHaveCount(1);
-  await expect(row(page, 'z-2')).toBeVisible();
+  await expect(row(page, 'z-1')).toBeVisible();
 });
 
 test('resources the host hands to the guest are tracked until the guest drops or moves them, and Save records them', async ({ page }) => {

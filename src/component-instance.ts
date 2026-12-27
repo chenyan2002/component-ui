@@ -8,6 +8,7 @@ import { Giver, instanceChoices } from './draft';
 import { HostCode, ImportObserver, Replayed } from './import-observer';
 import { errorText, ImportLog, ImportPrompt } from './log';
 import { instantiate, LoadedComponent } from './loader';
+import { AbiStore, type TraceCheck } from './abi-instrument';
 import { Platform } from './platform';
 import { resourcesOf, ResourceRegistry, thrownType } from './resources';
 import { canonicalWave, formatValue, labelsOf, parseWave, parseWaveValue } from './wave';
@@ -27,6 +28,7 @@ export interface Stopped {
 }
 
 interface InstanceOptions {
+  check?: TraceCheck;
   // Implements imports in JavaScript, by package as jco names them, e.g. `docs:adder/add`; the
   // others are mocked, answered by `answers`, including WASI's without the shim.
   importCode?: Record<string, string>;
@@ -53,8 +55,8 @@ export class ComponentInstance {
 
   // Starts the log's part of the instance, which tells an answer's new mocks, and where instances
   // came from.
-  private constructor(public readonly component: LoadedComponent, public readonly log: CallLog, private readonly options: InstanceOptions) {
-    this.registry = new ResourceRegistry(component.imports);
+  private constructor(public readonly component: LoadedComponent, public readonly log: CallLog, private readonly options: InstanceOptions, abi: AbiStore) {
+    this.registry = abi.registry;
     log.begin();
     this.host = new ImportObserver(this.registry, component.imports);
     this.registry.onInstance = (instance) => {
@@ -73,7 +75,8 @@ export class ComponentInstance {
   }
 
   public static async create(platform: Platform, component: LoadedComponent, log: CallLog, options: InstanceOptions): Promise<ComponentInstance> {
-    const instance = new ComponentInstance(component, log, options);
+    const abi = await AbiStore.create(component.sites, component.imports, options.check);
+    const instance = new ComponentInstance(component, log, options, abi);
     const { registry, host, dialogs } = instance;
     const print = options.print ?? ((stream, text) => log.print(stream, text));
     const exports = await instantiate(platform, component, options.importCode ?? {}, {
@@ -82,9 +85,9 @@ export class ComponentInstance {
     }, {
       complete: (pkg, mod, wasi) => dialogs.complete(pkg, mod, wasi),
       wrap: (pkg, mod, wasi) => host.wrap(pkg, mod, wasi),
-    });
+    }, abi);
     instance.ctx = {
-      exports, log: (record) => log.logCall(record), registry, host, activity: new CallActivity(), mocks: dialogs, report: options.report,
+      exports, abi, log: (record) => log.logCall(record), registry, host, activity: new CallActivity(), mocks: dialogs, report: options.report,
     };
     return instance;
   }
@@ -254,7 +257,7 @@ export class ComponentInstance {
       return differs(`${answer.source}: ${answer.value} is no new ${resource.witName}; a constructor's answer is the new mock's label, ${example}`);
     }
     try {
-      this.registry.checkFree(resource, label, false);
+      this.registry.checkFree(label);
     } catch (err) {
       return differs(`${answer.source}: ${errorText(err)}`);
     }

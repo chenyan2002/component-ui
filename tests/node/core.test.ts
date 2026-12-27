@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
+import { parse } from '@bytecodealliance/jco';
+import { Driver } from '../../src/driver';
+import { formatValue } from '../../src/wave';
 import { AnswerSource } from '../../src/answering';
+import { abi } from '../../src/bindgen';
 import { CallLog } from '../../src/call-log';
 import { CallRecord } from '../../src/call-record';
 import { call, drop, ExportsContext } from '../../src/calls';
 import { ComponentInstance } from '../../src/component-instance';
 import { ownFunc } from '../../src/import-observer';
-import { JSPI_SUPPORTED, LoadedComponent, loadComponent } from '../../src/loader';
+import { JSPI_SUPPORTED, LoadedComponent, loadComponent, withWasiShim } from '../../src/loader';
 import { nodePlatform } from '../../src/platform-node';
 import { describeInstance, ResourceRegistry } from '../../src/resources';
 import * as WIT from '../../src/wit';
@@ -60,7 +66,7 @@ test('JSPI is available', () => {
   assert.ok(JSPI_SUPPORTED, 'run Node with --experimental-wasm-jspi');
 });
 
-test('an import without an implementation waits for its answer', async () => {
+test('an import without an implementation waits for its answer', async t => {
   const prompts: string[] = [];
   const s = await start('calculator.wasm', {
     answer: (record) => {
@@ -69,6 +75,15 @@ test('an import without an implementation waits for its answer', async () => {
     },
   });
   await callFunc(s, 'docs:calculator/calculate@0.1.0', 'evalExpression', ['add', 1, 2]);
+  assert.deepEqual(s.component.sites, []);
+  const trace = s.ctx.abi.session.finish();
+  assert.match(trace, /docs:adder\/add@0\.1\.0\.add/);
+  const replay = await Driver.create(nodePlatform, s.component, new CallLog(), {
+    answers: { answer: () => ({ source: 'test', value: '42' }) }, check: { trace, pairs: true, guide: true },
+  });
+  t.after(() => replay.abi.dispose());
+  await replay.run('docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)', '42');
+  assert.equal(replay.abi.session.finish(), trace);
   assert.deepEqual(prompts, ['docs:adder/add@0.1.0.add(1, 2)']);
   assert.deepEqual(lines(s.log), [
     'docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2) -> 42',
@@ -129,7 +144,8 @@ test('the table\'s rows say who holds each instance, from Γ: a host object lent
   const y = WIT.Resource('y', {}, 'test:host/types@0.1.0');
   const rec = WIT.Rec();
   rec.fill(y);
-  const registry = new ResourceRegistry([WIT.Interface('test:host/types@0.1.0', {}, { y: rec })]);
+  const session = abi.Session.recordRun([], false);
+  const registry = new ResourceRegistry([WIT.Interface('test:host/types@0.1.0', {}, { y: rec })], session);
   // A host object the UI made, e.g. a mock, which Γ doesn't bind until it crosses.
   const obj = {};
   const instance = registry.hold(y, obj, 'new mock');
@@ -137,17 +153,120 @@ test('the table\'s rows say who holds each instance, from Γ: a host object lent
   assert.deepEqual(registry.holding(instance), { status: 'held', you: true, guest: 0, lent: undefined });
   assert.equal(registry.typeName(y), 'test:host/types@0.1.0.y');
   // Passed as a borrow, it is lent to the guest until the call returns.
-  registry.sent([[y, obj, true]], 'exports.f(#borrow-y-1)');
+  const task = session.openExport();
+  registry.sent([[y, obj, true]], 'exports.f(#borrow-y-1)', task);
+  session.startExport(task, 'exports.f', ['#borrow-y-1']);
   assert.deepEqual(registry.holding(instance), { status: 'lent', you: true, guest: 0, lent: 'exports.f(#borrow-y-1)' });
   assert.equal(describeInstance(registry, instance), '#y-1 (from new mock; held by you; lent to the guest for exports.f(#borrow-y-1))');
   assert.deepEqual(registry.counts(), { bound: 0, lent: 1, held: 0, moved: 0, dropped: 0 });
-  registry.endScope();
+  session.exportRet(task, undefined, []);
+  registry.endScope(task);
   assert.equal(registry.holding(instance).status, 'held');
   assert.deepEqual(instance.history, ['lent to exports.f(#borrow-y-1)']);
   // Passed owned, it is the guest's: bound, until the guest gives it back.
-  registry.sent([[y, obj, false]], 'exports.g(#y-1)');
+  const second = session.openExport();
+  registry.sent([[y, obj, false]], 'exports.g(#y-1)', second);
+  session.startExport(second, 'exports.g', ['#y-1']);
   assert.deepEqual(registry.holding(instance), { status: 'bound', you: false, guest: 1, lent: undefined });
   registry.moved([[y, obj]], 'moved into imports.h(#y-1)');
   assert.equal(registry.holding(instance).status, 'moved');
   assert.equal(instance.fate, 'moved into imports.h(#y-1)');
+  session.exportRet(second, undefined, []);
+  session.finish();
+  session[Symbol.dispose]();
+});
+
+test('startup imports stay in the call log and destructor imports run in the drop task', async t => {
+  const wat = await readFile('tests/node/fixtures/cannot-wait.wat', 'utf8');
+  const driver = await Driver.start(nodePlatform, await parse(wat), { answer: () => ({ source: 'test', value: '42' }) }, {}, true);
+  t.after(() => driver.abi.dispose());
+  await driver.run('test:cannot-wait/api.started()', '42');
+  await driver.run('new test:cannot-wait/api/r(5)', '#r-1');
+  await driver.run('drop #r-1');
+  const rows = driver.abi.session.finish().trim().split('\n').map(line => JSON.parse(line));
+  assert.ok(rows.some(row => row.ExportRet?.ret === '#r-1'));
+  const drop = rows.find(row => row.HostDrop);
+  const calls = rows.filter(row => row.Call);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].Call.args, ['5']);
+  assert.ok(drop?.side.Guest);
+  assert.equal(calls[0].side.Guest, drop.side.Guest);
+});
+
+test('a P3 WASI import stays separate from the Preview 2 shim of the same name', async t => {
+  const guest = await loadComponent(nodePlatform, await parse(`(component
+    (import "wasi:clocks/monotonic-clock@0.2.9" (instance $two (export "now" (func (result u64)))))
+    (import "wasi:clocks/monotonic-clock@0.3.2" (instance $three (export "now" (func (result u64)))))
+    (core func $a (canon lower (func $two "now")))
+    (core func $b (canon lower (func $three "now")))
+    (core module $m (import "" "a" (func $a (result i64))) (import "" "b" (func $b (result i64)))
+      (func (export "both") (result i64) (drop (call $a)) (call $b)))
+    (core instance $i (instantiate $m (with "" (instance (export "a" (func $a)) (export "b" (func $b))))))
+    (func (export "both") (result u64) (canon lift (core func $i "both"))))`));
+  const clock = 'wasi:clocks/monotonic-clock@0.3.2';
+  assert.deepEqual(guest.customImports, [clock]);
+  assert.deepEqual(withWasiShim(guest, false).customImports, ['wasi:clocks/monotonic-clock', clock]);
+  const driver = await Driver.create(nodePlatform, guest, new CallLog(), {
+    answers: { answer: () => undefined }, importCode: { [clock]: 'export function now() {return 42n}' },
+  });
+  t.after(() => driver.abi.dispose());
+  await driver.run('both()', '42');
+});
+
+test('error-context is a distinct WIT handle and instrumentation rejects reserved imports', async () => {
+  const guest = await loadComponent(nodePlatform, await parse('(component (import "explain" (func (param "cause" error-context))))'));
+  assert.equal(guest.imports[0]._fields.explain._args[0][1], WIT.ErrorContext);
+  const reserved = await parse('(component (import "proxy:abi/hooks" (instance)))');
+  await assert.rejects(loadComponent(nodePlatform, reserved), /reserved for instrumentation/);
+});
+
+test('host streams and futures keep their labels when lowered into the guest', async t => {
+  const bytes = await parse(await readFile('tests/fixtures/async/inputs.wat', 'utf8'));
+  const driver = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {
+    'test:p3/host': `export async function get(x) {
+      async function* values() { yield 2 * x - 1; }
+      return [values(), Promise.resolve(2 * x)];
+    }`,
+  }, true);
+  t.after(() => driver.abi.dispose());
+  assert.equal(driver.importType('test:p3/host.get')?.name, 'tuple<stream<u32>, future<u32>>');
+  await driver.run('test:p3/api.inputs(1)', '1234');
+  const trace = driver.abi.session.finish();
+  assert.match(trace, /\(#stream-1, #future-1\)/);
+  assert.match(trace, /"end":"#future-2"/);
+  assert.equal(formatValue(driver.registry, WIT.ErrorContext, 7), '#error-context-1');
+});
+
+test('a guest-created stream keeps its write label in a host call and an export return', async t => {
+  // Exercise the two different lifts jco emits using the pinned proxy guest.
+  const metadata = JSON.parse(execFileSync('cargo', [
+    'metadata', '--manifest-path', 'crates/bindgen/Cargo.toml', '--format-version', '1',
+    '--locked', '--filter-platform', 'wasm32-wasip2',
+  ], { encoding: 'utf8' }));
+  const proxy = metadata.packages.find((pkg: { name: string }) => pkg.name === 'abi-proxy');
+  const path = new URL('../../tests/fixtures/p3-stream/guest.wat', pathToFileURL(proxy.manifest_path));
+  const guest = await loadComponent(nodePlatform, await parse(await readFile(path, 'utf8')));
+  const driver = await Driver.create(nodePlatform, guest, new CallLog(), {
+    answers: { answer: () => undefined },
+    importCode: { 'test:p3s/host': `export async function sum(stream) {
+      const chunk = await stream.read(64);
+      return chunk.value.reduce((sum, item) => sum + item, 0);
+    }` },
+  });
+  t.after(() => driver.abi.dispose());
+  await driver.run('test:p3s/api.make(4)', '10');
+  const api = driver.ctx.exports['test:p3s/api'];
+  // Retain the JS value for the host read while the driver records its return.
+  const produce = api.produce;
+  let readable: { read(size: number): Promise<{ value: Uint8Array }> } | undefined;
+  api.produce = async (n: number) => readable = await produce(n);
+  await driver.run('test:p3s/api.produce(4)');
+  assert.ok(readable);
+  assert.deepEqual((await readable.read(64)).value, Uint8Array.of(1, 2, 3, 4));
+  await driver.ctx.exports._util.whenIdle();
+  const rows = driver.abi.session.finish().trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(rows.find(row => row.Call)?.Call.args, ['#stream-1']);
+  assert.deepEqual(rows.filter(row => row.Write).map(row => row.Write.end), ['#stream-1', '#stream-2']);
+  const handoff = rows.find(row => row.ExportRet?.ret === '#stream-2');
+  assert.deepEqual(handoff?.with, ['#stream-2']);
 });

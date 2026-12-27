@@ -429,6 +429,7 @@ export class ComponentApp extends LitElement {
         exportsResources: usesResources(component.interfaces),
         status: 'instantiating', callLines: [], runs: 0, header: [], history: [],
       };
+      this.session?.driver?.abi.dispose();
       this.session = session;
       this.editingImports = false;
       this.instantiate(session, templates);
@@ -437,6 +438,7 @@ export class ComponentApp extends LitElement {
         return;
       }
       console.error(err);
+      this.session?.driver?.abi.dispose();
       this.session = undefined;
       this.loadError = { title: `Failed to load ${name}`, err };
     } finally {
@@ -597,6 +599,7 @@ export class ComponentApp extends LitElement {
   // Starts a new instance of the component with `code` implementing its imports, on a cleared
   // console, and replays `trace` on it, e.g. the run's, with other JavaScript.
   private async instantiate(s: Session, code = s.importCode, trace: ScriptLine[] = []) {
+    s.driver?.abi.dispose();
     const run = ++s.runs;
     const isCurrent = () => s === this.session && run === s.runs;
     s.status = 'instantiating';
@@ -627,6 +630,7 @@ export class ComponentApp extends LitElement {
         report: (err) => console.error(err),
       });
       if (!isCurrent()) {
+        driver.abi.dispose();
         return;
       }
       driver.registry.addEventListener('change', () => this.requestUpdate());

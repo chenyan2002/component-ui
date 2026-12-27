@@ -1,7 +1,8 @@
 [package]
 name = "bindgen"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+publish = false
 
 [lib]
 crate-type = ["cdylib"]
@@ -23,14 +24,20 @@ strip = true
 [dependencies]
 anyhow = "1.0.97"
 heck = "0.5.0"
-wit-bindgen = "0.63.0"
-wit-component = "0.262.0"
-wit-parser = { version = "0.262.0", default-features = false }
-# proxy-component's fork, which adds resource handles, so both tools read and write the same
-# WAVE. Without the default `wit` feature, which would pull in an older wit-parser.
+wit-bindgen = "0.64.1"
+wit-component = "0.264.0"
+wit-parser = { version = "0.264.0", default-features = false }
 # Demangles the guest's function names in the stacks of traps: Rust's, and C++'s.
 rustc-demangle = "0.1.24"
 cpp_demangle = "0.5.1"
+# proxy-component's fork, which adds resource handles, so both tools read and write the same
+# WAVE. Without the default `wit` feature, which would pull in an older wit-parser.
 wasm-wave = { git = "https://github.com/chenyan2002/wasm-tools.git", branch = "extend-wave-2", version = "0.263.0", default-features = false }
-# Γ, the bindings of trace labels to resources, from proxy-component.
-gamma = { git = "https://github.com/chenyan2002/proxy-component.git" }
+
+# Pin the rewriter, runtime, label rules and trace types together.
+abi-instrument = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a3adceae0e7d537f72b630dedcccc0b4e657a1d9" }
+abi-proxy = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a3adceae0e7d537f72b630dedcccc0b4e657a1d9" }
+gamma = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a3adceae0e7d537f72b630dedcccc0b4e657a1d9" }
+trace = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "a3adceae0e7d537f72b630dedcccc0b4e657a1d9" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
