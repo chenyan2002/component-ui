@@ -150,7 +150,8 @@ async function run(
     }
   }
   const toHost = callsHost(ctx, target);
-  const record = describeCall(registry, toHost ? 'host' : 'export', callee(target, args), func, name, funcArgs);
+  const describe = () => describeCall(registry, toHost ? 'host' : 'export', callee(target, args), func, name, funcArgs);
+  const record = toHost ? describe() : ctx.abi.work(describe);
   const check = new ResultCheck(registry, resultType(target, func), expected);
   let invoke: () => any;
   try {
@@ -181,14 +182,14 @@ async function run(
   const id = ctx.abi.session.openExport();
   try {
     try {
-      registry.sent(handles, record.label, id);
+      ctx.abi.work(() => registry.sent(handles, record.label, id));
     } catch (err) {
       entry.error(err);
       return check.trapped();
     }
     const task = ctx.abi.startExport(id, record.callee, record.args);
     return await settle(ctx, target, func, invoke, entry, check,
-      owned => labels => registry.returned(owned, record.label, labels), task);
+      owned => labels => ctx.abi.work(() => registry.returned(owned, record.label, labels)), task);
   } finally {
     registry.endScope(id);
   }
@@ -202,6 +203,7 @@ async function settle(
   task?: ReturnType<AbiStore['startExport']>,
 ): Promise<string | undefined> {
   const { registry } = ctx;
+  const format = (fn: () => string) => task ? ctx.abi.work(fn) : fn();
   let result: any;
   try {
     result = invoke();
@@ -219,16 +221,16 @@ async function settle(
     }
     const owned = ownedHandles(thrownType(func)!, payload.value);
     return check.returned({ tag: 'err', val: payload.value }, owned, relate(owned), () => {
-      const text = formatThrown(task?.labels ?? registry, func, payload.value);
+      const text = format(() => formatThrown(task?.labels ?? registry, func, payload.value));
       task?.returned(text);
       entry.error(text);
     });
   }
   const owned = returnedHandles(target, func, result);
   return check.returned(wholeValue(target, func, result), owned, relate(owned), () => {
-    const text = target.type === 'constructor'
+    const text = format(() => target.type === 'constructor'
       ? formatHandle(registry, result, target.resource)
-      : formatResult(task?.labels ?? registry, func, result);
+      : formatResult(task?.labels ?? registry, func, result));
     task?.returned(text || undefined);
     entry.result(text);
   });

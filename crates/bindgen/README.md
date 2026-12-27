@@ -111,5 +111,19 @@ task yet.
 The internal `Driver.create` option `check` compares a live execution against
 a trace. Set `guide` to choose among ready waitables
 and `pairs` to resolve stream and future identities. This check still runs
-the supplied imports. Automatic recorder clock sampling, comprehensive
-resource forwarding and a replay scheduler remain separate work.
+the supplied imports. Scheduled replay remains separate work.
+
+## Recording
+
+Each session uses a monotonic clock. The writer sets `at` and `overhead` in
+nanoseconds on every observation. The latter counts work since the previous
+stamp, including serialization of that line. Use `AbiStore.work` for synchronous
+WAVE conversion and resource bookkeeping. End the span before invoking guest
+or host code. Pass the host interval to `ret`. The proxy runtime carries it
+to the observation that delivers a pending result.
+
+The [import observer](../../src/import-observer.ts) forwards calls and guest
+drops. The [host copy observer](../../src/host-copies.ts) uses jco's pair
+objects to capture reads, writes, completions and explicit drops. Bind each
+payload type when formatting its WAVE label. The CLI and browser use
+`snapshot()` so an outstanding prompt does not prevent saving a recording.

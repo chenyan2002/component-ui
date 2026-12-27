@@ -2,15 +2,13 @@ import { html, LitElement, nothing } from 'lit';
 import { PropertyValues } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
-import { parseScript, ScriptLine, scriptLinesText, scriptText } from './answers';
+import { parseScript, ScriptLine, scriptText } from './answers';
 import { errorText } from './log';
-import { isTrace, parseTrace } from './trace';
 import { TraceLine } from './trace-edit';
 
 // The session's trace, an answers file: the run so far, then the lines it hasn't got to. It
 // follows the run until the user edits it, or opens or pastes a trace; then Run replays the text,
-// on a new instance, and Revert takes the run again. A proxy-component trace, JSON Lines, becomes
-// the answers file of the same lines. The app owns the runs, on these events:
+// on a new instance, and Revert takes the run again. The app owns the runs, on these events:
 // - `run`, whose `detail` is the lines, numbered as the pane's, e.g. `trace:3`;
 // - `clear`, to run an empty trace, starting over;
 // - `undo`, to run the trace the last run replaced;
@@ -22,15 +20,6 @@ import { TraceLine } from './trace-edit';
 
 // Where the lines of the pane are written, in messages, e.g. `trace:3`.
 export const TRACE = 'trace';
-
-// The first line of a trace converted from JSON Lines, which the next run writes anew.
-const CONVERTED = '//! converted from a proxy-component trace';
-
-// The text of a trace as the pane shows it: an answers file as it is, and JSON Lines as the
-// answers file of the same lines. Throws if the JSON Lines don't read.
-export function answersText(text: string): string {
-  return isTrace(text) ? `${CONVERTED}\n${scriptText(scriptLinesText(parseTrace(text, TRACE)))}` : text;
-}
 
 // Downloads text as a file.
 function download(name: string, text: string, type: string) {
@@ -111,17 +100,14 @@ export class TracePane extends LitElement {
     this.bands.style.transform = `translateY(${-scrollTop}px)`;
   }
 
-  // The user's text, a JSON Lines trace converted, and checked.
   private onInput(text: string) {
-    let shown = text;
     try {
-      shown = answersText(text);
-      parseScript(shown, TRACE);
+      parseScript(text, TRACE);
       this.problem = undefined;
     } catch (err) {
       this.problem = errorText(err);
     }
-    this.edited = shown;
+    this.edited = text;
   }
 
   private async onFile() {
@@ -186,7 +172,7 @@ export class TracePane extends LitElement {
       <div class="trace-body">
         <div class="trace-bands" aria-hidden="true">${marks.map((m) => html`<div class=${m}></div>`)}</div>
         <textarea class="trace-text" spellcheck="false" wrap="off" aria-label="Trace"
-          placeholder="The calls and the answers to imports appear here as the run goes on. Paste, open or drop an answers file or a proxy-component trace to replay it."
+          placeholder="The calls and the answers to imports appear here as the run goes on. Paste, open or drop an answers file to replay it."
           .value=${live(text)} @input=${(e: Event) => this.onInput((e.target as HTMLTextAreaElement).value)}
           @scroll=${() => this.onScroll()}></textarea>
       </div>
@@ -201,11 +187,11 @@ export class TracePane extends LitElement {
       <div class="panel-header">
         <span class="panel-title"><wa-icon name="file-lines"></wa-icon> Trace</span>
         <span class="panel-actions">
-          <wa-button size="s" appearance="plain" class="trace-open" title="Open an answers file, or a proxy-component trace, to run"
+          <wa-button size="s" appearance="plain" class="trace-open" title="Open an answers file to run"
             @click=${() => this.fileInput.click()}>
             <wa-icon name="folder-open" label="Open"></wa-icon>
           </wa-button>
-          <input type="file" accept=".txt,.jsonl,.json,.trace,text/plain" hidden @change=${() => this.onFile()} />
+          <input type="file" accept=".txt,text/plain" hidden @change=${() => this.onFile()} />
           <wa-button size="s" appearance="plain" class="trace-save" title="Save the trace as an answers file, which the CLI replays"
             ?disabled=${text === ''} @click=${() => download(`${this.name}.answers.txt`, text, 'text/plain')}>
             <wa-icon name="file-arrow-down" label="Save"></wa-icon>

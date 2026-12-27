@@ -117,7 +117,7 @@ function renderImportTiming(imports: ImportEntry[], exportNs: number) {
           <td>${formatRecordedDuration(remaining.slowest)}</td>
         </tr>`}
         ${outsideNs < 0 ? nothing : html`<tr>
-          <th scope="row" colspan="3">Guest work and recording overhead</th>
+          <th scope="row" colspan="3">Time outside measured imports</th>
           <td>${formatRecordedDuration(outsideNs)}</td>
           <td>${share(outsideNs)}</td>
           <td></td>

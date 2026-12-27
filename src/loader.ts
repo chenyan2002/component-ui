@@ -30,7 +30,10 @@ export const JSPI_SUPPORTED = typeof (WebAssembly as any).Suspending === 'functi
 // jco refers to functions as `iface#name`, or `name` at the root, e.g. `wasi:io/poll#[method]pollable.block`.
 function jcoNames(iface: WIT.InterfaceClass): string[] {
   const resourceFuncs = iface.get_resources().flatMap((resource) => Object.values(resource._fields));
+  // Native async WIT functions already have a jco lowering. Forcing manual
+  // JSPI on them makes a blocking lowering resume before its promise settles.
   return [...Object.values(iface._fields), ...resourceFuncs]
+    .filter(func => !func.isAsync)
     .map((func) => (iface.isRoot ? func._witName : `${iface._name}#${func._witName}`));
 }
 
@@ -153,7 +156,7 @@ interface ImportHooks {
 
 export async function instantiate(
   platform: Platform,
-  { transpiled, imports: witImports, customImports }: LoadedComponent,
+  { transpiled, customImports }: LoadedComponent,
   customImportCode: Record<string, string>,
   output: ComponentOutput,
   { complete, wrap }: ImportHooks,
@@ -163,15 +166,12 @@ export async function instantiate(
     const js = fileBytes(transpiled, `${TRANSPILED_NAME}.js`);
     const mod = await platform.importModule(linkRuntime(js));
     const wasi = wasiImports(output);
-    const grouped = byImportName(witImports);
     const imports: Record<string, unknown> = { [hooksName]: abi.hooks };
     for (const pkg of transpiled.imports) {
       const key = importKey(pkg);
       const shim = !customImports.includes(pkg);
       const host = shim ? wasi[key] as object : await platform.importModule(customImportCode[pkg] ?? '');
-      const wrapped = wrap(pkg, complete(pkg, host, shim), shim);
-      const iface = grouped.get(key)?.[0];
-      imports[pkg] = iface ? abi.wrapImports(wrapped, iface) : wrapped;
+      imports[pkg] = wrap(pkg, complete(pkg, host, shim), shim);
     }
     const load = (core: string) => WebAssembly.compile(fileBytes(transpiled, core));
     const exports = await mod.link(abi.modules)(load, imports);

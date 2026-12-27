@@ -44,6 +44,11 @@ interface abi {
         check-free: func(label: string) -> result<_, string>;
         end-scope: func(task: string);
 
+        /// Bracket synchronous conversion work outside the Rust hooks. The
+        /// returned nanosecond readings also delimit calls into the host.
+        begin-work: func() -> u64;
+        end-work: func() -> u64;
+        guest-drop: func(handle: string) -> result<_, string>;
         open-export: func() -> result<string, string>;
         start-export: func(task: string, method: string, args: list<string>) -> result<_, string>;
         export-ret: func(task: string, value: option<string>, handed: list<string>) -> result<_, string>;
@@ -53,7 +58,7 @@ interface abi {
         call: func(method: string, args: list<string>) -> result<tuple<string, option<string>>, string>;
         ret: func(subtask: string, value: option<string>, timing: option<times>) -> result<_, string>;
         host-label: func(is-stream: bool, recorded: option<string>) -> result<string, string>;
-        open-pair: func(id: u64, is-stream: bool, label: option<string>) -> result<_, string>;
+        open-pair: func(id: u64, is-stream: bool, label: option<string>) -> result<string, string>;
         host-write: func(label: string, items: string) -> result<_, string>;
         host-read: func(label: string, capacity: u32) -> result<_, string>;
         host-done: func(label: string, count: u32, items: option<string>, status: copy-result) -> result<_, string>;

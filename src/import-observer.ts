@@ -1,8 +1,10 @@
+import { FutureResult } from './host-copies';
+import type { AbiStore } from './abi-instrument';
 import * as WIT from './wit';
 import type { Answer } from './answering';
 import { CallRecord, Callee, describeCall, describeDrop, importKey } from './call-record';
 import { ImportLog } from './log';
-import { dispose, Instance, involvesResources, ownedHandles, ResourceRegistry, returnedType, thrownPayload, thrownType } from './resources';
+import { dispose, Instance, ownedHandles, ResourceRegistry, returnedType, thrownPayload, thrownType } from './resources';
 import { formatHandle, formatResult, formatThrown } from './wave';
 
 // Who answers an import call the host's own code runs: the user's JavaScript, or the WASI shim.
@@ -108,7 +110,10 @@ export class ImportObserver {
   // a drop.
   public dropped?: (record: CallRecord) => Answer | undefined;
 
-  constructor(private readonly registry: ResourceRegistry, interfaces: WIT.InterfaceClass[]) {
+  private readonly registry: ResourceRegistry;
+
+  constructor(private readonly abi: AbiStore, interfaces: WIT.InterfaceClass[]) {
+    this.registry = abi.registry;
     // jco may key imports without their version.
     this.interfaces = byImportName(interfaces);
   }
@@ -164,7 +169,7 @@ export class ImportObserver {
             resources.forEach((resource) => this.classes.set(resource, value));
           }
           wrapped.set(key, func
-            ? this.wrapFunc(func, value, (args) => this.label({ callKind: 'func', iface: iface!._name }, func, key, args))
+            ? this.wrapFunc(func, value, { callKind: 'func', iface: iface!._name }, key)
             : resources.length > 0 ? this.wrapClass(resources[0], value) : value);
         }
         return wrapped.get(key);
@@ -173,13 +178,10 @@ export class ImportObserver {
     });
   }
 
-  private wrapFunc(func: WIT.FuncClass, fn: Function, label: (args: any[]) => string): Function {
-    if (!involvesResources(func)) {
-      return fn;
-    }
+  private wrapFunc(func: WIT.FuncClass, fn: Function, callee: Callee, key: string): Function {
     const host = this;
     return function (this: any, ...args: any[]) {
-      return host.observe(func, args, () => fn.apply(this, args), () => label(args));
+      return host.observe(callee, func, key, args, () => fn.apply(this, args));
     };
   }
 
@@ -196,7 +198,7 @@ export class ImportObserver {
         const callee: Callee = { callKind: 'constructor', resource };
         // A mock class logs its constructions itself.
         const run = isMocked(cls) ? construct : () => this.construct(callee, ctor, args, resource, construct);
-        return this.observe(ctor, args, run, () => this.label(callee, ctor, 'constructor', args), resource);
+        return this.observe(callee, ctor, 'constructor', args, run);
       },
       get: (target, key, receiver) => {
         const value = Reflect.get(target, key, receiver);
@@ -205,7 +207,7 @@ export class ImportObserver {
           return value;
         }
         if (!statics.has(key)) {
-          statics.set(key, this.wrapFunc(func, value.bind(target), (args) => this.label({ callKind: 'static', resource }, func, key, args)));
+          statics.set(key, this.wrapFunc(func, value.bind(target), { callKind: 'static', resource }, key));
         }
         return statics.get(key);
       },
@@ -234,7 +236,7 @@ export class ImportObserver {
       const method = obj[name];
       // Mocked methods, e.g. a mock's, log their calls themselves.
       const prompts = typeof method === 'function' && isMocked(method);
-      if (typeof method !== 'function' || (prompts && !involvesResources(func))) {
+      if (typeof method !== 'function') {
         continue;
       }
       define(obj, name, function (this: any, ...args: any[]) {
@@ -245,7 +247,7 @@ export class ImportObserver {
         const callee: Callee = { callKind: 'method', resource, self: obj };
         const invoke = () => method.apply(this, args);
         const call = prompts ? invoke : () => host.record(callee, func, name, args, host.code.get(resource) ?? 'javascript', invoke);
-        return involvesResources(func) ? host.observe(func, args, call, () => host.label(callee, func, name, args)) : call();
+        return host.observe(callee, func, name, args, call);
       });
     }
   }
@@ -253,6 +255,7 @@ export class ImportObserver {
   // Logs the guest's drop of a host object, checked against the replay, if any.
   private logDrop(instance: Instance) {
     const record = describeDrop(instance, 'import');
+    if (this.abi.active && !this.direct) this.abi.session.guestDrop(record.self!);
     const line = this.log?.(record);
     let by: Answer | undefined;
     try {
@@ -267,40 +270,57 @@ export class ImportObserver {
 
   // Calls an import for the guest. Owned arguments move from the guest to the host; owned
   // results, including in a thrown `err` payload, are handed to the guest.
-  private observe(func: WIT.FuncClass, args: any[], invoke: () => any, label: () => string, constructs?: WIT.ResourceClass) {
-    if (this.direct > 0) {
-      return invoke();
+  private observe(callee: Callee, func: WIT.FuncClass, key: string, args: any[], invoke: () => any) {
+    if (this.direct > 0) return invoke();
+    const { abi, registry } = this;
+    const { session } = abi;
+    // Describe arguments before moving them. Open the subtask before jco
+    // can return from the lowering, including calls with a pending reply.
+    let record: CallRecord;
+    let id: string | undefined;
+    let calledAt: bigint;
+    session.beginWork();
+    try {
+      record = describeCall(registry, 'import', callee, func, key, args);
+      const owned = func._args.flatMap(([_, type], i) => ownedHandles(type, args[i]));
+      if (owned.length) registry.moved(owned, `moved into ${record.label}`);
+      if (abi.active) [id] = session.call(record.callee, record.args);
+    } finally {
+      calledAt = session.endWork();
     }
-    let name: string | undefined;
-    const callLabel = () => (name ??= label());
-    const owned = func._args.flatMap(([_, type], i) => ownedHandles(type, args[i]));
-    const acquire = (type: WIT.Type | undefined, value: any) => this.registry.acquired(type ? ownedHandles(type, value) : [], callLabel());
-    const succeeded = (value: any) => {
-      if (constructs) {
-        this.registry.acquired([[constructs, value]], callLabel());
-      } else {
-        acquire(returnedType(func), value);
-      }
+    const returned = (value: any, failed: boolean) => {
+      if (id && !abi.active) return;
+      abi.work(returnedAt => {
+        const type = failed ? thrownType(func) : returnedType(func);
+        if (failed && !type) return;
+        const ctor = !failed && callee.callKind === 'constructor' ? callee.resource : undefined;
+        if (ctor) registry.acquired([[ctor, value]], record.label);
+        else if (type) registry.acquired(ownedHandles(type, value), record.label);
+        if (id) {
+          const ret = ctor ? formatHandle(registry, value, ctor)
+            : failed ? formatThrown(registry, func, value)
+            : func.ret ? formatResult(registry, func, value) : undefined;
+          session.ret(id, ret, { calledAt, returnedAt });
+        }
+      });
     };
-    const failed = (err: unknown) => acquire(thrownType(func), thrownPayload(err)?.value);
-    // The guest's handles on owned arguments are gone even if the call fails. The call shows
-    // them by the labels they had.
-    if (owned.length > 0) {
-      this.registry.moved(owned, `moved into ${callLabel()}`);
-    }
-    let result: any;
+    const success = (value: any) => {
+      returned(value, false);
+      return value;
+    };
+    const failure = (err: unknown): never => {
+      const payload = thrownPayload(err);
+      if (payload) returned(payload.value, true);
+      throw err;
+    };
+    let result;
     try {
       result = invoke();
     } catch (err) {
-      failed(err);
-      throw err;
+      return failure(err);
     }
-    if (isThenable(result)) {
-      result.then(succeeded, failed);
-    } else {
-      succeeded(result);
-    }
-    return result;
+    // A synchronous result must stay synchronous for the first guest poll.
+    return isThenable(result) ? result.then(success, failure) : success(result);
   }
 
   // Runs an import call that the host's own code answers, the user's JavaScript or the shim's,
@@ -354,6 +374,12 @@ export class ImportObserver {
     let result: any;
     try {
       result = invoke();
+      const ret = func.ret instanceof WIT.RecClass ? func.ret.get_type() : func.ret;
+      if (ret instanceof WIT.FutureClass && !this.direct) {
+        result = func.isAsync && isThenable(result)
+          ? result.then(value => new FutureResult(value))
+          : new FutureResult(result);
+      }
     } catch (err) {
       if (!returns) {
         threw(err);
@@ -417,10 +443,5 @@ export class ImportObserver {
     // Once the host wrapper has registered the instance, so that it shows by label.
     queueMicrotask(() => line.result(formatHandle(this.registry, obj, resource)));
     return obj;
-  }
-
-  // How the console shows an import call, for the origins and fates of instances.
-  private label(callee: Callee, func: WIT.FuncClass, key: string, args: any[]): string {
-    return describeCall(this.registry, 'import', callee, func, key, args).label;
   }
 }

@@ -83,7 +83,7 @@ test('an import without an implementation waits for its answer', async t => {
   });
   t.after(() => replay.abi.dispose());
   await replay.run('docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)', '42');
-  assert.equal(replay.abi.session.finish(), trace);
+  replay.abi.session.finish(); // The cursor checks every event independently of timing.
   assert.deepEqual(prompts, ['docs:adder/add@0.1.0.add(1, 2)']);
   assert.deepEqual(lines(s.log), [
     'docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2) -> 42',
@@ -223,50 +223,104 @@ test('error-context is a distinct WIT handle and instrumentation rejects reserve
 test('host streams and futures keep their labels when lowered into the guest', async t => {
   const bytes = await parse(await readFile('tests/fixtures/async/inputs.wat', 'utf8'));
   const driver = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {
-    'test:p3/host': `export async function get(x) {
-      async function* values() { yield 2 * x - 1; }
+    'test:p3/host': `export class Item {}
+    export async function get(x) {
+      async function* values() { yield [2 * x - 1, new Item()]; }
       return [values(), Promise.resolve(2 * x)];
     }`,
   }, true);
   t.after(() => driver.abi.dispose());
-  assert.equal(driver.importType('test:p3/host.get')?.name, 'tuple<stream<u32>, future<u32>>');
+  assert.equal(driver.importType('test:p3/host.get')?.name, 'tuple<stream<tuple<u32, item>>, future<u32>>');
   await driver.run('test:p3/api.inputs(1)', '1234');
   const trace = driver.abi.session.finish();
   assert.match(trace, /\(#stream-1, #future-1\)/);
   assert.match(trace, /"end":"#future-2"/);
+  const rows = trace.trim().split('\n').map(line => JSON.parse(line));
+  for (const [i, label] of ['#stream-1', '#future-1', '#stream-2', '#future-2'].entries()) {
+    const host = rows.filter(row => row.side.Host === label);
+    assert.equal(host.length, 3);
+    const item = i % 2 === 0 ? `(${i + 1}, #item-${1 + i / 2})` : String(i + 1);
+    assert.deepEqual(host[0].HostWrite, { items: `[${item}]` });
+    assert.deepEqual(host[1].HostDone, { count: 1, items: null, result: 'Completed' });
+    assert.equal(host[2].HostDrop, null);
+    assert.ok(rows.indexOf(host[1]) < rows.findIndex(row => row.WaitableSetWait?.source === label));
+  }
+  assert.deepEqual(rows.filter(r => r.GuestDrop).map(r => r.GuestDrop), ['#item-1', '#item-2']);
   assert.equal(formatValue(driver.registry, WIT.ErrorContext, 7), '#error-context-1');
 });
 
-test('a guest-created stream keeps its write label in a host call and an export return', async t => {
-  // Exercise the two different lifts jco emits using the pinned proxy guest.
+async function proxyGuest(name: string) {
   const metadata = JSON.parse(execFileSync('cargo', [
     'metadata', '--manifest-path', 'crates/bindgen/Cargo.toml', '--format-version', '1',
     '--locked', '--filter-platform', 'wasm32-wasip2',
   ], { encoding: 'utf8' }));
   const proxy = metadata.packages.find((pkg: { name: string }) => pkg.name === 'abi-proxy');
-  const path = new URL('../../tests/fixtures/p3-stream/guest.wat', pathToFileURL(proxy.manifest_path));
-  const guest = await loadComponent(nodePlatform, await parse(await readFile(path, 'utf8')));
-  const driver = await Driver.create(nodePlatform, guest, new CallLog(), {
+  const path = new URL(`../../tests/fixtures/${name}/guest.wat`, pathToFileURL(proxy.manifest_path));
+  return loadComponent(nodePlatform, await parse(await readFile(path, 'utf8')));
+}
+
+test('blocking and callback delivery preserve host time and async resource borrows', async t => {
+  const driver = await Driver.create(nodePlatform, await proxyGuest('p3'), new CallLog(), {
     answers: { answer: () => undefined },
-    importCode: { 'test:p3s/host': `export async function sum(stream) {
-      const chunk = await stream.read(64);
-      return chunk.value.reduce((sum, item) => sum + item, 0);
-    }` },
+    importCode: { 'test:p3/host': `
+      export function get(x) { return new Promise(resolve => setTimeout(() => resolve(x * 10), 12)); }
+      export class Counter { constructor(x) { this.n = x; } }
+      export function make(x) { return new Counter(x); }
+      export async function read(c) { return c.n; }
+    ` },
+  });
+  t.after(() => driver.abi.dispose());
+  await driver.run('test:p3/api.block(1)', '1010');
+  await driver.run('test:p3/api.fetch(1)', '1010');
+  await driver.run('test:p3/api.fresh(1)', '1');
+  const rows = driver.abi.session.finish().trim().split('\n').map(line => JSON.parse(line));
+  for (const delivery of [rows.find(r => r.Ret?.ret === '1010'), rows.find(r => r.Callback?.event.Subtask?.ret === '1010')]) {
+    assert.ok(delivery.returned_at - delivery.called_at > 5_000_000);
+    const previous = rows[rows.indexOf(delivery) - 1];
+    assert.ok(delivery.at - previous.at - delivery.overhead > 5_000_000);
+  }
+  assert.deepEqual(rows.find(r => r.Call?.method.endsWith('.read')).Call.args, ['#borrow-counter-1']);
+  assert.equal(rows.find(r => r.GuestDrop).GuestDrop, '#counter-1');
+});
+
+test('stream lifts and a top-level future result keep their labels through host copies', async t => {
+  const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
+    answers: { answer: () => undefined },
+    importCode: { 'test:p3s/host': `
+      export async function sum(stream) {
+        const chunk = await stream.read(64);
+        await stream.return();
+        return chunk.value.reduce((sum, item) => sum + item, 0);
+      }
+      export function later(n) { return Promise.resolve(n * 10); }
+    ` },
   });
   t.after(() => driver.abi.dispose());
   await driver.run('test:p3s/api.make(4)', '10');
   const api = driver.ctx.exports['test:p3s/api'];
   // Retain the JS value for the host read while the driver records its return.
   const produce = api.produce;
-  let readable: { read(size: number): Promise<{ value: Uint8Array }> } | undefined;
+  let readable: { read(size: number): Promise<{ value: Uint8Array }>; return(): Promise<unknown> } | undefined;
   api.produce = async (n: number) => readable = await produce(n);
   await driver.run('test:p3s/api.produce(4)');
   assert.ok(readable);
   assert.deepEqual((await readable.read(64)).value, Uint8Array.of(1, 2, 3, 4));
+  await readable.return();
   await driver.ctx.exports._util.whenIdle();
+  await driver.run('test:p3s/api.resolve(4)', '40');
   const rows = driver.abi.session.finish().trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(rows.find(row => row.Call)?.Call.args, ['#stream-1']);
   assert.deepEqual(rows.filter(row => row.Write).map(row => row.Write.end), ['#stream-1', '#stream-2']);
+  for (const label of ['#stream-1', '#stream-2']) {
+    const host = rows.filter(row => row.side.Host === label);
+    assert.deepEqual(host[0].HostRead, { capacity: 64 });
+    // make drops its writer before jco delivers the four copied bytes.
+    const result = label === '#stream-1' ? 'Dropped' : 'Completed';
+    assert.deepEqual(host[1].HostDone, { count: 4, items: '[1, 2, 3, 4]', result });
+    assert.equal(host[2].HostDrop, null);
+  }
+  assert.ok(rows.some(r => r.WaitableSetWait?.event.Subtask?.ret === '#future-1'));
+  assert.deepEqual(rows.find(r => r.side.Host === '#future-1').HostWrite, { items: '[40]' });
   const handoff = rows.find(row => row.ExportRet?.ret === '#stream-2');
   assert.deepEqual(handoff?.with, ['#stream-2']);
 });

@@ -1,3 +1,4 @@
+import { observations } from '../recording';
 import { expect, Locator, Page, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import type { ConsolePanel } from '../../src/console';
@@ -169,41 +170,25 @@ test('an edited trace waits for Run, and Revert follows the run again', async ({
   await expect(trace(page)).toHaveValue(/(^> exports\.test-imports\(\) = ok$[\s\S]*){2}/m);
 });
 
-test('a proxy-component trace, pasted or opened, reads as its answers file, and exports as it was', async ({ page }) => {
-  // Its tests/fixtures/proxy-run, as the CLI's tests replay it.
-  const lend = readFileSync('tests/fixtures/proxy-run/lend.trace', 'utf8');
-  const importTimes = [0, 100_000, 100_001];
-  const record = readFileSync('tests/fixtures/proxy-run/record.trace', 'utf8')
-    .replace(/("ImportRet":\{[^}]+?"ret":null)\}\}/g, (line, body) => {
-      const time = importTimes.shift();
-      return time === undefined ? line : `${body},"time":${time}}}`;
-    })
-    .replace(/("ImportRet":\{[^}]+?"ret":"#counter-1")\}\}/, '$1,"time":199950}}')
-    .replace(/("ImportRet":\{[^}]+?"ret":"#counter-2")\}\}/, '$1,"time":60000}}')
-    .replace(/("ImportRet":\{[^}]+?"ret":"#counter-3")\}\}/, '$1,"time":50000}}')
-    .replace(/("ExportRet":\{[^}]+)\}\}/, '$1,"time":1459708}}');
+test('an answers file runs with timing annotations and exports a fresh JSONL recording', async ({ page }) => {
+  const base = 'tests/fixtures/proxy-run';
+  const answers = readFileSync(`${base}/record.txt`, 'utf8');
+  const times = [1_459_708, 199_950, 60_000, 50_000, 0, 100_000, 100_001];
+  const annotated = answers.trim().split('\n').map((line, index) => {
+    if (index < 4 || line.endsWith('.add(#borrow-counter-4, 1)') || line.includes('.write(')) {
+      return `${line}  // recorded duration: ${times.shift()} ns`;
+    }
+    return line;
+  }).join('\n');
   await uploadFixture(page, 'proxy-run/guest.wasm');
   await openTrace(page);
-  await trace(page).fill(lend);
-  await expect(trace(page)).toHaveValue(/^\/\/! converted from a proxy-component trace\n> test:guest\/api@0\.1\.0\.run\(\{x: 2, y: 0, label: none\}, #borrow-c\) = \[7, 0, 0, 0\]\n/);
-  await runTrace(page);
-  await expect(page.locator('trace-pane .trace-edited')).toHaveCount(0);
-  await expect(callEntries(page).filter({ hasText: 'test:guest/api@0.1.0.run' })).toHaveCount(2);
-  await expect(leftNotice(page)).toHaveCount(0);
-  await expect(importPrompt(page)).toHaveCount(0);
-  const log = page.locator('.console-log');
-  await expect(log.locator('.log-entry > .log-call .log-meta')).toHaveText([/^\d+ ms$/, /^\d+ ms$/]);
-  // Written by hand, with a `none` field that WAVE leaves out.
-  const [name, exported] = await download(page, 'trace-export');
-  expect(name).toBe('guest.jsonl');
-  expect(exported).toBe(lend.replace(/, label: none/g, ''));
-  // A recording with durations, opened from a file.
   await page.locator('trace-pane input[type=file]').setInputFiles({
-    name: 'record.trace', mimeType: 'text/plain', buffer: Buffer.from(record),
+    name: 'record.txt', mimeType: 'text/plain', buffer: Buffer.from(annotated),
   });
-  await expect(trace(page)).toHaveValue(/^\/\/! converted from a proxy-component trace\n/);
+  await expect(trace(page)).toHaveValue(annotated);
   await runTrace(page);
   await expect(leftNotice(page)).toHaveCount(0);
+  const log = page.locator('.console-log');
   const exportDuration = log.locator('.log-entry > .log-call > .log-duration');
   const importDurations = log.locator('.log-import > .log-call > .log-duration');
   await expect(exportDuration).toHaveText('1.46 ms');
@@ -232,17 +217,19 @@ test('a proxy-component trace, pasted or opened, reads as its answers file, and 
     /^\s*1\s+new test:host\/types\/counter@0\.1\.0\s+2\s+259\.95 µs\s+17\.81%\s+199\.95 µs\s*$/,
     /^\s*2\s+test:host\/types\/counter@0\.1\.0\.merge\s+1\s+50 µs\s+3\.43%\s+50 µs\s*$/,
   ]);
-  const outside = timing.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Guest work and recording overhead' }) });
+  const outside = timing.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Time outside measured imports' }) });
   await expect(outside).not.toHaveAttribute('title');
   await expect(outside.getByRole('cell').nth(0)).toHaveText('1.15 ms');
   await expect(outside.getByRole('cell').nth(1)).toHaveText('78.77%');
   await expect(timing.getByRole('rowheader', { name: 'Remaining imports' })).toHaveCount(0);
   await timingToggle.click();
   await expect(timing).toHaveCount(0);
-  expect((await download(page, 'trace-export'))[1]).toBe(record);
-  // JSON Lines that don't read say where.
-  await trace(page).fill('{"ImportRet":{"method":"m","ret":"1"}}\n');
-  await expect(page.locator('trace-pane .trace-problem')).toHaveText(/^trace:1: a return without a call/);
+  const [name, exported] = await download(page, 'trace-export');
+  expect(name).toBe('guest.jsonl');
+  expect(observations(exported)).toEqual(observations(readFileSync(`${base}/record.trace`, 'utf8')));
+  await trace(page).fill(exported);
+  await expect(trace(page)).toHaveValue(exported);
+  await expect(page.locator('trace-pane .trace-problem')).toContainText('JSONL recordings cannot be used as answers');
   await expect(page.locator('trace-pane .trace-run')).toHaveAttribute('disabled');
 });
 
@@ -273,7 +260,7 @@ test('the import timing table ranks twenty methods and aggregates the rest', asy
   await expect(methods.last().getByRole('rowheader')).toHaveText('import-3');
   await expect(table.locator('tfoot tr')).toHaveText([
     /Remaining imports\s+3 of 4\s+4 µs\s+0\.8%\s+2 µs/,
-    /Guest work and recording overhead\s+246 µs\s+49\.2%/,
+    /Time outside measured imports\s+246 µs\s+49\.2%/,
   ]);
 });
 

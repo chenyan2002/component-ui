@@ -13,7 +13,6 @@ import { ConsolePanel, ConsoleTrace } from './console';
 import './console';
 import { Driver } from './driver';
 import { replay } from './replay';
-import { traceText as jsonLines } from './trace';
 import { editTrace, TraceEdit, TraceLine } from './trace-edit';
 import { TRACE, TracePane } from './trace-pane';
 import './trace-pane';
@@ -84,11 +83,6 @@ interface Session {
 
 function isWasm(file: File): boolean {
   return file.type === 'application/wasm' || file.name.toLowerCase().endsWith('.wasm');
-}
-
-// A file the trace pane opens: an answers file, or proxy-component's JSON Lines.
-function isTraceFile(file: File): boolean {
-  return /\.(txt|jsonl|json|trace)$/i.test(file.name);
 }
 
 @customElement('component-app')
@@ -163,7 +157,7 @@ export class ComponentApp extends LitElement {
       <div class=${classMap({ 'drop-overlay': true, visible: this.dragging })} aria-hidden="true">
         <div class="drop-target">
           <wa-icon name="file-arrow-down"></wa-icon>
-          Drop a .wasm component to load it, or a trace to replay
+          Drop a .wasm component to load it, or an answers file to replay
         </div>
       </div>
     `;
@@ -470,7 +464,7 @@ export class ComponentApp extends LitElement {
       return { lines: [], marks: new Map() };
     }
     if (!this.traceCache) {
-      const { lines } = scriptOf(panel.log, { header: s.header, callLines: s.callLines });
+      const lines = scriptOf(panel.log, { header: s.header, callLines: s.callLines });
       const all: TraceLine[] = [...lines, ...scriptLinesText(s.script.ahead()).map((line) => ({ ...line, ahead: true }))];
       const calls = new Set<CallEntry>(panel.log.recordedCalls().filter((_, index) => s.callLines[index] !== undefined));
       const replayed = (entry: CallEntry | ImportEntry) => (entry.kind === 'call'
@@ -525,9 +519,7 @@ export class ComponentApp extends LitElement {
 
   // The run as proxy-component's JSON Lines, as the CLI's --trace writes it.
   private jsonLines(): string {
-    return this.consolePanel
-      ? jsonLines(scriptOf(this.consolePanel.log, { header: [], callLines: this.session?.callLines }).trace)
-      : '';
+    return this.session?.driver?.abi.session.snapshot() ?? '';
   }
 
   // The run's trace, which a new instance replays, e.g. with other JavaScript.
@@ -600,6 +592,7 @@ export class ComponentApp extends LitElement {
   // console, and replays `trace` on it, e.g. the run's, with other JavaScript.
   private async instantiate(s: Session, code = s.importCode, trace: ScriptLine[] = []) {
     s.driver?.abi.dispose();
+    s.driver = undefined;
     const run = ++s.runs;
     const isCurrent = () => s === this.session && run === s.runs;
     s.status = 'instantiating';
@@ -659,16 +652,15 @@ export class ComponentApp extends LitElement {
     }
   }
 
-  // Loads a component; a file dropped may be a trace too, which opens in the trace pane, whereas
-  // the Upload button is for components.
-  private async loadFile(file: File, traces = false) {
-    if (traces && isTraceFile(file)) {
-      await this.openTrace(file);
+  // Drag and drop also accepts answers files. Upload is for components.
+  private async loadFile(file: File, allowAnswers = false) {
+    if (allowAnswers && file.name.toLowerCase().endsWith('.txt')) {
+      await this.openAnswers(file);
       return;
     }
     if (!isWasm(file)) {
-      const err = new Error(traces
-        ? `${file.name} is neither a .wasm component nor a trace, an answers file (.txt) or JSON Lines (.jsonl).`
+      const err = new Error(allowAnswers
+        ? `${file.name} cannot be opened here. Drop a .wasm component or a .txt answers file.`
         : `${file.name} is not a .wasm file.`);
       if (this.session) {
         this.consolePanel?.log.logAction(`load ${file.name}`).error(err);
@@ -681,10 +673,9 @@ export class ComponentApp extends LitElement {
     this.load(file, file.name);
   }
 
-  // Opens a trace in the pane, to run on the component loaded.
-  private async openTrace(file: File) {
+  private async openAnswers(file: File) {
     if (!this.session) {
-      this.loadError = { title: 'Load a component first', err: new Error(`${file.name} is a trace; load its component, then drop it again.`) };
+      this.loadError = { title: 'Load a component first', err: new Error(`${file.name} is an answers file. Load its component, then drop it again.`) };
       return;
     }
     this.traceOpen = true;

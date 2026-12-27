@@ -211,12 +211,12 @@ settings): it is the same format, so continue it with `--answers` as your own.
   where instances came from that no other line shows. The run doesn't read them; every other
   line is checked.
   Your own `//` comments are kept.
-- `--trace run.jsonl` writes the run as a trace, in JSON Lines, one entry per line:
-  `ExportArgs`/`ExportRet` for a call and its result, `ImportArgs`/`ImportRet` for an import and
-  what it returned (`null` for nothing), and `ExportDrop`/`ImportDrop` for your drops and the
-  guest's. `--answers run.jsonl` replays it as the answers file of the same lines, checked the
-  same way; `--save` then writes that answers file. A trace has no comments, holes or defaults,
-  and doesn't say that a call trapped: its call has no return entry, which isn't checked.
+- `--trace run.jsonl` saves the ABI observations as proxy-component JSON Lines. Look for
+  `Export` and `ExportRet` by task, `Call` and `Ret` by subtask, and `HostDrop` and `GuestDrop`
+  for drops. Waits, polls and callbacks can also deliver a subtask result. Timing fields use
+  nanoseconds. A pending or trapped call can have no return entry.
+- Use `--save run.txt` and `--answers run.txt` to continue a run with editable answers.
+  The CLI currently exports JSONL recordings for inspection only.
 
 ## Options worth knowing
 

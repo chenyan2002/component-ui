@@ -3,7 +3,6 @@ import { CallRecord } from './call-record';
 import { Answer, AnswerContext, AnswerSource, defaultAnswer, DefaultsLevel, RESTART, TRAP } from './answering';
 import { answeredValue, CallEntry, CallLog, ImportEntry } from './call-log';
 import { errorText } from './log';
-import type { FuncCall } from './trace';
 import { canonicalWave, literalEnd } from './wave';
 
 // The answers file: the calls of a run, and the answers to the mocked imports, in the order
@@ -124,7 +123,7 @@ function ownComment(comment: string | undefined, kind: keyof typeof REWRITTEN): 
   return own === '' ? undefined : own;
 }
 
-// Keep the recorded duration when JSON Lines are converted to editable answers.
+// Preserve duration annotations when editing an answers file.
 function timedComment(durationNs: number | undefined): string | undefined {
   return durationNs === undefined ? undefined : `recorded duration: ${durationNs} ns`;
 }
@@ -239,6 +238,9 @@ export function parseScript(text: string, file: string): ScriptLine[] {
     if (trimmed === '' || trimmed.startsWith('//')) {
       comments.push(trimmed);
       return;
+    }
+    if (trimmed.startsWith('{')) {
+      throw new Error(`${source}: Expected an answers file. JSONL recordings cannot be used as answers.`);
     }
     if (trimmed.startsWith('>')) {
       lines.push(parseCall(trimmed.slice(1), source, comments));
@@ -520,19 +522,9 @@ export interface ScriptText {
 // The lines of an answers file that reproduces the run of a log: its calls; each import the guest
 // made and each drop of its, in order, with the answer it got, or a `?` if it still needs one; and
 // where other instances came from, e.g. WASI's. New mocks show by their labels, which a replay
-// binds them to. And its trace, the same lines as proxy-component's JSON Lines (see trace.ts):
-// without the calls not made or the UI's direct calls on the host, or an import still to answer.
-export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptText[]; trace: FuncCall[] } {
+// binds them to.
+export function scriptOf(log: CallLog, options: ScriptOptions): ScriptText[] {
   const lines: ScriptText[] = options.header.map((text) => ({ text }));
-  const trace: FuncCall[] = [];
-  // The return of the last call, which follows the imports it made.
-  let ret: FuncCall | undefined;
-  const returned = () => {
-    if (ret) {
-      trace.push(ret);
-      ret = undefined;
-    }
-  };
   const imports = log.imports();
   const calls = log.recordedCalls();
   // The labels of the imports and calls, whose lines show the instances they made.
@@ -551,20 +543,6 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
       text: callText(call.label, callResult(call) ?? (call.status === 'pending' ? script?.result : undefined), notes),
       entry: call, durationNs: time,
     });
-    const { record } = call;
-    if (record.kind === 'host') {
-      return;
-    }
-    returned();
-    if (record.callKind === 'drop') {
-      trace.push({ ExportDrop: { handle: record.self! } });
-      return;
-    }
-    trace.push({ ExportArgs: { method: record.callee, args: record.args } });
-    const result = callResult(call);
-    if (result !== undefined && result !== TRAP) {
-      ret = { ExportRet: { method: record.callee, ret: result === '()' ? null : result, time } };
-    }
   };
   const writeImport = (entry: ImportEntry) => {
     const { record } = entry;
@@ -580,14 +558,9 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
     // The answer, unless it was the user's: e.g. a file's line, with its comments.
     const answer = entry.answered?.by;
     lines.push(...(answer?.comments ?? []).map((text) => ({ text, entry })));
-    // The UI's own calls on the host, e.g. a mock's method, are the guest's only in its file.
-    const traced = entry.parent?.record?.kind !== 'host';
     if (record.callKind === 'drop') {
       // The guest's drop, e.g. `drop #y-3`.
       lines.push({ text: answerText(record.label, undefined, answer?.comment), entry });
-      if (traced) {
-        trace.push({ ImportDrop: { handle: record.self! } });
-      }
       return;
     }
     // A call of a function without a result returned nothing, and is written without `= …`.
@@ -596,20 +569,13 @@ export function scriptOf(log: CallLog, options: ScriptOptions): { lines: ScriptT
     const time = answer?.durationNs;
     const comment = [timedComment(time), answer?.source === 'default' ? 'default' : answer?.comment, entry.note].filter(Boolean).join('; ');
     lines.push({ text: answerText(record.label, value, comment), entry });
-    if (traced) {
-      trace.push({ ImportArgs: { method: record.callee, args: record.args } });
-      if (value !== TRAP) {
-        trace.push({ ImportRet: { method: record.callee, ret: value ?? null, time } });
-      }
-    }
   };
   items.sort((a, b) => a.seq - b.seq).forEach((item) => item.write());
-  returned();
   for (const { text, line } of options.rest ?? []) {
     lines.push(...(line?.comments ?? []).map((comment) => ({ text: comment })));
     lines.push({ text: callText(text, line?.result, [line?.comment]) });
   }
-  return { lines, trace };
+  return lines;
 }
 
 // The result of a call that returned, as its line writes it: the value in WAVE, `()` for none,

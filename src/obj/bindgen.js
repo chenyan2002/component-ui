@@ -1733,9 +1733,20 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		console.error("ERROR:", err.toString());
 		throw err;
 	}
-	const { subscribeDuration } = imports["wasi:clocks/monotonic-clock"];
+	const { now, subscribeDuration } = imports["wasi:clocks/monotonic-clock"];
+	if (now === void 0) {
+		const err = new Error("unexpectedly undefined instance import 'now', was 'now' available at instantiation?");
+		console.error("ERROR:", err.toString());
+		throw err;
+	}
 	if (subscribeDuration === void 0) {
 		const err = new Error("unexpectedly undefined instance import 'subscribeDuration', was 'subscribeDuration' available at instantiation?");
+		console.error("ERROR:", err.toString());
+		throw err;
+	}
+	const { now: now$1 } = imports["wasi:clocks/wall-clock"];
+	if (now$1 === void 0) {
+		const err = new Error("unexpectedly undefined instance import 'now$1', was 'now' available at instantiation?");
 		console.error("ERROR:", err.toString());
 		throw err;
 	}
@@ -2008,7 +2019,24 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 			}
 		};
 		_trampoline15.fnName = "wasi:cli/stderr@0.2.9#getStderr";
-		const _trampoline16 = function(arg0) {
+		const _trampoline16 = function() {
+			try {
+				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
+				let ret;
+				try {
+					ret = _trackHostOperation(_jcoComponentHostOperationContext, () => now());
+				} catch (err) {
+					if (!STORE_TRAP.stopped && _jcoSyncCallFailure === null) _jcoSyncCallFailure = { error: err };
+					throw err;
+				}
+				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfInterrupted();
+				return toUint64(_jcoStrictNumericContext, ret);
+			} catch (err) {
+				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
+			}
+		};
+		_trampoline16.fnName = "wasi:clocks/monotonic-clock@0.2.9#now";
+		const _trampoline17 = function(arg0) {
 			try {
 				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
 				let ret;
@@ -2031,11 +2059,11 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
 			}
 		};
-		_trampoline16.fnName = "wasi:clocks/monotonic-clock@0.2.9#subscribeDuration";
+		_trampoline17.fnName = "wasi:clocks/monotonic-clock@0.2.9#subscribeDuration";
 		let exports1;
 		let memory0;
 		let realloc0;
-		const _trampoline17 = function(arg0, arg1, arg2) {
+		const _trampoline18 = function(arg0, arg1, arg2) {
 			try {
 				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
 				let ret;
@@ -2058,8 +2086,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
 			}
 		};
-		_trampoline17.fnName = "local:bindgen/pairs#pairId";
-		const _trampoline18 = function(arg0) {
+		_trampoline18.fnName = "local:bindgen/pairs#pairId";
+		const _trampoline19 = function(arg0) {
 			try {
 				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
 				let ret;
@@ -2078,8 +2106,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
 			}
 		};
-		_trampoline18.fnName = "wasi:random/insecure-seed@0.2.9#insecureSeed";
-		const _trampoline19 = function(arg0, arg1, arg2) {
+		_trampoline19.fnName = "wasi:random/insecure-seed@0.2.9#insecureSeed";
+		const _trampoline20 = function(arg0, arg1, arg2) {
 			try {
 				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
 				var len3 = arg1;
@@ -2152,7 +2180,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
 			}
 		};
-		_trampoline19.fnName = "wasi:io/poll@0.2.9#poll";
+		_trampoline20.fnName = "wasi:io/poll@0.2.9#poll";
 		const handleTable1 = [T_FLAG, 0];
 		handleTable1._createdReps = new Set();
 		handleTable1._componentIdx = 0;
@@ -2166,7 +2194,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 			captures: captureTable1
 		});
 		HANDLE_TABLES[1] = handleTable1;
-		const _trampoline20 = function(arg0, arg1) {
+		const _trampoline21 = function(arg0, arg1) {
 			try {
 				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
 				var handle1 = arg0;
@@ -2247,8 +2275,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
 			}
 		};
-		_trampoline20.fnName = "wasi:io/streams@0.2.9#checkWrite";
-		const _trampoline21 = function(arg0, arg1, arg2, arg3) {
+		_trampoline21.fnName = "wasi:io/streams@0.2.9#checkWrite";
+		const _trampoline22 = function(arg0, arg1, arg2, arg3) {
 			try {
 				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
 				var handle1 = arg0;
@@ -2332,8 +2360,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
 			}
 		};
-		_trampoline21.fnName = "wasi:io/streams@0.2.9#write";
-		const _trampoline22 = function(arg0, arg1) {
+		_trampoline22.fnName = "wasi:io/streams@0.2.9#write";
+		const _trampoline23 = function(arg0, arg1) {
 			try {
 				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
 				var handle1 = arg0;
@@ -2412,8 +2440,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
 			}
 		};
-		_trampoline22.fnName = "wasi:io/streams@0.2.9#blockingFlush";
-		const _trampoline23 = function(arg0) {
+		_trampoline23.fnName = "wasi:io/streams@0.2.9#blockingFlush";
+		const _trampoline24 = function(arg0) {
 			try {
 				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
 				let ret;
@@ -2456,7 +2484,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
 			}
 		};
-		_trampoline23.fnName = "wasi:cli/environment@0.2.9#getEnvironment";
+		_trampoline24.fnName = "wasi:cli/environment@0.2.9#getEnvironment";
 		const handleTable4 = [T_FLAG, 0];
 		handleTable4._createdReps = new Set();
 		handleTable4._componentIdx = 0;
@@ -2470,7 +2498,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 			captures: captureTable4
 		});
 		HANDLE_TABLES[4] = handleTable4;
-		const _trampoline24 = function(arg0) {
+		const _trampoline25 = function(arg0) {
 			try {
 				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
 				let ret;
@@ -2500,7 +2528,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
 			}
 		};
-		_trampoline24.fnName = "wasi:cli/terminal-stdin@0.2.9#getTerminalStdin";
+		_trampoline25.fnName = "wasi:cli/terminal-stdin@0.2.9#getTerminalStdin";
 		const handleTable5 = [T_FLAG, 0];
 		handleTable5._createdReps = new Set();
 		handleTable5._componentIdx = 0;
@@ -2514,7 +2542,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 			captures: captureTable5
 		});
 		HANDLE_TABLES[5] = handleTable5;
-		const _trampoline25 = function(arg0) {
+		const _trampoline26 = function(arg0) {
 			try {
 				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
 				let ret;
@@ -2544,8 +2572,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
 			}
 		};
-		_trampoline25.fnName = "wasi:cli/terminal-stdout@0.2.9#getTerminalStdout";
-		const _trampoline26 = function(arg0) {
+		_trampoline26.fnName = "wasi:cli/terminal-stdout@0.2.9#getTerminalStdout";
+		const _trampoline27 = function(arg0) {
 			try {
 				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
 				let ret;
@@ -2575,7 +2603,27 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
 			}
 		};
-		_trampoline26.fnName = "wasi:cli/terminal-stderr@0.2.9#getTerminalStderr";
+		_trampoline27.fnName = "wasi:cli/terminal-stderr@0.2.9#getTerminalStderr";
+		const _trampoline28 = function(arg0) {
+			try {
+				_checkMayLeave(_jcoComponentMayLeaveContext, 0);
+				let ret;
+				try {
+					ret = _trackHostOperation(_jcoComponentHostOperationContext, () => now$1());
+				} catch (err) {
+					if (!STORE_TRAP.stopped && _jcoSyncCallFailure === null) _jcoSyncCallFailure = { error: err };
+					throw err;
+				}
+				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfInterrupted();
+				var { seconds: v0_0, nanoseconds: v0_1 } = ret;
+				dataView(_jcoDataViewCacheContext, memory0).setBigInt64(arg0 >>> 0, toUint64(_jcoStrictNumericContext, v0_0), true);
+				dataView(_jcoDataViewCacheContext, memory0).setInt32((arg0 >>> 0) + 8, toUint32(_jcoStrictNumericContext, v0_1), true);
+				return;
+			} catch (err) {
+				throw _recordTrap(_jcoComponentRecordTrapContext, 0, err, false);
+			}
+		};
+		_trampoline28.fnName = "wasi:clocks/wall-clock@0.2.9#now$1";
 		let exports2;
 		let postReturn0;
 		let postReturn1;
@@ -2597,7 +2645,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		handleTable6._resourcePeers.push(handleTable6);
 		const finalizationRegistry6 = finalizationRegistryCreate((handle) => {
 			const { rep } = rscTableRemove(_jcoResourceRemoveContext, handleTable6, handle);
-			if (!STORE_TRAP.stopped) exports0["11"](rep);
+			if (!STORE_TRAP.stopped) exports0["12"](rep);
 		});
 		HANDLE_TABLES[6] = handleTable6;
 		const handleTable7 = [T_FLAG, 0];
@@ -2608,7 +2656,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		handleTable7._resourcePeers.push(handleTable7);
 		const finalizationRegistry7 = finalizationRegistryCreate((handle) => {
 			const { rep } = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle);
-			if (!STORE_TRAP.stopped) exports0["10"](rep);
+			if (!STORE_TRAP.stopped) exports0["11"](rep);
 		});
 		HANDLE_TABLES[7] = handleTable7;
 		const handleTable8 = [T_FLAG, 0];
@@ -2617,7 +2665,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		handleTable8._resourceKind = "guest-defined resource";
 		finalizationRegistryCreate((handle) => {
 			const { rep } = rscTableRemove(_jcoResourceRemoveContext, handleTable8, handle);
-			if (!STORE_TRAP.stopped) exports0["11"](rep);
+			if (!STORE_TRAP.stopped) exports0["12"](rep);
 		});
 		HANDLE_TABLES[8] = handleTable8;
 		const handleTable9 = [T_FLAG, 0];
@@ -2626,7 +2674,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		handleTable9._resourceKind = "guest-defined resource";
 		finalizationRegistryCreate((handle) => {
 			const { rep } = rscTableRemove(_jcoResourceRemoveContext, handleTable9, handle);
-			if (!STORE_TRAP.stopped) exports0["10"](rep);
+			if (!STORE_TRAP.stopped) exports0["11"](rep);
 		});
 		HANDLE_TABLES[9] = handleTable9;
 		let exports1GenerateAst;
@@ -4016,7 +4064,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 								const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable6, handle2);
 								rsc1[symbolDispose] = emptyFunc;
 								rsc1[symbolRscHandle] = void 0;
-								if (!STORE_TRAP.stopped) exports0["11"](handleEntry.rep);
+								if (!STORE_TRAP.stopped) exports0["12"](handleEntry.rep);
 							}
 						});
 						variant4 = {
@@ -4618,7 +4666,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 								const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle7);
 								rsc6[symbolDispose] = emptyFunc;
 								rsc6[symbolRscHandle] = void 0;
-								if (!STORE_TRAP.stopped) exports0["10"](handleEntry.rep);
+								if (!STORE_TRAP.stopped) exports0["11"](handleEntry.rep);
 							}
 						});
 						variant9 = {
@@ -4754,7 +4802,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 								const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle8);
 								rsc7[symbolDispose] = emptyFunc;
 								rsc7[symbolRscHandle] = void 0;
-								if (!STORE_TRAP.stopped) exports0["10"](handleEntry.rep);
+								if (!STORE_TRAP.stopped) exports0["11"](handleEntry.rep);
 							}
 						});
 						variant10 = {
@@ -5477,6 +5525,114 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				_jcoSyncCallFailure = callerFailure;
 			}
 		};
+		let abiMethodSessionBeginWork;
+		Session.prototype.beginWork = function beginWork() {
+			const callerFailure = _jcoSyncCallFailure;
+			_jcoSyncCallFailure = null;
+			try {
+				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
+				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle1 = this[symbolRscHandle];
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				let ret;
+				try {
+					ret = abiMethodSessionBeginWork(handle0);
+				} catch (err) {
+					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
+					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
+					throw err;
+				}
+				const taskResult2 = BigInt.asUintN(64, BigInt(ret));
+				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
+				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
+				return taskResult2;
+			} finally {
+				_jcoSyncCallFailure = callerFailure;
+			}
+		};
+		let abiMethodSessionEndWork;
+		Session.prototype.endWork = function endWork() {
+			const callerFailure = _jcoSyncCallFailure;
+			_jcoSyncCallFailure = null;
+			try {
+				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
+				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle1 = this[symbolRscHandle];
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				let ret;
+				try {
+					ret = abiMethodSessionEndWork(handle0);
+				} catch (err) {
+					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
+					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
+					throw err;
+				}
+				const taskResult2 = BigInt.asUintN(64, BigInt(ret));
+				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
+				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
+				return taskResult2;
+			} finally {
+				_jcoSyncCallFailure = callerFailure;
+			}
+		};
+		let abiMethodSessionGuestDrop;
+		Session.prototype.guestDrop = function guestDrop(arg1) {
+			const callerFailure = _jcoSyncCallFailure;
+			_jcoSyncCallFailure = null;
+			try {
+				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
+				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle1 = this[symbolRscHandle];
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
+				var ptr2 = encodeRes.ptr;
+				var len2 = encodeRes.len;
+				let ret;
+				try {
+					ret = abiMethodSessionGuestDrop(handle0, ptr2, len2);
+				} catch (err) {
+					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
+					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
+					throw err;
+				}
+				let variant4;
+				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
+					case 0:
+						variant4 = {
+							tag: "ok",
+							val: void 0
+						};
+						break;
+					case 1:
+						var ptr3 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
+						var len3 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
+						var buffer3 = memory0.buffer;
+						if (ptr3 + len3 * 1 > buffer3.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+						variant4 = {
+							tag: "err",
+							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer3, ptr3, len3))
+						};
+						break;
+					default: throw new TypeError("invalid variant discriminant for expected");
+				}
+				const retCopy = variant4;
+				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
+				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
+				try {
+					postReturn1(ret);
+				} catch (err) {
+					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
+					throw err;
+				}
+				if (typeof retCopy === "object" && retCopy.tag === "err") throw new ComponentError(retCopy.val);
+				return retCopy.val;
+			} finally {
+				_jcoSyncCallFailure = callerFailure;
+			}
+		};
 		let abiMethodSessionOpenExport;
 		Session.prototype.openExport = function openExport() {
 			const callerFailure = _jcoSyncCallFailure;
@@ -6167,31 +6323,35 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
 					throw err;
 				}
-				let variant5;
+				let variant6;
 				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
 					case 0:
-						variant5 = {
-							tag: "ok",
-							val: void 0
-						};
-						break;
-					case 1:
 						var ptr4 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
 						var len4 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
 						var buffer4 = memory0.buffer;
 						if (ptr4 + len4 * 1 > buffer4.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
-						variant5 = {
-							tag: "err",
+						variant6 = {
+							tag: "ok",
 							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer4, ptr4, len4))
+						};
+						break;
+					case 1:
+						var ptr5 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
+						var len5 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
+						var buffer5 = memory0.buffer;
+						if (ptr5 + len5 * 1 > buffer5.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+						variant6 = {
+							tag: "err",
+							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer5, ptr5, len5))
 						};
 						break;
 					default: throw new TypeError("invalid variant discriminant for expected");
 				}
-				const retCopy = variant5;
+				const retCopy = variant6;
 				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
 				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
 				try {
-					postReturn1(ret);
+					postReturn0(ret);
 				} catch (err) {
 					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
 					throw err;
@@ -6993,12 +7153,12 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		const trampoline0 = (rep) => rscTableCreateOwn(HANDLE_INDEX_SPACES, handleTable6, rep);
 		function trampoline1(handle) {
 			const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable6, handle);
-			if (handleEntry.own) exports0["11"](handleEntry.rep);
+			if (handleEntry.own) exports0["12"](handleEntry.rep);
 		}
 		const trampoline2 = (rep) => rscTableCreateOwn(HANDLE_INDEX_SPACES, handleTable7, rep);
 		function trampoline3(handle) {
 			const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle);
-			if (handleEntry.own) exports0["10"](handleEntry.rep);
+			if (handleEntry.own) exports0["11"](handleEntry.rep);
 		}
 		function trampoline4(handle) {
 			const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable1, handle);
@@ -7083,6 +7243,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		const trampoline24 = _trampoline24;
 		const trampoline25 = _trampoline25;
 		const trampoline26 = _trampoline26;
+		const trampoline27 = _trampoline27;
+		const trampoline28 = _trampoline28;
 		({exports: exports0} = yield instantiateCore(yield module1));
 		({exports: exports1} = yield instantiateCore(yield module0, {
 			__proto__: null,
@@ -7142,7 +7304,12 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 			},
 			["wasi:clocks/monotonic-clock@0.2.0"]: {
 				__proto__: null,
-				["subscribe-duration"]: Object.assign(trampoline16, { _jcoMaySuspend: false })
+				["now"]: Object.assign(trampoline16, { _jcoMaySuspend: false }),
+				["subscribe-duration"]: Object.assign(trampoline17, { _jcoMaySuspend: false })
+			},
+			["wasi:clocks/wall-clock@0.2.0"]: {
+				__proto__: null,
+				["now"]: Object.assign(exports0["10"], { _jcoMaySuspend: false })
 			},
 			["wasi:io/error@0.2.0"]: {
 				__proto__: null,
@@ -7182,18 +7349,19 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 			[""]: {
 				__proto__: null,
 				["$imports"]: exports0.$imports,
-				["0"]: Object.assign(trampoline17, { _jcoMaySuspend: false }),
-				["1"]: Object.assign(trampoline18, { _jcoMaySuspend: false }),
-				["10"]: Object.assign(exports1["local:bindgen/abi#[dtor]session"], { _jcoMaySuspend: false }),
-				["11"]: Object.assign(exports1["local:bindgen/trace#[dtor]cursor"], { _jcoMaySuspend: false }),
-				["2"]: Object.assign(trampoline19, { _jcoMaySuspend: false }),
-				["3"]: Object.assign(trampoline20, { _jcoMaySuspend: false }),
-				["4"]: Object.assign(trampoline21, { _jcoMaySuspend: false }),
-				["5"]: Object.assign(trampoline22, { _jcoMaySuspend: false }),
-				["6"]: Object.assign(trampoline23, { _jcoMaySuspend: false }),
-				["7"]: Object.assign(trampoline24, { _jcoMaySuspend: false }),
-				["8"]: Object.assign(trampoline25, { _jcoMaySuspend: false }),
-				["9"]: Object.assign(trampoline26, { _jcoMaySuspend: false })
+				["0"]: Object.assign(trampoline18, { _jcoMaySuspend: false }),
+				["1"]: Object.assign(trampoline19, { _jcoMaySuspend: false }),
+				["10"]: Object.assign(trampoline28, { _jcoMaySuspend: false }),
+				["11"]: Object.assign(exports1["local:bindgen/abi#[dtor]session"], { _jcoMaySuspend: false }),
+				["12"]: Object.assign(exports1["local:bindgen/trace#[dtor]cursor"], { _jcoMaySuspend: false }),
+				["2"]: Object.assign(trampoline20, { _jcoMaySuspend: false }),
+				["3"]: Object.assign(trampoline21, { _jcoMaySuspend: false }),
+				["4"]: Object.assign(trampoline22, { _jcoMaySuspend: false }),
+				["5"]: Object.assign(trampoline23, { _jcoMaySuspend: false }),
+				["6"]: Object.assign(trampoline24, { _jcoMaySuspend: false }),
+				["7"]: Object.assign(trampoline25, { _jcoMaySuspend: false }),
+				["8"]: Object.assign(trampoline26, { _jcoMaySuspend: false }),
+				["9"]: Object.assign(trampoline27, { _jcoMaySuspend: false })
 			}
 		}));
 		postReturn0 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_generate-ast"], false);
@@ -7267,6 +7435,9 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		abiMethodSessionBindings = exports1["local:bindgen/abi#[method]session.bindings"];
 		abiMethodSessionCheckFree = exports1["local:bindgen/abi#[method]session.check-free"];
 		abiMethodSessionEndScope = exports1["local:bindgen/abi#[method]session.end-scope"];
+		abiMethodSessionBeginWork = exports1["local:bindgen/abi#[method]session.begin-work"];
+		abiMethodSessionEndWork = exports1["local:bindgen/abi#[method]session.end-work"];
+		abiMethodSessionGuestDrop = exports1["local:bindgen/abi#[method]session.guest-drop"];
 		abiMethodSessionOpenExport = exports1["local:bindgen/abi#[method]session.open-export"];
 		abiMethodSessionStartExport = exports1["local:bindgen/abi#[method]session.start-export"];
 		abiMethodSessionExportRet = exports1["local:bindgen/abi#[method]session.export-ret"];

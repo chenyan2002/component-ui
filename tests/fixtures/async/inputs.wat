@@ -1,14 +1,18 @@
 ;; Two pending host calls each produce a stream and a future. Consume the
 ;; contents of the two streams and two futures in argument order, regardless of readiness.
+;; Each stream item carries an owned resource. Drop it before reusing its slot for the future.
 (component
   (import "test:p3/host" (instance $host
-    (export "get" (func async (param "x" u32) (result (tuple (stream u32) (future u32)))))))
+    (export "item" (type $item (sub resource)))
+    (export "get" (func async (param "x" u32) (result (tuple (stream (tuple u32 (own $item))) (future u32)))))))
+  (alias export $host "item" (type $item))
+  (canon resource.drop $item (core func $di))
   (alias export $host "get" (func $get))
   (core module $base (memory (export "mem") 1))
   (core instance $base (instantiate $base))
   (alias core export $base "mem" (core memory $mem))
   (canon lower (func $get) async (memory $mem) (core func $lower))
-  (type $s (stream u32))
+  (type $s (stream (tuple u32 (own $item))))
   (type $f (future u32))
   (canon stream.read $s async (memory $mem) (core func $read))
   (canon future.read $f async (memory $mem) (core func $fread))
@@ -26,6 +30,7 @@
     (import "" "get" (func $get (param i32 i32) (result i32)))
     (import "" "read" (func $read (param i32 i32 i32) (result i32)))
     (import "" "fread" (func $fread (param i32 i32) (result i32)))
+    (import "" "di" (func $di (param i32)))
     (import "" "dr" (func $dr (param i32)))
     (import "" "df" (func $df (param i32)))
     (import "" "new" (func $new (result i32)))
@@ -58,6 +63,7 @@
       (local.set $f (i32.load offset=4 (local.get $addr)))
       (call $finish (local.get $set) (local.get $s)
         (call $read (local.get $s) (i32.const 96) (i32.const 1)) (i32.const 2))
+      (call $di (i32.load (i32.const 100)))
       (call $dr (local.get $s))
       (call $finish (local.get $set) (local.get $f)
         (call $fread (local.get $f) (i32.const 100)) (i32.const 4))
@@ -80,6 +86,7 @@
       (call $return (local.get $value))))
   (core instance $g (instantiate $guest (with "" (instance
     (export "read" (func $read)) (export "fread" (func $fread))
+    (export "di" (func $di))
     (export "dr" (func $dr)) (export "df" (func $df))
     (export "mem" (memory $mem)) (export "get" (func $lower)) (export "new" (func $new))
     (export "join" (func $join)) (export "wait" (func $wait)) (export "poll" (func $poll))

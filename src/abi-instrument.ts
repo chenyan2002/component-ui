@@ -1,11 +1,9 @@
 import { bindgenForGuest } from './bindgen';
 import type { HookSite, Session } from './obj/interfaces/local-bindgen-abi';
-import { qualified } from './call-record';
-import { isThenable } from './import-observer';
 import { PairIds, provider } from './abi-provider';
-import { ResourceRegistry, thrownPayload, thrownType } from './resources';
-import { formatArgList, formatResult, formatThrown } from './wave';
-import type { FuncClass, InterfaceClass, AsyncHandle } from './wit';
+import { HostCopies } from './host-copies';
+import { ResourceRegistry } from './resources';
+import type { InterfaceClass, AsyncHandle } from './wit';
 
 export const hooksName = 'proxy:abi/hooks';
 
@@ -25,6 +23,7 @@ export class AbiStore {
     return new AbiStore(session, new ResourceRegistry(imports, session), ids, check?.guide ?? false);
   }
 
+  private readonly copies = new HostCopies(this);
   readonly hooks;
   readonly modules;
   private instantiating = true;
@@ -35,7 +34,7 @@ export class AbiStore {
   private constructor(
     readonly session: Session, readonly registry: ResourceRegistry, private readonly ids: PairIds | undefined, guide: boolean,
   ) {
-    this.modules = provider(session, ids, guide);
+    this.modules = provider(session, ids, guide, this.copies);
     this.hooks = {
       before: session.before.bind(session),
       after: session.after.bind(session),
@@ -57,6 +56,7 @@ export class AbiStore {
       label = this.session.hostLabel(type.kind === 'stream', undefined);
       this.ids.labels.set(value, label);
     }
+    if (type.kind !== 'error-context') this.copies.payload(label, type._ty);
     return label.slice(1);
   }
 
@@ -88,49 +88,20 @@ export class AbiStore {
     return { labels, returned };
   }
 
-  private startImport(method: string, args: string[]) {
-    const [id] = this.session.call(method, args);
-    const returned = (value?: string) => {
-      if (!this.stopped) this.session.ret(id, value, undefined);
-    };
-    return { labels: this.registry, returned };
+  // Start functions have no export task. Their imports belong only to the log.
+  get active() {
+    return !this.instantiating && !this.stopped;
   }
 
-  // Register the call synchronously, before jco can lower a pending promise.
-  // A synchronous result must stay synchronous for the guest's first poll.
-  private forward(method: string, func: FuncClass, invoke: Function, args: unknown[]) {
-    const wave = formatArgList(this.registry, func, args);
-    const { labels, returned } = this.startImport(method, wave);
-    const success = (value: unknown) => {
-      if (!this.stopped) returned(func.ret ? formatResult(labels, func, value) : undefined);
-      return value;
-    };
-    const failure = (err: unknown): never => {
-      const payload = thrownPayload(err);
-      if (!this.stopped && payload && thrownType(func)) returned(formatThrown(labels, func, payload.value));
-      throw err;
-    };
-    let result;
+  // A synchronous span of recorder work. Never include guest or host execution.
+  work<T>(fn: (now: bigint) => T): T {
+    if (this.stopped) return fn(0n);
+    const now = this.session.beginWork();
     try {
-      result = invoke(...args);
-    } catch (err) {
-      return failure(err);
+      return fn(now);
+    } finally {
+      this.session.endWork();
     }
-    return isThenable(result) ? result.then(success, failure) : success(result);
-  }
-
-  wrapImports(mod: object, iface: InterfaceClass) {
-    const wrapped = Object.create(mod);
-    for (const [key, func] of Object.entries(iface._fields)) {
-      const name = qualified(iface._name, func._witName);
-      const invoke = Reflect.get(mod, key);
-      Object.defineProperty(wrapped, key, {
-        // Core start functions run before any export task exists. The host
-        // still logs and answers their imports during instantiation.
-        value: (...args: unknown[]) => this.instantiating ? invoke(...args) : this.forward(name, func, invoke, args),
-      });
-    }
-    return wrapped;
   }
 
   ready(exports: any) {

@@ -15,6 +15,7 @@ import * as resource from '@bytecodealliance/jco-cm-runtime/intrinsics/resource'
 import * as stream from '@bytecodealliance/jco-cm-runtime/intrinsics/stream';
 import * as string from '@bytecodealliance/jco-cm-runtime/intrinsics/string';
 import * as waitable from '@bytecodealliance/jco-cm-runtime/intrinsics/waitable';
+import { FutureResult, type HostCopies } from './host-copies';
 import type { Session } from './obj/interfaces/local-bindgen-abi';
 
 export const runtimePackage = 'component-ui-runtime';
@@ -92,7 +93,7 @@ function guidedSet(session: Session): typeof waitable.initializeWaitableSetClass
   };
 }
 
-export function provider(session: Session, ids: PairIds | undefined, guide: boolean) {
+export function provider(session: Session, ids: PairIds | undefined, guide: boolean, copies: HostCopies) {
   const modules = {
     runtime, 'intrinsics/async-task': task, 'intrinsics/component': component,
     'intrinsics/conversion': conversion, 'intrinsics/core': core, 'intrinsics/error-context': errorContext,
@@ -112,6 +113,7 @@ export function provider(session: Session, ids: PairIds | undefined, guide: bool
       const [handle] = lift.liftFlatU32({ ...args, params: args.params?.slice() });
       const label = session.sourceOf(instance, Number(handle));
       const result = fn(args);
+      copies.held.add(label);
       pairs.labels.set(result[0] as object, label);
       return result;
     };
@@ -125,12 +127,14 @@ export function provider(session: Session, ids: PairIds | undefined, guide: bool
   const streamNewFromLift: typeof stream.streamNewFromLift = (context, options) => {
     const name = session.sourceOf(options.componentIdx, options.streamEndWaitableIdx);
     const value = stream.streamNewFromLift(context, options);
+    copies.held.add(name);
     pairs.labels.set(value, name);
     return value;
   };
   const futureNewFromLift: typeof future.futureNewFromLift = (context, options) => {
     const name = session.sourceOf(options.componentIdx, options.futureEndWaitableIdx);
     const value = future.futureNewFromLift(context, options);
+    copies.held.add(name);
     pairs.labels.set(value, name);
     return value;
   };
@@ -141,8 +145,10 @@ export function provider(session: Session, ids: PairIds | undefined, guide: bool
   function lowering(fn: runtime.TaskLowerFn): runtime.TaskLowerFn {
     return args => {
       const previous = label;
-      label = pairs.labels.get(args.vals[0] as object);
+      const value = args.vals[0];
+      label = pairs.labels.get(value as object);
       try {
+        if (value instanceof FutureResult) args.vals[0] = Promise.resolve(value.value);
         return fn(args);
       } finally {
         label = previous;
@@ -161,14 +167,16 @@ export function provider(session: Session, ids: PairIds | undefined, guide: bool
     context => class extends stream.initializeInternalStreamClass(context) {
       constructor(options: runtime.InternalStreamOptions) {
         super(options);
-        session.openPair(pairs.register(this), true, label);
+        const name = session.openPair(pairs.register(this), true, label);
+        copies.stream(name, this, label !== undefined);
       }
     };
   const initializeInternalFutureClass: typeof future.initializeInternalFutureClass =
     context => class extends future.initializeInternalFutureClass(context) {
       constructor(options: runtime.InternalFutureOptions) {
         super(options);
-        session.openPair(pairs.register(this), false, label);
+        const name = session.openPair(pairs.register(this), false, label);
+        copies.future(name, this, label !== undefined);
       }
     };
   const lowerFlatStream: typeof lower.lowerFlatStream = (...args) => lowering(lower.lowerFlatStream(...args));

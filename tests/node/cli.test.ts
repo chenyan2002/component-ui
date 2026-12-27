@@ -1,3 +1,4 @@
+import { observations } from '../recording';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -212,62 +213,46 @@ test('every import the guest calls and every drop of its is a line, which a repl
   assert.match(valued.out, /imports\/y\.set-a returns nothing; write the line without = 5/);
 });
 
-test('--trace writes the run as proxy-component\'s JSON Lines, which replays as its answers file does', () => {
+test('--trace records resource methods and drops independently of --save', () => {
   const { trace, entries: written } = RECORDED;
-  const entries = written.trimEnd().split('\n').map((line) => JSON.parse(line));
+  const entries = observations(written);
   assert.deepEqual(entries.slice(0, 7), [
-    { ExportArgs: { method: 'new exports/x', args: ['5'] } },
-    { ExportRet: { method: 'new exports/x', ret: '#x-1' } },
-    { ExportArgs: { method: 'exports/x.get-a', args: ['#borrow-x-1'] } },
-    { ExportRet: { method: 'exports/x.get-a', ret: '5' } },
-    { ExportArgs: { method: 'exports.test-imports', args: [] } },
-    { ImportArgs: { method: 'new imports/y', args: ['10'] } },
-    { ImportRet: { method: 'new imports/y', ret: '#y-1' } },
+    { side: { Guest: '#task-1' }, Export: { method: 'new exports/x', args: ['5'] } },
+    { side: { Host: '#task-1' }, ExportRet: { ret: '#x-1' } },
+    { side: { Guest: '#task-2' }, Export: { method: 'exports/x.get-a', args: ['#borrow-x-1'] } },
+    { side: { Host: '#task-2' }, ExportRet: { ret: '5' } },
+    { side: { Guest: '#task-3' }, Export: { method: 'exports.test-imports', args: [] } },
+    { side: { Guest: '#task-3' }, Call: { subtask: '#subtask-1', method: 'new imports/y', args: ['10'] } },
+    { side: { Guest: '#task-3' }, Ret: { subtask: '#subtask-1', ret: '#y-1' } },
   ]);
   assert.deepEqual(entries.slice(-2), [
-    { ExportRet: { method: 'exports.test-imports', ret: 'ok' } },
-    { ExportDrop: { handle: '#x-1' } },
+    { side: { Host: '#task-3' }, ExportRet: { ret: 'ok' } },
+    { side: { Guest: '#task-4' }, HostDrop: '#x-1' },
   ]);
-  assert.ok(entries.some((e) => JSON.stringify(e) === '{"ImportRet":{"method":"imports/y.set-a","ret":null}}'));
-  assert.ok(entries.some((e) => JSON.stringify(e) === '{"ImportDrop":{"handle":"#y-2"}}'));
-  // The trace replays with mocks, or with the JavaScript, and writes itself again; its answers
-  // file is the one the run saved.
-  const [again, answers] = [join(dir, 'again.jsonl'), join(dir, 'from-trace.txt')];
+  const setter = entries.find(e => e.Call?.method === 'imports/y.set-a').Call;
+  assert.equal(entries.find(e => e.Ret?.subtask === setter.subtask).Ret.ret, null);
+  assert.ok(entries.some(e => e.GuestDrop === '#y-2'));
+  const again = join(dir, 'again.jsonl');
   for (const options of [[], ['--imports', Y], ['--no-wasi-shim']]) {
-    const replay = cli('call', RESOURCE, '--answers', trace, ...options, '--trace', again, '--save', answers);
+    const replay = cli('call', RESOURCE, '--answers', RECORDED.saved, ...options, '--trace', again);
     assert.equal(replay.code, 0, replay.out);
-    assert.equal(readFileSync(again, 'utf8'), written);
+    assert.deepEqual(observations(readFileSync(again, 'utf8')), entries);
   }
-  const body = (text: string) => text.replace(/^\/\/!.*\n/gm, '');
-  assert.equal(body(readFileSync(answers, 'utf8')), body(RECORDED.text));
-  // It is checked as strictly as an answers file is.
-  const args = cli('call', RESOURCE, '--answers', file('args.jsonl', written.replace('"args":["#borrow-y-1","20"]', '"args":["#borrow-y-1","21"]')));
-  assert.equal(args.code, 1, args.out);
-  assert.match(args.out, /^stopped: .*args\.jsonl:\d+: the answer is for imports\/y\.set-a\(#borrow-y-1, 21\), but the guest called imports\/y\.set-a\(#borrow-y-1, 20\)/m);
+  const rejected = cli('call', RESOURCE, '--answers', trace);
+  assert.equal(rejected.code, 1);
+  assert.match(rejected.err, /JSONL recordings cannot be used as answers/);
 });
 
-test('proxy-component\'s traces replay as they are, and write themselves again', () => {
-  // Its tests/fixtures/proxy-run, copied over (see its README).
-  const PROXY_RUN = 'tests/fixtures/proxy-run';
-  const guest = `${PROXY_RUN}/guest.wasm`;
-  const again = join(dir, 'proxy-run.jsonl');
-  // `lend.trace` lends `run` a host counter, which the replay mocks under the trace's label.
-  const lend = readFileSync(`${PROXY_RUN}/lend.trace`, 'utf8');
-  const lent = cli('call', guest, '--answers', `${PROXY_RUN}/lend.trace`, '--trace', again);
-  assert.equal(lent.code, 0, lent.out);
-  // It was written by hand, with a `none` field that WAVE leaves out.
-  assert.equal(readFileSync(again, 'utf8'), lend.replace(/, label: none/g, ''));
-  // What proxy-component recorded: sessions made, moved, lent and dropped, the imports of their
-  // destructors, and two resources named `counter`.
-  const record = readFileSync(`${PROXY_RUN}/record.trace`, 'utf8');
-  const recorded = cli('call', guest, '--answers', `${PROXY_RUN}/record.trace`, '--trace', again);
-  assert.equal(recorded.code, 0, recorded.out);
-  assert.equal(readFileSync(again, 'utf8'), record);
-  // And checked as strictly as component-ui's own.
-  const edited = file('proxy-run-edited.jsonl', record.replace('counter@0.1.0.get","ret":"3"', 'counter@0.1.0.get","ret":"4"'));
-  const differs = cli('call', guest, '--answers', edited);
-  assert.equal(differs.code, 1, differs.out);
-  assert.match(differs.out, /^stopped: .*proxy-run-edited\.jsonl:\d+: it returned 3, not 4\./m);
+test('the same guest calls produce the resource observations recorded by proxy-component', () => {
+  const base = 'tests/fixtures/proxy-run';
+  for (const name of ['lend', 'record']) {
+    const output = join(dir, name + '.jsonl');
+    const run = cli('call', `${base}/guest.wasm`, '--answers', `${base}/${name}.txt`, '--trace', output);
+    assert.equal(run.code, 0, run.out);
+    // The hand-written example spells out optional fields that WAVE omits.
+    const expected = readFileSync(`${base}/${name}.trace`, 'utf8').replace(/, label: none/g, '');
+    assert.deepEqual(observations(readFileSync(output, 'utf8')), observations(expected, name === 'record'));
+  }
 });
 
 test('WASI is recorded with the shim or without, and either file replays with both', () => {
@@ -432,8 +417,17 @@ test('answers must give their arguments, and --defaults none answers nothing', (
   assert.match(bare.err, /bare\.txt:2: Expected `import\(args\) = value`, with the call's arguments/);
   const none = cli('call', CALC, EVAL, '--defaults', 'none', '--imports', ADD);
   assert.equal(none.code, 0);
-  const host = cli('call', 'tests/fixtures/kv-store.wasm', 'fastly:compute/http-req/request@0.1.0.new()', '--defaults', 'none');
+  const trace = join(dir, 'waiting.jsonl');
+  const host = cli('call', 'tests/fixtures/kv-store.wasm', 'fastly:compute/http-req/request@0.1.0.new()', '--defaults', 'none', '--trace', trace);
   assert.equal(host.code, 2);
+  // A direct call on the host never crosses the guest boundary.
+  assert.equal(readFileSync(trace, 'utf8'), '');
+  const waiting = cli('call', CALC, EVAL, '--defaults', 'none', '--trace', trace);
+  assert.equal(waiting.code, 2);
+  const rows = observations(readFileSync(trace, 'utf8'));
+  assert.equal(rows.length, 2);
+  assert.ok(rows[0].Export);
+  assert.equal(rows[1].Call.method, 'docs:adder/add@0.1.0.add');
   assert.match(host.out, /stopped: No answer for fastly:compute\/http-req\/request@0\.1\.0\.new\(\)/);
 });
 

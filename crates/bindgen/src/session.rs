@@ -7,6 +7,7 @@ use abi_proxy::{Context, Error, LocalGamma, Op, Record, Runtime, Site, Writer};
 use gamma::{Elaborated, EndKind, Gamma, Kind, Location, ResourceType, Sender, Slot};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Instant;
 use trace::{CopyResult, Cursor, Event, HostDone, HostRead, HostWrite, Line, Side, WaitableEvent};
 
 fn gamma_err(e: gamma::Error) -> Error {
@@ -21,7 +22,57 @@ fn end_name(label: &str) -> Result<&str, Error> {
         .ok_or_else(|| Error(format!("expected a stream or future label, got {label:?}")))
 }
 
+// Same accounting as abi-proxy's component/record.rs, per execution.
+// A synchronous hook may run inside a longer WIT conversion. No work
+// interval spans a guest call, a host call or an await.
+struct Clock {
+    origin: Instant,
+    since: Option<u64>,
+    spent: u64,
+    depth: usize,
+}
+
+impl Clock {
+    fn new() -> Self {
+        Self {
+            origin: Instant::now(),
+            since: None,
+            spent: 0,
+            depth: 0,
+        }
+    }
+
+    fn now(&self) -> u64 {
+        self.origin.elapsed().as_nanos() as u64
+    }
+
+    fn begin(&mut self) -> u64 {
+        let now = self.now();
+        self.depth += 1;
+        self.since.get_or_insert(now);
+        now
+    }
+
+    fn end(&mut self) -> u64 {
+        let now = self.now();
+        self.depth -= 1;
+        if self.depth == 0 {
+            self.spent += now - self.since.take().unwrap();
+        }
+        now
+    }
+
+    fn stamp(&mut self, line: &mut Line) {
+        let now = self.now();
+        line.at = Some(now);
+        // Serialization itself counts towards the next observation.
+        line.overhead =
+            Some(std::mem::take(&mut self.spent) + now - self.since.replace(now).unwrap());
+    }
+}
+
 struct Observations {
+    clock: Clock,
     pairs: Option<Pairs>,
     expected: Option<Cursor>,
     answers: HashMap<String, VecDeque<Option<String>>>,
@@ -34,6 +85,7 @@ impl Writer for Observations {
         if self.mismatch.is_some() {
             return;
         }
+        self.clock.stamp(&mut line);
         if let Some(pairs) = &self.pairs
             && let Err(error) = pairs.resolve(&mut line)
         {
@@ -110,6 +162,7 @@ impl Session {
             Cursor::new(lines)
         });
         let writer = Observations {
+            clock: Clock::new(),
             pairs: use_pairs.then(Pairs::default),
             expected,
             answers,
@@ -140,8 +193,10 @@ impl Session {
         if let Some(e) = &state.failure {
             return Err(e.clone());
         }
+        state.rt.mode_mut().trace_mut().clock.begin();
         let result = op(&mut state.rt).map_err(|e| e.0);
         let writer = state.rt.mode_mut().trace_mut();
+        writer.clock.end();
         let result = match writer.mismatch.take() {
             Some(e) => Err(e),
             None => result,
@@ -244,6 +299,18 @@ impl GuestSession for Session {
 
     fn end_scope(&self, task: String) {
         self.gamma().end_lends(&task);
+    }
+
+    fn begin_work(&self) -> u64 {
+        self.0.borrow_mut().rt.mode_mut().trace_mut().clock.begin()
+    }
+
+    fn end_work(&self) -> u64 {
+        self.0.borrow_mut().rt.mode_mut().trace_mut().clock.end()
+    }
+
+    fn guest_drop(&self, handle: String) -> Result<(), String> {
+        self.hook(|rt| rt.guest_drop(handle))
     }
 
     fn open_export(&self) -> Result<String, String> {
@@ -412,7 +479,7 @@ impl GuestSession for Session {
         })
     }
 
-    fn open_pair(&self, id: u64, stream: bool, label: Option<String>) -> Result<(), String> {
+    fn open_pair(&self, id: u64, stream: bool, label: Option<String>) -> Result<String, String> {
         self.hook(|rt| {
             let kind = if stream { Kind::Stream } else { Kind::Future };
             let label = if let Some(label) = label {
@@ -430,8 +497,9 @@ impl GuestSession for Session {
                 .pairs
                 .as_mut()
                 .ok_or_else(|| Error("pair tracking disabled".into()))?
-                .bind(id, label)
-                .map_err(Error)
+                .bind(id, label.clone())
+                .map_err(Error)?;
+            Ok(format!("#{label}"))
         })
     }
 

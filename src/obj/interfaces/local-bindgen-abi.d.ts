@@ -74,6 +74,12 @@ export class Session implements Disposable {
   */
   checkFree(label: string): void;
   endScope(task: string): void;
+  beginWork(): bigint;
+  endWork(): bigint;
+  /**
+  * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
+  */
+  guestDrop(handle: string): void;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
@@ -113,7 +119,7 @@ export class Session implements Disposable {
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
-  openPair(id: bigint, isStream: boolean, label: string | undefined): void;
+  openPair(id: bigint, isStream: boolean, label: string | undefined): string;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */

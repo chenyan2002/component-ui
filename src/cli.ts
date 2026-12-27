@@ -11,7 +11,6 @@ import { replay } from './replay';
 import { errorText } from './log';
 import { collapsedFrames } from './frames';
 import { JSPI_SUPPORTED, loadComponent } from './loader';
-import { isTrace, parseTrace, traceText } from './trace';
 import { labelsOf } from './wave';
 import { byImportName } from './import-observer';
 import { importTemplate } from './import-template';
@@ -41,8 +40,8 @@ const USAGE = `Usage:
       or 'iface/res.method(#borrow-res-1)', as the output shows them, with WAVE arguments;
       without calls, those of the answers file, its '> call' lines.
 Options:
-  --answers <file>        The answers file, or a trace (see --trace): '> call = <result>'
-                          lines, whose results a replay checks, and answers to imports in the order the guest calls them,
+  --answers <file>        Read an answers file. '> call = <result>'
+                          lines check results. Give answers in guest call order, e.g.
                           'iface.func(args) = <wave>', including a mock's constructor's,
                           'new iface/res(args) = #label'. A call that returns nothing,
                           'iface.func(args)', and the guest's drops, 'drop #label', are lines
@@ -50,9 +49,9 @@ Options:
   --answer <answer>       One answer, after those of --answers; repeatable
   --save <file>           Writes the run as an answers file, which reproduces it; it may be the
                           --answers file. Where the run stopped, it writes the answer as '?'
-  --trace <file>          Writes the run as a trace, proxy-component's JSON Lines, which
-                          --answers reads as an answers file of the same lines: each call and its
-                          result, and each import, with what it returned, and drop
+  --trace <file>          Writes proxy-component JSON Lines with nanosecond timing, calls,
+                          drops, async observations and copy payloads. A run waiting for an
+                          answer writes the observations so far.
   --defaults <level>      Answers past the file's last: 'happy' (the default) takes 'ok' and new
                           mocks where there is an obvious answer; 'none' stops at every mocked
                           import that needs an answer
@@ -298,7 +297,7 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
   const lines: ScriptLine[] = [];
   for (const answers of files) {
     const text = await readFile(answers, 'utf8');
-    lines.push(...(isTrace(text) ? parseTrace(text, answers) : parseScript(text, answers)));
+    lines.push(...parseScript(text, answers));
   }
   (values.answer ?? []).forEach((answer: string, i: number) => lines.push(parseAnswer(answer, `--answer ${i + 1}`)));
   const importCode: Record<string, string> = {};
@@ -328,7 +327,7 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
     throw new UsageError(`The component imports no ${custom}; it imports ${driver.component.customImports.join(', ')}`);
   }
   const { stopped, diverged, failed, callLines, rest } = await replay(driver, script, calls);
-  const { lines: saving, trace } = scriptOf(driver.log, { header, callLines, rest });
+  const saving = values.save ? scriptOf(driver.log, { header, callLines, rest }) : [];
   const from = values.all ? undefined : values.from !== undefined ? fromSource(values.from, files) : script.lastUsed?.source;
   printRun(runLines(driver.log), print, from);
   // The imports whose JavaScript wasn't called, as an argument was a mock, which their notes say.
@@ -342,7 +341,7 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
     await writeFile(values.save, scriptText(saving));
   }
   if (faithful && values.trace) {
-    await writeFile(values.trace, traceText(trace));
+    await writeFile(values.trace, driver.abi.session.snapshot());
   }
   if (!faithful) {
     print(`stopped: ${diverged ?? stopped!.reason}`);

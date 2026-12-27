@@ -13,6 +13,7 @@ import type * as WasiCliTerminalStderr from './interfaces/wasi-cli-terminal-stde
 import type * as WasiCliTerminalStdin from './interfaces/wasi-cli-terminal-stdin.js'; // wasi:cli/terminal-stdin@0.2.9
 import type * as WasiCliTerminalStdout from './interfaces/wasi-cli-terminal-stdout.js'; // wasi:cli/terminal-stdout@0.2.9
 import type * as WasiClocksMonotonicClock from './interfaces/wasi-clocks-monotonic-clock.js'; // wasi:clocks/monotonic-clock@0.2.9
+import type * as WasiClocksWallClock from './interfaces/wasi-clocks-wall-clock.js'; // wasi:clocks/wall-clock@0.2.9
 import type * as WasiIoError from './interfaces/wasi-io-error.js'; // wasi:io/error@0.2.9
 import type * as WasiIoPoll from './interfaces/wasi-io-poll.js'; // wasi:io/poll@0.2.9
 import type * as WasiIoStreams from './interfaces/wasi-io-streams.js'; // wasi:io/streams@0.2.9
@@ -36,6 +37,7 @@ export interface ImportObject {
   "wasi:cli/terminal-stdin": typeof WasiCliTerminalStdin,
   "wasi:cli/terminal-stdout": typeof WasiCliTerminalStdout,
   "wasi:clocks/monotonic-clock": typeof WasiClocksMonotonicClock,
+  "wasi:clocks/wall-clock": typeof WasiClocksWallClock,
   "wasi:io/error": typeof WasiIoError,
   "wasi:io/poll": typeof WasiIoPoll,
   "wasi:io/streams": typeof WasiIoStreams,

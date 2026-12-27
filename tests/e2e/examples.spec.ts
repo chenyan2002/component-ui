@@ -1,8 +1,9 @@
+import { observations } from '../recording';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
-  answerImport, applyImports, arg, call, callEntries, callEntry, choices, choose, expectCall, funcCard, importPrompt, loadExample,
+  answerImport, applyImports, arg, call, callEntries, callEntry, choices, choose, download, expectCall, funcCard, importPrompt, loadExample,
   openHostResources, openImports, picker, resource, row, setDefaults, streamEntries, uploadFixture,
 } from './helpers';
 
@@ -353,4 +354,11 @@ test('two async imports can be pending before the guest resumes', async ({ page 
   await call(card);
   await expectCall(page, 'test:p3/api.race(101)', 'ok', '10201010');
   await expect(page.locator('.log-import-output')).toHaveCount(2);
+  const [, text] = await download(page, 'trace-export');
+  const events = observations(text);
+  expect(events[3].WaitableSetPoll).toBeNull();
+  expect(events[4].WaitableSetWait.source).toBe('#subtask-2');
+  expect(events[5].WaitableSetWait.source).toBe('#subtask-1');
+  expect(events[7].ExportRet.ret).toBe('10201010');
+  expect(text.match(/"called_at":/g)).toHaveLength(2);
 });

@@ -58,7 +58,7 @@ export class ComponentInstance {
   private constructor(public readonly component: LoadedComponent, public readonly log: CallLog, private readonly options: InstanceOptions, abi: AbiStore) {
     this.registry = abi.registry;
     log.begin();
-    this.host = new ImportObserver(this.registry, component.imports);
+    this.host = new ImportObserver(abi, component.imports);
     this.registry.onInstance = (instance) => {
       // What the guest does with a host object is observed.
       if (instance.host) {
