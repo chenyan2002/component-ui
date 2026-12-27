@@ -142,19 +142,14 @@ export async function setDefaults(page: Page, level: 'none' | 'happy') {
   await expect(dialog).not.toHaveAttribute('open');
 }
 
-// The trace pane, opened if it isn't.
-export async function tracePane(page: Page): Promise<Locator> {
-  const pane = page.locator('trace-pane');
-  if (await pane.isHidden()) {
-    await page.locator('console-panel .trace-toggle').click();
-  }
-  await expect(pane).toBeVisible();
-  return pane;
+export async function openConsole(page: Page) {
+  await page.locator('.trace-tabs button', { hasText: 'Console' }).click();
 }
 
 // Downloads a file the trace pane saves, by the button's class, and returns its name and text.
 export async function download(page: Page, button: string): Promise<[string, string]> {
-  const pane = await tracePane(page);
+  const pane = page.locator('trace-pane');
+  if (button === 'trace-save') await pane.locator('.trace-tabs button', { hasText: 'Answers' }).click();
   const [file] = await Promise.all([page.waitForEvent('download'), pane.locator(`wa-button.${button}`).click()]);
   const text = await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8'));
   return [file.suggestedFilename(), text];

@@ -1,5 +1,5 @@
 import type * as runtime from '@bytecodealliance/jco-cm-runtime/runtime';
-import type { EndKind, EndPair, Place, Session } from './obj/interfaces/local-bindgen-abi';
+import type { CopyResult, EndKind, EndPair, Place, Session } from './obj/interfaces/local-bindgen-abi';
 
 type Pair = runtime.InternalStream | runtime.InternalFuture;
 type End = ReturnType<Pair['readEnd'] | Pair['writeEnd']>;
@@ -13,9 +13,29 @@ interface Entry {
   label: string;
   type: string;
   creator: 'guest' | 'host';
+  history: string[];
+  // Ignore repeated lifts/lowers to the same side when recording handoffs.
+  lastReader: Place;
   pair?: Pair;
   // Γ removes each dropped end. Keep only its last holder for the history.
   dropped: EndPair;
+}
+
+// jco's CopyResult discriminants for both streams and futures.
+export const copyResults: readonly CopyResult[] = ['completed', 'dropped', 'cancelled'];
+
+function copyDescription(actor: 'Guest' | 'Host', read: boolean, count: number, result: CopyResult) {
+  const operation = read ? 'read' : 'write';
+  const copied = `${actor} ${read ? 'read' : 'wrote'} ${count} ${count === 1 ? 'item' : 'items'}`;
+  if (result === 'completed') return copied;
+  const reason = result === 'cancelled' ? 'cancelled' : read ? 'writer closed' : 'reader closed';
+  return `${count ? copied : `${actor} ${operation}`} (${reason})`;
+}
+
+function handoff(entry: Entry, to: Place) {
+  if (entry.lastReader === to) return;
+  entry.lastReader = to;
+  entry.history.push(to === 'guest' ? 'Reader passed to guest' : 'Reader passed to host');
 }
 
 function status(end: End, peer: End): PairEnd['status'] {
@@ -50,7 +70,7 @@ export class StreamPairs extends EventTarget {
     if (this.disposed || !this.size) return [];
     const live = new Map(this.session.pairBindings());
     return Array.from(this.entries.values(), entry => {
-      const { label, type, creator, pair, dropped } = entry;
+      const { label, type, creator, pair, dropped, history } = entry;
       const ends = live.get(label);
       const describe = (kind: EndKind): PairEnd => {
         const place = ends?.[kind] ?? dropped[kind];
@@ -61,20 +81,31 @@ export class StreamPairs extends EventTarget {
         const write = pair.writeEnd();
         return { holder, status: kind === 'readable' ? status(read, write) : status(write, read) };
       };
-      return { label, type, creator, readable: describe('readable'), writable: describe('writable'), ended: !ends };
+      return {
+        label, type, creator, history: history as readonly string[],
+        readable: describe('readable'), writable: describe('writable'), ended: !ends,
+      };
     });
   }
 
   track(label: string, kind: 'stream' | 'future', pair: Pair) {
-    const entry = this.entries.get(label);
+    let entry = this.entries.get(label);
     if (entry) {
       entry.pair = pair;
+      // openPair attached the host-created reader to the guest.
+      handoff(entry, 'guest');
     } else {
       const payload = pair.readEnd().getElemMeta().payloadTypeName;
       const type = payload && /^(?:[usf]\d+|bool|char|string)$/i.test(payload) ? `${kind}<${payload.toLowerCase()}>` : kind;
-      this.entries.set(label, { label, type, creator: 'guest', pair, dropped: {} });
+      entry = { label, type, creator: 'guest', pair, dropped: {}, lastReader: 'guest', history: ['Pair created by guest'] };
+      this.entries.set(label, entry);
     }
-    for (const end of [pair.readEnd(), pair.writeEnd()]) {
+    const reader = pair.readEnd();
+    const writer = pair.writeEnd();
+    for (const end of [reader, writer]) {
+      const read = end === reader;
+      const peer = read ? writer : reader;
+      const guestHeld = () => read ? entry.lastReader === 'guest' : entry.creator === 'guest';
       const setState = end.setCopyState.bind(end);
       const publish = end.setPendingEvent.bind(end);
       const take = end.getPendingEvent.bind(end);
@@ -84,8 +115,28 @@ export class StreamPairs extends EventTarget {
           if (event) this.changed();
           return event;
         },
-        setCopyState: (state: number) => { setState(state); this.changed(); },
-        setPendingEvent: (event: () => runtime.WaitableEvent) => { publish(event); this.changed(); },
+        setCopyState: (state: number) => {
+          const copying = end.isCopying();
+          setState(state);
+          if (!copying && end.isCopying() && status(end, peer) === 'blocked') {
+            entry.history.push(`${guestHeld() ? 'Guest' : 'Host'} ${read ? 'read' : 'write'} blocked`);
+          }
+          this.changed();
+        },
+        setPendingEvent: (event: () => runtime.WaitableEvent) => {
+          // A waitable set can take the event directly. Observe its lazy
+          // result only when jco materializes it, including cancellations.
+          // HostCopies observes host completions at the JS boundary.
+          publish(guestHeld() ? () => {
+            const result = event();
+            const outcome = copyResults[result.payload1 & 15];
+            const count = kind === 'stream' ? result.payload1 >>> 4 : Number(outcome === 'completed');
+            entry.history.push(copyDescription('Guest', read, count, outcome));
+            this.changed();
+            return result;
+          } : event);
+          this.changed();
+        },
       });
     }
     this.changed();
@@ -98,13 +149,22 @@ export class StreamPairs extends EventTarget {
     // Host values get their label before jco lowers them. Until then both
     // ends are outside the guest and there is no pending jco copy.
     if (entry) entry.type = type;
-    else this.entries.set(label, { label, type, creator: 'host', dropped: {} });
+    else this.entries.set(label, {
+      label, type, creator: 'host', dropped: {}, lastReader: 'out', history: ['Pair created by host'],
+    });
+    this.changed();
+  }
+
+  hostDone(label: string, read: boolean, count: number, result: CopyResult) {
+    this.entries.get(label)?.history.push(copyDescription('Host', read, count, result));
     this.changed();
   }
 
   moveReader(label: string, to: Place) {
     if (this.disposed) return;
     this.session.moveReader(label, to);
+    const entry = this.entries.get(label);
+    if (entry) handoff(entry, to);
     this.changed();
   }
 
@@ -113,6 +173,7 @@ export class StreamPairs extends EventTarget {
     if (!entry?.pair || entry.dropped[end]) return;
     const place = this.session.dropEnd(label, end);
     entry.dropped[end] = place;
+    entry.history.push(`${place === 'guest' ? 'Guest' : 'Host'} dropped ${end === 'readable' ? 'reader' : 'writer'}`);
     if (entry.dropped.readable && entry.dropped.writable) entry.pair = undefined;
     this.changed();
     return place;

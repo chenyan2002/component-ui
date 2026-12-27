@@ -568,12 +568,6 @@ export function involvesResources(func: WIT.FuncClass): boolean {
   return func.callKind === 'constructor' || resourcesOf([...func._args.map(([_, ty]) => ty), ...(func.ret ? [func.ret] : [])]).length > 0;
 }
 
-// Whether the interfaces involve resource instances.
-export function usesResources(interfaces: WIT.InterfaceClass[]): boolean {
-  return interfaces.some((iface) => iface.get_resources().length > 0
-    || Object.values(iface._fields).some(involvesResources));
-}
-
 // The `ok` and `err` types of a function returning a `result`; jco returns the `ok` payload
 // and throws on `err`.
 function resultTypes(func: WIT.FuncClass): { ok?: WIT.Type; err?: WIT.Type } | undefined {

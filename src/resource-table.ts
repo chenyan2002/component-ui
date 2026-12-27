@@ -1,5 +1,5 @@
 import { html, LitElement, nothing } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
 import { classMap } from 'lit/directives/class-map.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { drop, ExportsContext, watchContext } from './calls';
@@ -62,6 +62,7 @@ function renderEnd({ holder, status }: PairEnd, operation: 'read' | 'write') {
 @customElement('resource-table')
 export class ResourceTable extends LitElement {
   @property({ attribute: false }) accessor ctx!: ExportsContext;
+  @state() private accessor expandedPair: string | undefined;
   // Clears the search of the exports, which may hide the card of a method, once it re-rendered.
   @property({ attribute: false }) accessor clearSearch: () => Promise<unknown> = async () => {};
 
@@ -96,6 +97,7 @@ export class ResourceTable extends LitElement {
           <span class="muted">${countsText(registry, pairs.length - endedPairs, endedPairs)}</span>
         </span>
         <wa-button size="s" appearance="plain" ?disabled=${!ended} @click=${() => {
+          if (pairs.some(pair => pair.ended && pair.label === this.expandedPair)) this.expandedPair = undefined;
           registry.dismissEnded();
           abi.pairs.dismissEnded();
         }}>
@@ -106,23 +108,21 @@ export class ResourceTable extends LitElement {
         ${pairs.length === 0 ? nothing : html`
           <table class="resource-table pair-table" aria-label="Streams and futures">
             <thead>
-              <tr><th>Pair</th><th>Writer</th><th aria-hidden="true"></th><th>Reader</th></tr>
+              <tr><th>Pair</th><th>Writer</th><th>Reader</th><th>History</th></tr>
             </thead>
             <tbody>
               ${repeat(pairs, pair => pair.label, pair => html`
                 <tr class=${classMap({ 'pair-row': true, dead: pair.ended })} data-id=${pair.label}>
                   <td>
                     <code class="instance-id">${pair.label}</code>
-                    <div class="instance-type"><code>${pair.type}</code> · created by ${pair.creator}</div>
+                    <div class="instance-type"><code>${pair.type}</code></div>
                   </td>
                   <td>${renderEnd(pair.writable, 'write')}</td>
-                  <td class="pair-flow" aria-hidden="true">→</td>
                   <td>${renderEnd(pair.readable, 'read')}</td>
+                  <td class="pair-history">${this.renderPairHistory(pair.label, pair.history)}</td>
                 </tr>`)}
             </tbody>
           </table>`}
-        ${!rows.length && !pairs.length
-          ? html`<div class="console-empty">No resource instances, streams or futures yet.</div>` : nothing}
         ${rows.length === 0 ? nothing
           : html`<table class="resource-table">
               <thead>
@@ -134,6 +134,23 @@ export class ResourceTable extends LitElement {
             </table>`}
       </div>
     `;
+  }
+
+  private renderPairHistory(label: string, history: readonly string[]) {
+    const expanded = this.expandedPair === label;
+    const compact = history.length > 3;
+    const events = compact && !expanded ? history.slice(-2) : history;
+    return html`
+      ${compact ? html`<button aria-expanded=${expanded}
+        @click=${async (event: MouseEvent) => {
+          const cell = (event.currentTarget as HTMLElement).closest('td');
+          this.expandedPair = expanded ? undefined : label;
+          await this.updateComplete;
+          cell?.scrollIntoView({ block: 'nearest' });
+        }}>
+        ${expanded ? 'Show less' : `${history.length - 2} earlier events`}
+      </button>` : nothing}
+      <ol>${events.map(event => html`<li>${event}</li>`)}</ol>`;
   }
 
   // Rows are keyed by version, so a changed row is re-created and plays its highlight.

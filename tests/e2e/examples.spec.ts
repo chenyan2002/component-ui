@@ -374,11 +374,35 @@ test('stream and future pairs show both holders without pulling data', async ({ 
     await expect(pair.locator('.instance-holders')).toHaveText(['held by guest', 'held by host']);
   }
   const ends = pairs.first().locator('wa-tag');
+  await expect(pairs.first().locator('.pair-history li')).toHaveText([
+    'Pair created by guest', 'Reader passed to host', 'Guest write blocked',
+  ]);
   await expect(ends).toHaveText(['blocked', 'idle']);
   await expect(ends.first()).toHaveAttribute('title', 'Waiting for a read');
   await expect(ends.last()).toHaveAttribute('title', 'No read is in progress');
-  await expect(pairs.last()).toContainText('created by host');
+  const history = pairs.last().locator('.pair-history');
+  const drops = ['Guest dropped reader', 'Host dropped writer'];
+  await expect(history.locator('li')).toHaveText(drops);
+  await history.getByRole('button', { name: '2 earlier events' }).click();
+  await expect(history.locator('li')).toHaveText(['Pair created by host', 'Reader passed to guest', ...drops]);
+  await expect(history.locator('li').last()).toBeInViewport();
+  await history.getByRole('button', { name: 'Show less' }).click();
+  await expect(history.locator('li')).toHaveText(drops);
   await expect(pairs.last().locator('.instance-holders')).toHaveText(['dropped by host', 'dropped by guest']);
+  const pane = page.locator('trace-pane');
+  await expect(pane.locator('.lane-span.write.open')).toHaveText(['Write blocked', 'Write blocked']);
+  await expect(pane.locator('.lane-tick.chosen')).toContainText('Wait');
+  const workspaceHeight = await page.locator('#workspace').evaluate(el => el.clientHeight);
+  expect(await page.locator('.workspace-top').evaluate(el => el.clientHeight))
+    .toBeCloseTo(workspaceHeight * 0.5, -1);
+  expect(await pane.locator('trace-activity').evaluate(el => el.clientHeight))
+    .toBeCloseTo(workspaceHeight * 0.13, -1);
+  await expect(pane.locator('.activity-tools')).toContainText('4 lanes');
+  const view = pane.locator('.activity-scroll');
+  await pane.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(() => view.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  await view.evaluate(el => el.scrollLeft = 0);
+  await expect(pane.getByRole('button', { name: 'Follow' })).toHaveAttribute('aria-pressed', 'false');
   await page.locator('resource-table wa-button', { hasText: 'Clear ended' }).click();
   await expect(pairs).toHaveCount(2);
 });
@@ -398,4 +422,14 @@ test('two async imports can be pending before the guest resumes', async ({ page 
   expect(events[5].WaitableSetWait.source).toBe('#subtask-1');
   expect(events[7].ExportRet.ret).toBe('10201010');
   expect(text.match(/"called_at":/g)).toHaveLength(2);
+  const pane = page.locator('trace-pane');
+  await pane.getByRole('button', { name: 'Timing' }).click();
+  const calls = pane.locator('.lane-span.call');
+  await expect(calls).toHaveCount(2);
+  const offsets = await calls.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+  expect(offsets[0]).not.toBe(offsets[1]);
+  await pane.locator('.lane-mark[data-line="2"]').click();
+  await expect(pane.locator('.activity-detail')).toContainText('Go to L6');
+  await pane.getByRole('button', { name: 'Go to L6' }).click();
+  await expect(pane.locator('.activity-detail')).toContainText('Return to observation');
 });

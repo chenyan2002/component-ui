@@ -2,6 +2,7 @@ import type * as runtime from '@bytecodealliance/jco-cm-runtime/runtime';
 import type { AbiStore } from './abi-instrument';
 import type { CopyResult } from './obj/interfaces/local-bindgen-abi';
 import { ownedHandles } from './resources';
+import { copyResults } from './stream-pairs';
 import { formatValue } from './wave';
 import * as WIT from './wit';
 
@@ -10,9 +11,6 @@ import * as WIT from './wit';
 export class FutureResult {
   constructor(readonly value: unknown) {}
 }
-
-// jco's CopyResult discriminants for both streams and futures.
-const status: CopyResult[] = ['completed', 'dropped', 'cancelled'];
 
 // Observe jco's actual host operations. A yielded array may be split across
 // several guest buffers, and a Promise may settle long before the first read.
@@ -72,6 +70,7 @@ export class HostCopies {
         }
       }
       session.hostDone(label, count, values && formatValue(registry, list, values), result);
+      this.abi.pairs.hostDone(label, values !== undefined, count, result);
       const mock = this.abi.mocks.get(label, values ? 'readable' : 'writable');
       mock?.completed(values ? { count, result, items: Array.from(values) } : { count, result });
     });
@@ -137,7 +136,7 @@ export class HostCopies {
     Object.assign(reader, {
       getPendingEvent: () => {
         const event = take();
-        if (event && reading) results.push(status[event.payload1 & 15]);
+        if (event && reading) results.push(copyResults[event.payload1 & 15]);
         return event;
       },
       read: (options?: number | runtime.StreamReadOptions) => {
@@ -169,7 +168,7 @@ export class HostCopies {
           // A blocked host write owns its event. Taking it releases the
           // shared buffer before another guest read or drop can reuse it.
           if (writer.isCopying() && this.abi.mocks.get(label, 'writable')) writer.getPendingEvent();
-          this.done(label, args.buffer.processed, status[code]);
+          this.done(label, args.buffer.processed, copyResults[code]);
           if (args.dropAfterCopy) close();
         };
         transfer({
@@ -213,7 +212,7 @@ export class HostCopies {
         ...args,
         onCopyDoneFn: code => {
           args.onCopyDoneFn(code);
-          this.done(label, args.buffer.processed, status[code]);
+          this.done(label, args.buffer.processed, copyResults[code]);
         },
       }),
     });

@@ -28,6 +28,9 @@ export class AbiStore {
   readonly pairs: StreamPairs;
   readonly mocks = new MockEnds(this);
   private readonly copies = new HostCopies(this);
+  // A live viewer can schedule a snapshot after this turn. Unset in the
+  // CLI and while inspecting a separate recording.
+  onTrace?: () => void;
   readonly hooks;
   readonly modules;
   private instantiating = true;
@@ -41,9 +44,9 @@ export class AbiStore {
     this.pairs = new StreamPairs(session);
     this.modules = provider(session, ids, guide, this.copies);
     this.hooks = {
-      before: session.before.bind(session),
-      after: session.after.bind(session),
-      event: session.event.bind(session),
+      before: (...args: Parameters<Session['before']>) => { session.before(...args); this.onTrace?.(); },
+      after: (...args: Parameters<Session['after']>) => { session.after(...args); this.onTrace?.(); },
+      event: (...args: Parameters<Session['event']>) => { session.event(...args); this.onTrace?.(); },
     };
     registry.mockReader = (type, label) => this.mocks.reader(type, label);
     registry.asyncHandleId = (type, value) => this.asyncHandleId(type, value);
@@ -69,6 +72,7 @@ export class AbiStore {
   dispose() {
     if (this.stopped) return;
     this.stopped = true;
+    this.onTrace = undefined;
     this.mocks.dispose();
     this.pairs.dispose();
     this.registry.mockReader = undefined;
@@ -119,6 +123,7 @@ export class AbiStore {
       return fn(now);
     } finally {
       this.session.endWork();
+      this.onTrace?.();
     }
   }
 

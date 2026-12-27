@@ -185,6 +185,7 @@ test('Save writes the console as an answers file the CLI replays, with the happy
   // The trace pane's Clear empties the console and starts a new instance, so the guest no longer
   // waits, and the next run starts over, as a saved one does.
   await page.locator('trace-pane wa-button.trace-clear').click();
+  await page.locator('.trace-tabs button', { hasText: 'Console' }).click();
   await expect(page.locator('console-panel .console-empty')).toBeVisible();
   await expect(importPrompt(page)).toHaveCount(0);
   await expect(row(page, 'y-2')).toHaveCount(0);

@@ -4,18 +4,18 @@ import { readFileSync } from 'node:fs';
 import type { ConsolePanel } from '../../src/console';
 import {
   answerImport, applyImports, call, callEntries, callEntry, consoleSettings, download, expectCall, funcCard, importPrompt, loadExample,
-  uploadFixture, Y,
+  openConsole, uploadFixture, Y,
 } from './helpers';
 
 // The trace pane: the run as an answers file, which follows the console, and which Run replays
 // on a new instance, as the CLI's --answers does, going on live where the run leaves it.
 
 function trace(page: Page): Locator {
-  return page.locator('trace-pane textarea');
+  return page.locator('trace-pane .trace-text');
 }
 
 async function openTrace(page: Page) {
-  await page.locator('console-panel .trace-toggle').click();
+  await page.locator('.trace-tabs button', { hasText: 'Answers' }).click();
   await expect(trace(page)).toBeVisible();
 }
 
@@ -82,12 +82,16 @@ test('a hole asks in the console, and the replay goes on with the trace', async 
   await openTrace(page);
   await runTrace(page, recorded.replace('imports/y.get-a(#borrow-y-1) = 10', 'imports/y.get-a(#borrow-y-1) = ?'));
   await expect(callEntry(page, 'exports.test-imports()').locator('.log-meta')).toHaveText('waiting for an import');
+  await expect(importPrompt(page)).toBeVisible();
+  await openTrace(page);
   // The lines after the hole are still the trace's, while the guest waits.
   await expect(trace(page)).toHaveValue(/^imports\/y\.get-a\(#borrow-y-1\) = \? {2}\/\/ expects s32\nimports\/y\.set-a\(#borrow-y-1, 20\)$/m);
+  await openConsole(page);
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
   // The rest of the trace answers the rest, and the hole is filled in.
   await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
   await expect(importPrompt(page)).toHaveCount(0);
+  await openTrace(page);
   expect(body(await trace(page).inputValue())).toBe(body(recorded));
   await expect(leftNotice(page)).toHaveCount(0);
 });
@@ -115,7 +119,10 @@ test('a run that leaves the trace goes on live, and Undo restores the trace afte
   await expect(page.locator('trace-pane .trace-undo')).toHaveAttribute('disabled');
   // Clear starts over with an empty trace, which Undo goes back from.
   await page.locator('trace-pane .trace-clear').click();
+  await openConsole(page);
   await expect(page.locator('console-panel .console-empty')).toBeVisible();
+  await expect(page.locator('trace-activity')).toBeHidden();
+  await openTrace(page);
   await expect(trace(page)).toHaveValue(/^(\/\/!.*\n)*$/);
   await page.locator('trace-pane .trace-undo').click();
   await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
@@ -141,6 +148,7 @@ test('by default, a replay in the browser ignores the arguments of imports, and 
   expect(body(await trace(page).inputValue())).toBe(body(recorded));
   // Checked, the call with other arguments leaves the trace.
   await ignoreArgs(false);
+  await openTrace(page);
   await runTrace(page, edited);
   await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
   await expect(leftNotice(page).locator('.log-output pre')).toContainText(
@@ -188,6 +196,7 @@ test('an answers file runs with timing annotations and exports a fresh JSONL rec
   await expect(trace(page)).toHaveValue(annotated);
   await runTrace(page);
   await expect(leftNotice(page)).toHaveCount(0);
+  await openConsole(page);
   const log = page.locator('.console-log');
   const exportDuration = log.locator('.log-entry > .log-call > .log-duration');
   const importDurations = log.locator('.log-import > .log-call > .log-duration');
@@ -227,6 +236,7 @@ test('an answers file runs with timing annotations and exports a fresh JSONL rec
   const [name, exported] = await download(page, 'trace-export');
   expect(name).toBe('guest.jsonl');
   expect(observations(exported)).toEqual(observations(readFileSync(`${base}/record.trace`, 'utf8')));
+  await openTrace(page);
   await trace(page).fill(exported);
   await expect(trace(page)).toHaveValue(exported);
   await expect(page.locator('trace-pane .trace-problem')).toContainText('JSONL recordings cannot be used as answers');
@@ -267,9 +277,9 @@ test('the import timing table ranks twenty methods and aggregates the rest', asy
 test('a trace dropped on the page opens in the pane, to run', async ({ page }) => {
   const recorded = await record(page);
   await page.locator('trace-pane .trace-clear').click();
+  await openConsole(page);
   await expect(page.locator('console-panel .console-empty')).toBeVisible();
-  // Closed, the pane opens for it.
-  await page.locator('console-panel .trace-toggle').click();
+  // Dropping an answers file switches to the editor.
   await expect(trace(page)).toBeHidden();
   await page.evaluate((text) => {
     const data = new DataTransfer();
@@ -313,6 +323,7 @@ test('the console menus open trace lines for calls and answers', async ({ page }
   const constructed = lines.indexOf('new imports/y(10) = #y-1') + 1;
   const exported = lines.indexOf('> exports.test-imports() = ok') + 1;
   await expect(page.locator('.console-log')).not.toContainText('// trace:');
+  await openConsole(page);
   await chooseTraceAction(callRow(page, 'exports.test-imports()'), `Show trace line ${exported}`);
   const selectedLine = () => trace(page).evaluate((t: HTMLTextAreaElement) => t.value.slice(t.selectionStart, t.selectionEnd));
   expect(await selectedLine()).toBe('> exports.test-imports() = ok');
@@ -323,7 +334,6 @@ test('the console menus open trace lines for calls and answers', async ({ page }
   await expect(page.locator('.log-import > .log-call', { hasText: 'new imports/y(10)' })
     .getByRole('button', { name: 'Trace actions' })).toHaveCount(1);
   // The menu opens the Trace pane and selects the line.
-  await page.locator('console-panel .trace-toggle').click();
   await expect(trace(page)).toBeHidden();
   await chooseTraceAction(importRow(page, 'new imports/y(10)'), `Show trace line ${constructed}`);
   await expect(trace(page)).toBeFocused();
@@ -341,6 +351,7 @@ test('Change answer asks at the import again, from the old answer, keeping the l
   // Mocks answer from the trace, but the guest can't wait in a constructor.
   await applyImports(page, { imports: '// none' });
   await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
+  await openConsole(page);
   for (const row of [importRow(page, 'new imports/y(10)'), callRow(page, 'exports.test-imports()')]) {
     const menu = row.getByRole('button', { name: 'Trace actions' });
     await menu.click();
@@ -352,20 +363,25 @@ test('Change answer asks at the import again, from the old answer, keeping the l
   await chooseTraceAction(getA, 'Change answer');
   await expect(callEntry(page, 'exports.test-imports()').locator('.log-meta')).toHaveText('waiting for an import');
   await expect(importPrompt(page).locator('input')).toHaveValue('10');
+  await openTrace(page);
   expect(await traceLine(page, line)).toBe('imports/y.get-a(#borrow-y-1) = ?  // expects s32; was 10');
   // The lines after it are still the trace's.
   expect(await traceLine(page, line + 1)).toBe('imports/y.set-a(#borrow-y-1, 20)');
   // The old answer, as the form starts with it: the rest of the trace answers the rest.
+  await openConsole(page);
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)');
   await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
   await expect(leftNotice(page)).toHaveCount(0);
+  await openTrace(page);
   expect(body(await trace(page).inputValue())).toBe(body(recorded));
+  await openConsole(page);
   // Another: the guest's assertion traps, which isn't what the trace has after the line, so the
   // trace takes the new results from there.
   await chooseTraceAction(getA, 'Change answer');
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('11'));
   await expectCall(page, 'exports.test-imports()', 'error', /unreachable/);
   await expect(leftNotice(page).locator('.log-call code')).toHaveText(`the trace is updated with the new results after line ${line}`);
+  await openTrace(page);
   expect(await traceLine(page, line)).toBe('imports/y.get-a(#borrow-y-1) = 11');
   // Undo goes back to the trace before the edit.
   await page.locator('trace-pane .trace-undo').click();
@@ -380,12 +396,103 @@ test('the console doesn\'t edit the trace while the pane has edits not run', asy
   const row = importRow(page, 'imports/y.get-a(#borrow-y-1)');
   const menu = row.getByRole('button', { name: 'Trace actions' });
   const changeAnswer = row.getByRole('menuitem', { name: 'Change answer' });
+  await openConsole(page);
   await menu.click();
   await expect(changeAnswer).toBeVisible();
+  await openTrace(page);
   await trace(page).fill(`${await trace(page).inputValue()}// a note\n`);
+  await openConsole(page);
+  await menu.click();
   await expect(changeAnswer).toHaveCount(0);
   await expect(row.getByRole('menuitem', { name: /^Show trace line / })).toBeVisible();
+  await openTrace(page);
   await page.locator('trace-pane wa-button', { hasText: 'Revert' }).click();
+  await openConsole(page);
   await menu.click();
   await expect(changeAnswer).toBeVisible();
+});
+
+test('activity follows a live import and keeps the selected observation across views', async ({ page }) => {
+  await loadExample(page, 'resource.wasm');
+  const pane = page.locator('trace-pane');
+  const activity = pane.locator('trace-activity');
+  await expect(activity).toBeHidden();
+  const emptyHeight = await page.locator('console-panel').evaluate(el => el.clientHeight);
+  await call(funcCard(page, 'test-imports'));
+  await expect(importPrompt(page)).toBeVisible();
+  await expect(activity).toBeVisible();
+  const initial = (await activity.boundingBox())!;
+  const consoleBox = (await page.locator('console-panel').boundingBox())!;
+  expect(initial.x).toBeCloseTo(consoleBox.x);
+  expect(initial.width).toBeCloseTo(consoleBox.width);
+  expect(initial.width).toBeCloseTo(page.viewportSize()!.width);
+  expect(initial.y).toBeGreaterThanOrEqual(consoleBox.y + consoleBox.height);
+  expect(consoleBox.height).toBeLessThan(emptyHeight);
+  await expect(importPrompt(page).getByText('Return', { exact: true }).first()).toBeInViewport();
+  await expect(activity.locator('.lane-span.call.open')).toHaveText('Awaiting result');
+  await expect(page.locator('.resource-pane')).toBeVisible();
+  await expect(activity.locator('.activity-detail')).toContainText('get-a');
+  const line = await activity.locator('.lane-mark.chosen').first().getAttribute('data-line');
+  await activity.locator('.lane-mark.chosen').first().click();
+  const follow = activity.getByRole('button', { name: 'Follow' });
+  await expect(follow).toHaveAttribute('aria-pressed', 'false');
+  const toggle = pane.locator('.activity-toggle');
+  await expect(toggle).toHaveJSProperty('checked', true);
+  await toggle.click();
+  await expect(activity).toBeHidden();
+  await expect(importPrompt(page)).toBeVisible();
+  expect(await page.locator('console-panel').evaluate(el => el.clientHeight)).toBe(emptyHeight);
+  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
+  await toggle.click();
+  await expect(activity).toBeVisible();
+  await expect(activity.locator('.activity-detail')).toContainText('Go to L5');
+  await expect(activity.locator('.lane-tick.chosen')).toContainText('Call');
+  await expect(activity.locator('.activity-detail')).not.toContainText('Host ');
+  const timing = activity.getByRole('button', { name: 'Timing' });
+  await expect(timing).toHaveAttribute('aria-pressed', 'false');
+  await timing.click();
+  await expect(activity.locator('.activity-detail')).toContainText('Includes time waiting for input');
+  await expect(activity.locator('.activity-detail')).toContainText('Host ');
+  await expect(activity.locator('.lane-mark.chosen').first()).toHaveAttribute('data-line', line!);
+  await pane.getByRole('tab', { name: 'JSONL' }).click();
+  await expect(pane.locator('.json-lines .chosen')).toContainText('"Call"');
+  await expect(activity).toBeHidden();
+  await expect(toggle).toBeHidden();
+  await pane.getByRole('tab', { name: 'JSONL' }).press('ArrowLeft');
+  await expect(pane.getByRole('tab', { name: 'Console' })).toHaveAttribute('aria-selected', 'true');
+  await expect(importPrompt(page)).toBeVisible();
+  await expect(activity.locator('.lane-mark.chosen').first()).toHaveAttribute('data-line', line!);
+  await follow.click();
+  await expect(follow).toHaveAttribute('aria-pressed', 'true');
+  await expect(activity.locator('.lane-mark.chosen')).toHaveAttribute('data-line', '8');
+});
+
+test('open a JSONL document independently of the live run', async ({ page }) => {
+  await loadExample(page, 'resource.wasm');
+  const pane = page.locator('trace-pane');
+  const buffer = Buffer.from([
+    '{"side":{"Guest":"#task-1"},"Export":{"method":"test.run","args":[]},"at":9007199254740993}',
+    'invalid line',
+    '{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Read":{"end":"#stream-1","len":1,"result":"Blocked"},"at":9007199254740994}',
+    '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[42]"},"at":9007199254740996}',
+  ].join('\n'));
+  await pane.locator('input[type=file]').setInputFiles({ name: 'test.jsonl', mimeType: 'application/jsonl', buffer });
+  await expect(pane.locator('.trace-problem')).toContainText('L2');
+  await openConsole(page);
+  await expect(pane.locator('.lane-join')).toHaveCount(1);
+  await expect(pane.locator('.lane-span.read')).toHaveText('Read blocked');
+  await pane.locator('.lane-mark.shared').click();
+  await expect(pane.locator('.activity-detail')).toContainText('+1 ns');
+  await pane.getByRole('button', { name: 'Zoom in' }).click();
+  await pane.getByRole('tab', { name: 'JSONL' }).click();
+  await expect(pane.locator('.json-lines button:disabled')).toContainText('invalid line');
+  const selected = pane.locator('.json-lines .chosen');
+  await expect(selected).toContainText('9007199254740994');
+  await selected.press('ArrowDown');
+  await expect(selected).toContainText('HostWrite');
+  await expect(selected).toBeFocused();
+  await pane.getByRole('button', { name: 'Back to live' }).click();
+  await expect(pane.locator('.json-lines')).toContainText('No observations yet');
+  await openConsole(page);
+  await expect(pane.locator('trace-activity')).toBeHidden();
 });

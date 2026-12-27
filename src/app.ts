@@ -10,7 +10,6 @@ import {
 import { browserPlatform, readWasm } from './platform-browser';
 import { CallEntry, ImportEntry } from './call-log';
 import { ConsolePanel, ConsoleTrace } from './console';
-import './console';
 import { Driver } from './driver';
 import { replay } from './replay';
 import { editTrace, TraceEdit, TraceLine } from './trace-edit';
@@ -19,7 +18,6 @@ import './trace-pane';
 import { renderExports, search } from './exports-view';
 import { importTemplate } from './import-template';
 import { errorText } from './log';
-import { usesResources } from './resources';
 import './resource-table';
 
 const EXAMPLES: Array<[file: string, label: string]> = [
@@ -65,8 +63,6 @@ interface Session {
   appliedCode: Record<string, string>;
   // The commented-out template of each import, which implements nothing.
   templates: Record<string, string>;
-  // Whether the exports involve resources, which shows the resource table from the start.
-  exportsResources: boolean;
   status: 'instantiating' | 'ready' | 'failed';
   error?: unknown;
   // The instance, and the trace it replays, which goes on live past its lines; the trace's lines
@@ -95,8 +91,6 @@ export class ComponentApp extends LitElement {
   @state() accessor example = '';
   @query('console-panel') accessor consolePanel!: ConsolePanel | null;
   @query('trace-pane') accessor tracePane!: TracePane | null;
-  // Whether the trace pane shows beside the console, and has edits not run.
-  @state() accessor traceOpen = false;
   @state() accessor traceEdited = false;
   // The run's trace, and the lines of the entries that came from it, until the log changes.
   private traceCache: { lines: TraceLine[]; marks: Map<CallEntry | ImportEntry, number> } | undefined;
@@ -138,6 +132,8 @@ export class ComponentApp extends LitElement {
     if (!JSPI_SUPPORTED) {
       return html`<header class="app-header">${this.renderBrand()}</header>${this.renderUnsupported()}`;
     }
+    const driver = this.session?.driver;
+    const hasResources = !!driver && (driver.abi.pairs.size > 0 || driver.registry.rows().length > 0);
     return html`
       <header class="app-header">
         ${this.renderBrand()}
@@ -154,11 +150,11 @@ export class ComponentApp extends LitElement {
           <input type="file" id="wasmFileInput" accept=".wasm" hidden @change=${this.onFileInput} />
         </div>
       </header>
-      ${this.session ? this.renderWorkspace(this.session) : this.renderWelcome()}
+      ${this.session ? this.renderWorkspace(this.session, hasResources) : this.renderWelcome()}
       <div class=${classMap({ 'drop-overlay': true, visible: this.dragging })} aria-hidden="true">
         <div class="drop-target">
           <wa-icon name="file-arrow-down"></wa-icon>
-          Drop a .wasm component to load it, or an answers file to replay
+          Drop a component, trace or answers file
         </div>
       </div>
     `;
@@ -214,53 +210,36 @@ export class ComponentApp extends LitElement {
     </wa-callout>`;
   }
 
-  // The exports and the resource table side by side, above a full-width console, which also
-  // prompts for the results of mocked imports.
-  private renderWorkspace(s: Session) {
-    // Shown for exports involving resources, or once the guest gets one, e.g. a stdout stream.
-    // It is collapsed rather than removed, so the export cards keep their state.
-    const resources = s.exportsResources || !!s.driver?.registry.rows().length || !!s.driver?.abi.pairs.size;
+  // Keep the form mounted when the first resource appears.
+  private renderWorkspace(s: Session, resources: boolean) {
     return html`<wa-split-panel id="workspace" class="workspace" orientation="vertical" position="50">
-      <div slot="start" class="workspace-top">
-        <wa-split-panel
-          class=${classMap({ 'top-split': true, 'no-resources': !resources })}
-          position=${resources ? 50 : 100}
-          ?disabled=${!resources}
-        >
-          <section slot="start" class="pane component-pane">
-            ${keyed(s.id, html`
-              ${s.component.customImports.length > 0 ? this.renderImports(s) : nothing}
-              <div class=${classMap({ exports: true, searching: this.search.trim() !== '' })} @wa-show=${this.onToggle} @wa-hide=${this.onToggle}>
-                ${this.renderExportsToolbar(s)}
-                ${keyed(s.driver, this.renderExportsArea(s))}
-              </div>
-            `)}
-          </section>
-          <aside slot="end" class="pane resource-pane" ?hidden=${!resources}>
-            ${s.status === 'ready'
-              ? html`<resource-table .ctx=${s.driver!.ctx} .clearSearch=${() => this.clearSearch()}></resource-table>`
-              : html`<div class="muted placeholder">Resource instances appear here once the component is instantiated.</div>`}
-          </aside>
-        </wa-split-panel>
-      </div>
-      <aside slot="end" class="pane console-pane">
-        <wa-split-panel class=${classMap({ 'console-split': true, 'no-trace': !this.traceOpen })}
-          position=${this.traceOpen ? 55 : 100} ?disabled=${!this.traceOpen}>
-          <console-panel slot="start" .wasiShim=${this.wasiShim} .traceOpen=${this.traceOpen} .trace=${this.consoleTrace(s)}
-            @wasi-shim=${(e: CustomEvent<boolean>) => this.setWasiShim(e.detail)}
-            @toggle-trace=${() => (this.traceOpen = !this.traceOpen)}
-            @log-change=${() => this.logChanged()}
-            @edit-trace=${(e: CustomEvent<TraceEdit>) => this.edit(s, e.detail)}
-            @show-line=${(e: CustomEvent<number>) => this.showLine(e.detail)}></console-panel>
-          <trace-pane slot="end" ?hidden=${!this.traceOpen} .source=${() => this.trace(s).lines}
-            @trace-edited=${(e: CustomEvent<boolean>) => (this.traceEdited = e.detail)}
-            .jsonLines=${() => this.jsonLines()} name=${s.fileName.replace(/\.wasm$/i, '')}
-            ?disabled=${s.status === 'instantiating'} ?canUndo=${s.history.length > 0}
-            @run=${(e: CustomEvent<ScriptLine[]>) => this.rerun(s, e.detail)}
-            @clear=${() => this.rerun(s, [])}
-            @undo=${() => this.undo(s)}></trace-pane>
-        </wa-split-panel>
-      </aside>
+      <wa-split-panel slot="start" class="workspace-top" position=${resources ? 50 : 100} ?disabled=${!resources}>
+        <section slot="start" class="pane component-pane">
+          ${keyed(s.id, html`
+            ${s.component.customImports.length > 0 ? this.renderImports(s) : nothing}
+            <div class=${classMap({ exports: true, searching: this.search.trim() !== '' })} @wa-show=${this.onToggle} @wa-hide=${this.onToggle}>
+              ${this.renderExportsToolbar(s)}
+              ${keyed(s.driver, this.renderExportsArea(s))}
+            </div>
+          `)}
+        </section>
+        <aside slot="end" class="pane resource-pane" ?hidden=${!resources}>
+          ${resources
+            ? html`<resource-table .ctx=${s.driver!.ctx} .clearSearch=${() => this.clearSearch()}></resource-table>`
+            : nothing}
+        </aside>
+      </wa-split-panel>
+      <trace-pane slot="end" .source=${() => this.trace(s).lines}
+        .wasiShim=${this.wasiShim} .trace=${this.consoleTrace(s)}
+        @wasi-shim=${(e: CustomEvent<boolean>) => this.setWasiShim(e.detail)}
+        @log-change=${() => this.logChanged()}
+        @edit-trace=${(e: CustomEvent<TraceEdit>) => this.edit(s, e.detail)}
+        @trace-edited=${(e: CustomEvent<boolean>) => (this.traceEdited = e.detail)}
+        .store=${s.driver?.abi} name=${s.fileName.replace(/\.wasm$/i, '')}
+        ?disabled=${s.status === 'instantiating'} ?canUndo=${s.history.length > 0}
+        @run=${(e: CustomEvent<ScriptLine[]>) => this.rerun(s, e.detail)}
+        @clear=${() => this.rerun(s, [])}
+        @undo=${() => this.undo(s)}></trace-pane>
     </wa-split-panel>`;
   }
 
@@ -413,7 +392,7 @@ export class ComponentApp extends LitElement {
       }
       this.consolePanel?.log.clear();
       // The trace is the component's.
-      this.tracePane?.revert();
+      this.tracePane?.reset();
       this.search = '';
       // The editors start with the example code, or a commented-out template, but the component
       // starts without any, so its imports are mocked in the console.
@@ -421,7 +400,6 @@ export class ComponentApp extends LitElement {
       const importCode = Object.fromEntries(component.customImports.map((pkg) => [pkg, EXAMPLE_IMPORT_CODE[pkg] ?? templates[pkg]]));
       const session: Session = {
         id, name, fileName: typeof file === 'string' ? file : file.name, component, importCode, appliedCode: {}, templates,
-        exportsResources: usesResources(component.interfaces),
         status: 'instantiating', callLines: [], runs: 0, header: [], history: [],
       };
       this.session?.driver?.abi.dispose();
@@ -480,9 +458,7 @@ export class ComponentApp extends LitElement {
 
   private logChanged() {
     this.traceCache = undefined;
-    if (this.traceOpen) {
-      this.tracePane?.requestUpdate();
-    }
+    this.tracePane?.refresh();
   }
 
   // What the console knows of the trace, to mark and edit its entries.
@@ -509,18 +485,6 @@ export class ComponentApp extends LitElement {
       return;
     }
     this.rerun(s, trace);
-  }
-
-  // Shows a line of the trace, e.g. that of a console entry.
-  private async showLine(n: number) {
-    this.traceOpen = true;
-    await this.updateComplete;
-    this.tracePane?.showLine(n);
-  }
-
-  // The run as proxy-component's JSON Lines, as the CLI's --trace writes it.
-  private jsonLines(): string {
-    return this.session?.driver?.abi.session.snapshot() ?? '';
   }
 
   // The run's trace, which a new instance replays, e.g. with other JavaScript.
@@ -601,6 +565,7 @@ export class ComponentApp extends LitElement {
     try {
       // The instance is logged in the console, which renders once the session does.
       await this.updateComplete;
+      await this.tracePane?.updateComplete;
       if (!isCurrent()) {
         return;
       }
@@ -659,15 +624,15 @@ export class ComponentApp extends LitElement {
     }
   }
 
-  // Drag and drop also accepts answers files. Upload is for components.
+  // Drag and drop also accepts recordings and answers. Upload is for components.
   private async loadFile(file: File, allowAnswers = false) {
-    if (allowAnswers && file.name.toLowerCase().endsWith('.txt')) {
-      await this.openAnswers(file);
+    if (allowAnswers && /\.(txt|jsonl|trace)$/i.test(file.name)) {
+      await this.openTrace(file);
       return;
     }
     if (!isWasm(file)) {
       const err = new Error(allowAnswers
-        ? `${file.name} cannot be opened here. Drop a .wasm component or a .txt answers file.`
+        ? `${file.name} cannot be opened here. Drop a .wasm component, a .jsonl trace or a .txt answers file.`
         : `${file.name} is not a .wasm file.`);
       if (this.session) {
         this.consolePanel?.log.logAction(`load ${file.name}`).error(err);
@@ -680,14 +645,12 @@ export class ComponentApp extends LitElement {
     this.load(file, file.name);
   }
 
-  private async openAnswers(file: File) {
+  private async openTrace(file: File) {
     if (!this.session) {
-      this.loadError = { title: 'Load a component first', err: new Error(`${file.name} is an answers file. Load its component, then drop it again.`) };
+      this.loadError = { title: 'Load a component first', err: new Error(`Load a component before opening ${file.name}.`) };
       return;
     }
-    this.traceOpen = true;
-    await this.updateComplete;
-    this.tracePane?.open(await file.text());
+    this.tracePane?.open(await file.text(), file.name);
   }
 
   private onExample = (e: Event) => {

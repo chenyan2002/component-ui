@@ -5,7 +5,7 @@ import {
 
 test.beforeEach(async ({ page }) => {
   await loadExample(page, 'resource.wasm');
-  await expect(page.locator('.resource-pane')).toBeVisible();
+  await expect(page.locator('.resource-pane')).toBeHidden();
   // Resource sections start collapsed.
   for (const section of await page.locator('wa-details.resource').all()) {
     await expect(section).not.toHaveAttribute('open');
@@ -26,6 +26,13 @@ async function construct(page: Page, resourceName: string, value: string) {
 test('owned arguments are moved and returned resources get fresh labels', async ({ page }) => {
   await construct(page, 'x', '5');
   await expectCall(page, 'new exports/x(5)', 'ok', '#x-1');
+  const pane = page.locator('.resource-pane');
+  await expect(pane).toBeVisible();
+  const forms = (await page.locator('.component-pane').boundingBox())!;
+  const table = (await pane.boundingBox())!;
+  expect(table.y).toBeCloseTo(forms.y);
+  expect(table.x).toBeGreaterThanOrEqual(forms.x + forms.width);
+  await expect(pane).toContainText('x-1');
 
   // The picker lists live instances only.
   const add = funcCard(resource(page, 'x'), 'add');

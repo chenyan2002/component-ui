@@ -8,7 +8,8 @@ import { parse } from '@bytecodealliance/jco';
 import { Driver } from '../../src/driver';
 import { formatValue } from '../../src/wave';
 import { AnswerSource } from '../../src/answering';
-import { abi } from '../../src/bindgen';
+import { abi, trace as inspector } from '../../src/bindgen';
+import { timeline } from '../../src/trace-model';
 import { CallLog } from '../../src/call-log';
 import { CallRecord } from '../../src/call-record';
 import { call, drop, ExportsContext } from '../../src/calls';
@@ -359,12 +360,19 @@ test('host streams and futures keep their labels when lowered into the guest', a
   assert.equal(pairs.length, 4);
   for (const pair of pairs) {
     assert.equal(pair.creator, 'host');
+    assert.deepEqual(pair.history.slice(0, 2), ['Pair created by host', 'Reader passed to guest']);
+    assert.ok(pair.history.includes('Host wrote 1 item'));
+    assert.ok(pair.history.includes('Guest read 1 item'));
     assert.deepEqual(pair.writable, { holder: 'host', status: 'dropped' });
     assert.deepEqual(pair.readable, { holder: 'guest', status: 'dropped' });
   }
   const trace = driver.abi.session.finish();
   assert.match(trace, /\(#stream-1, #future-1\)/);
   assert.match(trace, /"end":"#future-2"/);
+  const activity = timeline(inspector.inspect(trace).observations);
+  assert.equal(activity.pending, false);
+  assert.equal(activity.lanes.flatMap(lane => lane.spans).filter(span =>
+    span.kind === 'read' && span.end?.tag === 'WaitableSetWait').length, 4);
   const rows = trace.trim().split('\n').map(line => JSON.parse(line));
   for (const [i, label] of ['#stream-1', '#future-1', '#stream-2', '#future-2'].entries()) {
     const host = rows.filter(row => row.side.Host === label);
@@ -403,8 +411,14 @@ test('blocking and callback delivery preserve host time and async resource borro
   await driver.run('test:p3/api.block(1)', '1010');
   await driver.run('test:p3/api.fetch(1)', '1010');
   await driver.run('test:p3/api.fresh(1)', '1');
-  const rows = driver.abi.session.finish().trim().split('\n').map(line => JSON.parse(line));
+  const recording = driver.abi.session.finish();
+  const rows = recording.trim().split('\n').map(line => JSON.parse(line));
+  const { points } = timeline(inspector.inspect(recording).observations);
   for (const delivery of [rows.find(r => r.Ret?.ret === '1010'), rows.find(r => r.Callback?.event.Subtask?.ret === '1010')]) {
+    const span = points[rows.indexOf(delivery)].spans[0];
+    assert.equal(span.start.tag, 'Call');
+    assert.equal(span.hostTime, BigInt(delivery.returned_at - delivery.called_at));
+    assert.equal(span.delivery, BigInt(delivery.at - delivery.returned_at));
     assert.ok(delivery.returned_at - delivery.called_at > 5_000_000);
     const previous = rows[rows.indexOf(delivery) - 1];
     assert.ok(delivery.at - previous.at - delivery.overhead > 5_000_000);
@@ -436,6 +450,7 @@ test('stream lifts and a top-level future result keep their labels through host 
   assert.ok(readable);
   assert.deepEqual(driver.abi.pairs.rows().find(pair => pair.label === '#stream-2'), {
     label: '#stream-2', type: 'stream<u8>', creator: 'guest', ended: false,
+    history: ['Pair created by guest', 'Reader passed to host', 'Guest write blocked'],
     writable: { holder: 'guest', status: 'blocked' },
     readable: { holder: 'host', status: 'idle' },
   });
@@ -444,6 +459,10 @@ test('stream lifts and a top-level future result keep their labels through host 
   await driver.ctx.exports._util.whenIdle();
   assert.deepEqual(driver.abi.session.pairBindings(), []);
   await driver.run('test:p3s/api.resolve(4)', '40');
+  const history = driver.abi.pairs.rows().find(pair => pair.label === '#stream-2')!.history;
+  assert.deepEqual(history.slice(3), [
+    'Host read 4 items', 'Host dropped reader', 'Guest wrote 4 items (reader closed)', 'Guest dropped writer',
+  ]);
   const rows = driver.abi.session.finish().trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(rows.find(row => row.Call)?.Call.args, ['#stream-1']);
   assert.deepEqual(rows.filter(row => row.Write).map(row => row.Write.end), ['#stream-1', '#stream-2']);

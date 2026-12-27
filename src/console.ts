@@ -165,8 +165,6 @@ export class ConsolePanel extends LitElement {
     this.requestUpdate();
     this.dispatchEvent(new Event('log-change', { bubbles: true }));
   });
-  // Whether the trace pane is open; the app owns it, and toggles it on the `toggle-trace` event.
-  @property({ type: Boolean }) accessor traceOpen = false;
   @property({ attribute: false }) accessor trace: ConsoleTrace | undefined = undefined;
   // The entry whose trace menu is open.
   @state() accessor menuFor: CallEntry | ImportEntry | undefined = undefined;
@@ -200,6 +198,7 @@ export class ConsolePanel extends LitElement {
     document.addEventListener('keydown', this.closeMenu);
     if (this.hasUpdated) {
       this.resizes.observe(this.content);
+      this.resizes.observe(this.list);
     }
   }
 
@@ -261,6 +260,8 @@ export class ConsolePanel extends LitElement {
 
   protected firstUpdated() {
     this.resizes.observe(this.content);
+    // The first recorded event opens Activity and shortens the visible log.
+    this.resizes.observe(this.list);
   }
 
   protected updated() {
@@ -276,8 +277,9 @@ export class ConsolePanel extends LitElement {
     const prompt = this.querySelector<HTMLElement>('.import-prompt:not([data-focused])');
     if (prompt) {
       prompt.dataset.focused = '';
-      // The console scrolls itself; focusing mustn't scroll the prompt to the middle.
-      prompt.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true });
+      // Let the console tab become visible before focusing the new input.
+      this.dispatchEvent(new Event('import-prompt'));
+      queueMicrotask(() => prompt.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true }));
     }
   }
 
@@ -299,19 +301,6 @@ export class ConsolePanel extends LitElement {
 
   protected render() {
     return html`
-      <div class="panel-header">
-        <span class="panel-title"><wa-icon name="terminal"></wa-icon> Console</span>
-        <span class="panel-actions">
-          <wa-button size="s" appearance=${this.traceOpen ? 'filled' : 'plain'} class="trace-toggle"
-            title=${this.traceOpen ? 'Hide the trace' : 'Show the trace: the run as an answers file, to edit and run again'}
-            @click=${() => this.dispatchEvent(new CustomEvent('toggle-trace', { bubbles: true }))}>
-            <wa-icon name="file-lines" label="Trace"></wa-icon>
-          </wa-button>
-          <wa-button size="s" appearance="plain" title="Console settings" @click=${() => (this.settingsOpen = true)}>
-            <wa-icon name="gear" label="Console settings"></wa-icon>
-          </wa-button>
-        </span>
-      </div>
       ${this.renderSettings()}
       <div class="console" @scroll=${() => this.onScroll()}>
         <div class="console-log">
@@ -340,7 +329,7 @@ export class ConsolePanel extends LitElement {
 
       ${entry.note === undefined ? nothing : html`<div class="log-note">${entry.note}</div>`}
       ${entry.detail === undefined ? nothing : html`<div class="log-output"><pre>${entry.detail}</pre></div>`}
-      ${entry.prompt ? this.renderPrompt(entry.prompt) : nothing}
+      ${entry.prompt && !entry.answered ? this.renderPrompt(entry.prompt) : nothing}
     </div>`;
   }
 

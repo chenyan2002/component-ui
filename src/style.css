@@ -68,6 +68,12 @@ pre {
 .toolbar select {
   width: 13rem;
 }
+@media (max-width: 64rem) {
+  .app-header { padding-inline: var(--wa-space-s); }
+  .toolbar { gap: var(--wa-space-xs); }
+  .toolbar select { width: 10rem; }
+  .brand:has(#componentName) .brand-title { display: none; }
+}
 
 /* Welcome / empty state */
 .welcome {
@@ -105,24 +111,47 @@ pre {
 .workspace {
   flex: 1;
   min-height: 0;
-  --min: 10rem;
-  --max: calc(100% - 8rem);
+  grid-auto-columns: minmax(0, 1fr);
+  --min: min(35%, 12rem);
+  --max: calc(100% - min(50%, 16rem));
 }
-.workspace-top {
+.workspace-top,
+.console-split {
   height: 100%;
   min-height: 0;
+  min-width: 0;
 }
-.top-split {
-  height: 100%;
-  --min: 24rem;
-  --max: calc(100% - 18rem);
+.workspace-top {
+  grid-auto-rows: minmax(0, 1fr);
+  --min: min(45%, 24rem);
+  --max: calc(100% - min(40%, 20rem));
 }
-/* The resource pane is collapsed until there are resources to show. */
-.top-split.no-resources {
+.workspace-top[disabled] {
   --max: 100%;
+  --divider-width: 0px;
 }
-.top-split.no-resources::part(divider) {
+.workspace-top[disabled]::part(divider) {
   display: none;
+}
+.console-split {
+  grid-auto-columns: minmax(0, 1fr);
+  --min: min(40%, 8rem);
+  --max: calc(100% - min(40%, 5.5rem));
+}
+.console-split::part(divider) { background: transparent; }
+.console-split[disabled] {
+  display: flex;
+  flex-direction: column;
+}
+.console-split[disabled]::part(divider) { display: none; }
+.activity-toggle { margin-inline-end: var(--wa-space-s); }
+#console-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  flex: 1;
 }
 .pane {
   height: 100%;
@@ -179,11 +208,13 @@ pre {
 }
 .exports-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--wa-space-s);
 }
 .exports-toolbar wa-input {
-  flex: 1;
+  flex: 1 1 8rem;
+  min-width: 0;
 }
 /* While searching, the sections without a function to show. */
 .exports.searching :is(wa-details, .func-grid):not(:has(func-card:not([hidden]))) {
@@ -428,10 +459,6 @@ wa-radio-group.result wa-radio[value='err']:state(checked) {
 }
 
 /* Resource table and console */
-.console-pane {
-  overflow: hidden;
-  background: var(--wa-color-surface-raised);
-}
 .resource-pane {
   overflow: hidden;
   background: var(--wa-color-surface-raised);
@@ -444,20 +471,10 @@ trace-pane {
   height: 100%;
   min-height: 0;
 }
-/* The trace beside the console, collapsed until it is opened. */
-.console-split {
-  height: 100%;
-  --min: 20rem;
-  --max: calc(100% - 16rem);
-}
-.console-split.no-trace {
-  --max: 100%;
-}
-.console-split.no-trace::part(divider) {
-  display: none;
-}
+console-panel { flex: 1; overflow: hidden; }
 trace-pane {
-  border-left: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  background: var(--wa-color-surface-raised);
+  border-top: var(--wa-border-width-s) solid var(--wa-color-surface-border);
 }
 /* The text over bands that mark its lines, beside a gutter numbering them, all at one line height. */
 .trace-editor {
@@ -571,6 +588,7 @@ trace-pane {
   border-bottom: var(--wa-border-width-s) solid var(--wa-color-surface-border);
   border-left: 3px solid transparent;
 }
+.console-split .log-entry:last-child { border-bottom: none; }
 .log-entry.ok {
   border-left-color: var(--wa-color-success-border-loud);
 }
@@ -804,9 +822,16 @@ trace-pane {
 .log-import .log-call code {
   flex: 0 1 auto;
 }
+.log-import .log-call {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.log-import .log-call > code {
+  max-width: calc(100% - 2rem);
+}
 .log-import-output {
   min-inline-size: 0;
-  max-width: 50%;
+  max-width: 100%;
   overflow-wrap: anywhere;
   color: var(--wa-color-text-quiet);
 }
@@ -829,6 +854,13 @@ trace-pane {
   background: var(--wa-color-surface-default);
   border: var(--wa-border-width-s) solid var(--wa-color-warning-border-normal);
   border-radius: var(--wa-border-radius-m);
+}
+.import-prompt:has(> .field.short) {
+  flex-flow: row wrap;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding-block: var(--wa-space-xs);
 }
 .log-output {
   display: flex;
@@ -888,19 +920,43 @@ trace-pane {
 .resource-row {
   animation: row-highlight 1.5s ease-out;
 }
-.resource-table .dead > td:not(.row-actions) {
+.resource-table .dead > td:not(.row-actions, .pair-history) {
   opacity: 0.6;
 }
 .pair-table td:first-child {
-  width: 44%;
+  width: 34%;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.pair-table .pair-flow {
+.pair-table td.pair-history {
+  width: 30%;
+  min-width: 8rem;
+  scroll-margin-top: 2rem;
+  white-space: normal;
+  font-size: var(--wa-font-size-xs);
+  line-height: 1.5;
+}
+.pair-history ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pair-history li {
+  margin: 0;
+}
+.pair-history li:not(:last-child), .dead .pair-history li {
   color: var(--wa-color-text-quiet);
-  vertical-align: middle;
-  text-align: center;
-  font-size: var(--wa-font-size-l);
+}
+.pair-history button {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--wa-color-brand-on-quiet);
+  cursor: pointer;
+}
+.pair-history button:hover {
+  text-decoration: underline;
 }
 @keyframes row-highlight {
   from {
