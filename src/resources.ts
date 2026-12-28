@@ -90,11 +90,11 @@ export class ResourceRegistry extends EventTarget {
   private lastIdentity = 0;
   // Instances in creation order.
   private instances: Instance[] = [];
-  // By label; a label an answers file gives again, once its instance is gone, is the newest's.
+  // By label; a label a recording gives again, once its instance is gone, is the newest's.
   private readonly byId = new Map<string, Instance>();
   private readonly byObj = new Map<object, Instance>();
   private readonly byIdentity = new Map<number, Instance>();
-  // The labels answers files give new host objects, e.g. `#y-3` for a new mock, or the label a
+  // The labels recordings give new host objects, e.g. `#y-3` for a new mock, or the label a
   // replay gives the shim's stream, which Γ binds as they cross.
   private readonly names = new WeakMap<object, string>();
   // The labels instances have had, which `fresh` doesn't give again. Γ counts past those it binds,
@@ -132,7 +132,7 @@ export class ResourceRegistry extends EventTarget {
   }
 
   // Applies Γ's rule to a handle on `obj` that `sender` sends, own or a borrow, and returns its
-  // instance, made with `origin` if it is new. With `expected`, the label an answers file has
+  // instance, made with `origin` if it is new. With `expected`, the label a recording has
   // for it, this is Check: Bind takes that label, and Move requires it. Otherwise Bind and Lend
   // take the label the object was named, which must be free; or keep the instance's label while
   // Γ hasn't bound it, e.g. a host object that comes back to the guest; or take a fresh one.
@@ -189,7 +189,7 @@ export class ResourceRegistry extends EventTarget {
   }
 
   // An export returned `owned` to the UI, or threw them in an `err`: the guest's resources are
-  // new instances, and host objects are the UI's now. With `labels`, those an answers file has
+  // new instances, and host objects are the UI's now. With `labels`, those a recording has
   // for them, in order, Γ checks them (see `relate`).
   public returned(owned: Array<[WIT.ResourceClass, object]>, origin: string, labels?: string[]) {
     owned.forEach(([resource, obj], i) => {
@@ -379,7 +379,7 @@ export class ResourceRegistry extends EventTarget {
     }
   }
 
-  // Names a new host object with the label an answers file gave it, e.g. a mock's, which Γ
+  // Names a new host object with the label a recording gave it, e.g. a mock's, which Γ
   // binds once it crosses.
   public name(obj: object, label: string) {
     this.names.set(obj, label);

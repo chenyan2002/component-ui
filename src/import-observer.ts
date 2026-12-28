@@ -11,25 +11,6 @@ import { formatHandle, formatResult, formatThrown } from './wave';
 // The log records the call with their answer, so that a replay can answer it.
 export type HostCode = 'javascript' | 'wasi';
 
-// What a replay says of a call the host's own code answers: that the run differs there, or the
-// answer recorded of it, `by`. With `returns`, the guest gets the recorded value in place of the
-// shim's: it returns it, or throws, e.g. the `err` of a `result`. Without, the guest gets the
-// code's, e.g. a stream, as a value with handles needs the code's own objects, or as the user's
-// JavaScript runs again; the new objects among them take the recorded `labels`, in order.
-export type Replayed = 'stop' | { by: Answer; returns?: () => any; labels?: string[] };
-
-// Who answered a call of the host's own code: the code, or for the shim's in a replay, the
-// recorded answer it gave the guest. The user's JavaScript answers even in a replay, which gives
-// its objects their labels; the answer's comments stay.
-function answeredBy(code: HostCode, replayed: Replayed | undefined): Answer {
-  if (replayed === undefined || replayed === 'stop') {
-    return { source: code, host: code };
-  }
-  return code === 'javascript'
-    ? { source: code, comments: replayed.by.comments, durationNs: replayed.by.durationNs, host: code }
-    : { ...replayed.by, host: code };
-}
-
 // Hooks are installed on a host object once; they report to the component instance that
 // last received it, in case the host shares an object between instances.
 const observers = new WeakMap<object, ImportObserver>();
@@ -96,7 +77,7 @@ export class ImportObserver {
   private direct = 0;
   // The log entry is created synchronously inside the observed import,
   // whether it prompts, runs JS or returns a promise.
-  currentSubtask?: string;
+  currentSubtask?: { label: string; answer?: string };
   // Set while the host's own code runs for component-ui, e.g. reading the HTTP response a
   // handler set to show it, which isn't a call at all.
   private internal = 0;
@@ -105,14 +86,6 @@ export class ImportObserver {
   // Logs what the guest does with host instances that no import call shows: dropping its
   // handles on them, which the component model does without calling an import.
   public log?: (record: CallRecord) => ImportLog;
-  // Replays the calls of the host's own code from what a run recorded of them. `type` is what the
-  // call returns, if not the function's result, e.g. a constructor's.
-  public replay?: (record: CallRecord, func: WIT.FuncClass, code: HostCode, type?: WIT.Type) => Replayed | undefined;
-  // Checks the guest's drop of a host object against what a run recorded of it: the line
-  // recorded of it, if any. Throws where the run differs, which traps the guest: it can't wait in
-  // a drop.
-  public dropped?: (record: CallRecord) => Answer | undefined;
-
   private readonly registry: ResourceRegistry;
 
   constructor(private readonly abi: AbiStore, interfaces: WIT.InterfaceClass[]) {
@@ -262,14 +235,7 @@ export class ImportObserver {
     const record = describeDrop(instance, 'import');
     if (this.abi.active && !this.direct) this.abi.session.guestDrop(record.self!);
     const line = this.log?.(record);
-    let by: Answer | undefined;
-    try {
-      by = this.dropped?.(record);
-    } catch (err) {
-      line?.error(err);
-      throw err;
-    }
-    line?.answered(false, by);
+    line?.answered(false);
     line?.result('');
   }
 
@@ -283,13 +249,14 @@ export class ImportObserver {
     // can return from the lowering, including calls with a pending reply.
     let record: CallRecord;
     let id: string | undefined;
+    let answer: string | undefined;
     let calledAt: bigint;
     session.beginWork();
     try {
       record = describeCall(registry, 'import', callee, func, key, args);
       const owned = func._args.flatMap(([_, type], i) => ownedHandles(type, args[i]));
       if (owned.length) registry.moved(owned, `moved into ${record.label}`);
-      if (abi.active) [id] = session.call(record.callee, record.args);
+      if (abi.active) [id, answer] = session.call(record.callee, record.args);
     } finally {
       calledAt = session.endWork();
     }
@@ -320,7 +287,7 @@ export class ImportObserver {
     };
     let result;
     const previous = this.currentSubtask;
-    this.currentSubtask = id && '#' + id;
+    this.currentSubtask = id ? { label: '#' + id, answer } : undefined;
     try {
       result = invoke();
     } catch (err) {
@@ -333,7 +300,7 @@ export class ImportObserver {
   }
 
   // Runs an import call that the host's own code answers, the user's JavaScript or the shim's,
-  // logging it with its result as answered by that code, so that answers files record it. A
+  // logging it with its result as answered by that code, for the live console. A
   // function without a result answers nothing; its call is logged, as one that needed no answer.
   public record(callee: Callee, func: WIT.FuncClass, key: string, args: any[], code: HostCode, invoke: () => any): any {
     if (this.internal > 0 || !this.log) {
@@ -341,22 +308,7 @@ export class ImportObserver {
     }
     const record = describeCall(this.registry, 'import', callee, func, key, args);
     const line = this.log(record);
-    const replayed = this.replay?.(record, func, code);
-    if (replayed === 'stop') {
-      // Where the run differs from the replay, the guest waits, as for an answer.
-      return new Promise(() => {});
-    }
-    const by = answeredBy(code, replayed);
-    // Before the host wrapper relates the handles it returns: the labels they are to get.
-    const name = (type: WIT.Type | undefined, value: any) => {
-      if (replayed?.labels && type) {
-        ownedHandles(type, value).forEach(([_, obj], i) => {
-          if (replayed.labels![i] !== undefined) {
-            this.registry.name(obj, replayed.labels![i]);
-          }
-        });
-      }
-    };
+    const by: Answer = { source: code };
     // The result after the host wrapper relates the handles it returns, so that they show by label.
     const returned = (value: any) => {
       if (!func.ret) {
@@ -364,14 +316,12 @@ export class ImportObserver {
         line.result('');
         return;
       }
-      name(returnedType(func), value);
       line.answered(false, by);
       queueMicrotask(() => line.result(formatResult(this.registry, func, value)));
     };
     const threw = (err: unknown) => {
       const payload = thrownType(func) === undefined ? undefined : thrownPayload(err);
       if (payload) {
-        name(thrownType(func), payload.value);
         line.answered(false, by);
         queueMicrotask(() => line.result(formatThrown(this.registry, func, payload.value)));
       } else {
@@ -379,7 +329,6 @@ export class ImportObserver {
         line.error(err);
       }
     };
-    const returns = replayed?.returns;
     let result: any;
     try {
       result = invoke();
@@ -390,25 +339,8 @@ export class ImportObserver {
           : new FutureResult(result);
       }
     } catch (err) {
-      if (!returns) {
-        threw(err);
-        throw err;
-      }
-    }
-    if (returns) {
-      // The shim ran, for its state; the guest gets the recorded answer.
-      const give = () => {
-        let value: any;
-        try {
-          value = returns();
-        } catch (err) {
-          threw(err);
-          throw err;
-        }
-        returned(value);
-        return value;
-      };
-      return isThenable(result) ? result.then(give, give) : give();
+      threw(err);
+      throw err;
     }
     if (isThenable(result)) {
       result.then(returned, threw);
@@ -419,8 +351,7 @@ export class ImportObserver {
   }
 
   // Runs a constructor of the host's own code, logging the call with its result as answered by
-  // that code, so that a replay without it constructs a mock under the same label. A replay with
-  // it gives the new object the recorded label.
+  // that code. Replay constructs a mock under the same label.
   private construct(callee: Callee, func: WIT.FuncClass, args: any[], resource: WIT.ResourceClass, invoke: () => object): object {
     if (this.internal > 0 || !this.log) {
       return invoke();
@@ -428,14 +359,7 @@ export class ImportObserver {
     const record = describeCall(this.registry, 'import', callee, func, 'constructor', args);
     const line = this.log(record);
     const code = this.code.get(resource) ?? 'javascript';
-    const replayed = this.replay?.(record, func, code, WIT.ownedOf(resource));
-    if (replayed === 'stop') {
-      // The guest can't wait in a constructor.
-      const err = new WebAssembly.RuntimeError(`The run differs from the replay at ${record.label}`);
-      line.error(err);
-      throw err;
-    }
-    const by = answeredBy(code, replayed);
+    const by: Answer = { source: code };
     let obj: object;
     try {
       obj = invoke();
@@ -443,10 +367,6 @@ export class ImportObserver {
       line.answered(true, by);
       line.error(err);
       throw err;
-    }
-    const label = replayed?.labels?.[0];
-    if (label !== undefined) {
-      this.registry.name(obj, label);
     }
     line.answered(false, by);
     // Once the host wrapper has registered the instance, so that it shows by label.

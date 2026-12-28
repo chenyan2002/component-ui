@@ -16,13 +16,15 @@ export interface TraceCheck {
   trace: string;
   pairs: boolean;
   guide: boolean;
+  prefix?: boolean;
 }
 
-export class AbiStore {
+export class AbiStore extends EventTarget {
   static async create(sites: HookSite[], imports: InterfaceClass[], check?: TraceCheck) {
     const ids = check?.pairs === false ? undefined : new PairIds();
     const { abi: { Session } } = await bindgenForGuest(ids?.lookup);
-    const session = check ? Session.replay(sites, !!ids, check.trace) : Session.recordRun(sites, true);
+    const session = !check ? Session.recordRun(sites, true)
+      : check.prefix ? Session.replayPrefix(sites, !!ids, check.trace) : Session.replay(sites, !!ids, check.trace);
     return new AbiStore(session, new ResourceRegistry(imports, session), ids, check?.guide ?? false);
   }
 
@@ -30,9 +32,7 @@ export class AbiStore {
   readonly sets: WaitableSets;
   readonly mocks = new MockEnds(this);
   private readonly copies = new HostCopies(this);
-  // A live viewer can schedule a snapshot after this turn. Unset in the
-  // CLI and while inspecting a separate recording.
-  onTrace?: () => void;
+  private notify() { this.dispatchEvent(new Event('trace')); }
   readonly hooks;
   readonly modules;
   private instantiating = true;
@@ -43,13 +43,14 @@ export class AbiStore {
   private constructor(
     readonly session: Session, readonly registry: ResourceRegistry, private readonly ids: PairIds | undefined, guide: boolean,
   ) {
+    super();
     this.pairs = new StreamPairs(session);
     this.sets = new WaitableSets(session, guide);
     this.modules = provider(session, ids, this.sets, this.copies);
     this.hooks = {
-      before: (...args: Parameters<Session['before']>) => { session.before(...args); this.onTrace?.(); },
-      after: (...args: Parameters<Session['after']>) => { session.after(...args); this.onTrace?.(); },
-      event: (...args: Parameters<Session['event']>) => { session.event(...args); this.onTrace?.(); },
+      before: (...args: Parameters<Session['before']>) => { session.before(...args); this.notify(); },
+      after: (...args: Parameters<Session['after']>) => { session.after(...args); this.notify(); },
+      event: (...args: Parameters<Session['event']>) => { session.event(...args); this.notify(); },
     };
     if (ids) registry.mockEnds = this.mocks;
     registry.asyncHandleId = (type, value) => this.asyncHandleId(type, value);
@@ -65,7 +66,7 @@ export class AbiStore {
     if (!this.ids || typeof value !== 'object') throw new Error(`Cannot label ${type.name}`);
     let label = this.ids.labels.get(value) ?? forwardedReader(value)?.label;
     if (!label) {
-      label = this.session.hostLabel(type.kind === 'stream', undefined);
+      label = this.session.hostLabel(type.kind === 'stream', this.mocks.recordedLabels?.get(value));
       if (type.kind !== 'error-context') this.mocks.register(label, type, value);
     }
     this.ids.labels.set(value, label);
@@ -76,7 +77,7 @@ export class AbiStore {
   dispose() {
     if (this.stopped) return;
     this.stopped = true;
-    this.onTrace = undefined;
+    this.notify();
     this.mocks.dispose();
     this.pairs.dispose();
     this.sets.dispose();
@@ -128,7 +129,7 @@ export class AbiStore {
       return fn(now);
     } finally {
       this.session.endWork();
-      this.onTrace?.();
+      this.notify();
     }
   }
 

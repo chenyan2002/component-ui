@@ -124,7 +124,7 @@ function resolveCall(ctx: ExportsContext, target: CallTarget, name: string, func
   }
 }
 
-// Calls `name`, jco's name for `func`, with `args`. With `expected`, the result an answers file
+// Calls `name`, jco's name for `func`, with `args`. With `expected`, the result a recording
 // has for the call, checks the call's against it, in full: its value, and its labels, which Γ
 // checks as it relates them. Returns why it differs, if it does.
 export function call(
@@ -139,7 +139,7 @@ async function run(
   const { registry } = ctx;
   const funcArgs = target.type === 'method' ? args.slice(1) : args;
   // Mocks the user picked for arguments are theirs until the call takes them; registered
-  // first, so that the call shows them by label: the one an answers file gave, or a fresh one.
+  // first, so that the call shows them by label: the one a recording gave, or a fresh one.
   const handles = argHandles(func, funcArgs);
   if (target.type === 'method') {
     handles.unshift([target.resource, args[0], true]);
@@ -257,7 +257,7 @@ function wholeValue(target: CallTarget, func: WIT.FuncClass, result: any): any {
   return target.type !== 'constructor' && thrownType(func) !== undefined ? { tag: 'ok', val: result } : result;
 }
 
-// Checks a call's result against `expected`, the one an answers file has, if it has one.
+// Checks a call's result against `expected`, the one a recording has, if it has one.
 class ResultCheck {
   constructor(private readonly registry: ResourceRegistry, private readonly type: WIT.Type | undefined, private readonly expected?: string) {}
 

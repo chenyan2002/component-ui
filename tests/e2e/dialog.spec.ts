@@ -1,7 +1,8 @@
+import { observations } from '../recording';
 import { expect, Page, test } from '@playwright/test';
 import {
   answerImport, applyImports, arg, call, callEntry, choices, choose, chosen, expectCall, funcCard, importPrompt, loadExample,
-  picker, row, rows, saveTrace, setDefaults,
+  picker, row, rows, download, setDefaults,
 } from './helpers';
 
 // Loads the resource example with `stub` as the implementation of its `imports` interface,
@@ -157,7 +158,7 @@ test('mock host resources stand in for the arguments a host would create', async
   await expect(row(page, 'outgoing-response-1').locator('.instance-type')).toHaveText('outgoing-response · host');
 });
 
-test('Save writes the console as an answers file the CLI replays, with the happy path\'s answers marked', async ({ page }) => {
+test('Export captures defaults and a pending import in a resumable recording', async ({ page }) => {
   await loadResource(page);
   await call(funcCard(page, 'test-imports'));
   // An s32 has no happy path, so it needs an answer.
@@ -169,19 +170,12 @@ test('Save writes the console as an answers file the CLI replays, with the happy
   await expect(add.locator('.log-default')).toHaveText('// default');
   // The guest waits on the next import, which the file has as an answer still to give.
   await expect(importPrompt(page)).toBeVisible();
-  const [name, text] = await saveTrace(page);
-  expect(name).toBe('resource.answers.txt');
-  expect(text.split('\n').slice(2)).toEqual([
-    '> exports.test-imports()',
-    'new imports/y(10) = #y-1',
-    'imports/y.get-a(#borrow-y-1) = 10',
-    'imports/y.set-a(#borrow-y-1, 20)',
-    'imports/y.get-a(#borrow-y-1) = 20',
-    'imports/y.add(#y-1, 10) = #y-2  // default',
-    'imports/y.get-a(#borrow-y-2) = ?  // expects s32',
-    '',
-  ]);
-  expect(text).toMatch(/^\/\/! saved from component-ui's console; replay with: component-ui call resource\.wasm --answers resource\.answers\.txt$/m);
+  const [name, text] = await download(page, 'trace-export');
+  expect(name).toBe('resource.jsonl');
+  const events = observations(text);
+  expect(events.filter(event => event.Ret).map(event => event.Ret.ret)).toEqual(['#y-1', '10', null, '20', '#y-2']);
+  expect(events.at(-1).Call.args).toEqual(['#borrow-y-2']);
+  await page.locator('#tab-JSONL').click();
   // The trace pane's Clear empties the console and starts a new instance, so the guest no longer
   // waits, and the next run starts over, as a saved one does.
   await page.locator('trace-pane wa-button.trace-clear').click();
@@ -191,6 +185,8 @@ test('Save writes the console as an answers file the CLI replays, with the happy
   await expect(row(page, 'y-2')).toHaveCount(0);
   await call(funcCard(page, 'test-imports'));
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
-  const [, again] = await saveTrace(page);
-  expect(again.split('\n').slice(2, 5)).toEqual(['> exports.test-imports()', 'new imports/y(10) = #y-1', 'imports/y.get-a(#borrow-y-1) = 10']);
+  const [, again] = await download(page, 'trace-export');
+  const next = observations(again);
+  expect(next.at(-1).answer).toBe('?');
+  expect(next.slice(0, -1)).toEqual(events.slice(0, next.length - 1));
 });

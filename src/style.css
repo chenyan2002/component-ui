@@ -477,79 +477,17 @@ trace-pane {
   background: var(--wa-color-surface-raised);
   border-top: var(--wa-border-width-s) solid var(--wa-color-surface-border);
 }
-/* The text over bands that mark its lines, beside a gutter numbering them, all at one line height. */
-.trace-editor {
-  --trace-line: 1.25rem;
-  --trace-pad: var(--wa-space-xs);
+.json-editor {
   flex: 1;
-  min-height: 0;
-  display: flex;
-  font-family: var(--wa-font-family-code);
-  font-size: var(--wa-font-size-s);
-  line-height: var(--trace-line);
-}
-.trace-gutter {
-  overflow: hidden;
-  flex-shrink: 0;
-  min-width: 3ch;
-  padding: var(--trace-pad) var(--wa-space-xs);
-  text-align: right;
-  color: var(--wa-color-text-quiet);
-  border-right: var(--wa-border-width-s) solid var(--wa-color-surface-border);
-  user-select: none;
-}
-.trace-rows > div,
-.trace-bands > div {
-  height: var(--trace-line);
-}
-.trace-body {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-}
-.trace-bands {
-  position: absolute;
-  top: var(--trace-pad);
-  left: 0;
-  right: 0;
-  pointer-events: none;
-}
-.trace-text {
-  position: relative;
-  width: 100%;
-  height: 100%;
   resize: none;
-  border: none;
-  outline: none;
-  padding: var(--trace-pad) var(--wa-space-m);
-  background: transparent;
+  min-height: 0;
+  padding: var(--wa-space-s) var(--wa-space-m);
+  font: var(--wa-font-size-s)/1.6 var(--wa-font-family-code);
   color: inherit;
-  font: inherit;
-  line-height: var(--trace-line);
-  white-space: pre;
+  background: var(--paper);
+  border: none;
 }
-/* The lines the run hasn't got to, the hole it waits at, and the line that doesn't parse. */
-.trace-bands > .ahead {
-  background: var(--wa-color-neutral-fill-quiet);
-}
-.trace-rows > .ahead {
-  opacity: 0.5;
-}
-.trace-bands > .hole {
-  background: var(--wa-color-warning-fill-quiet);
-}
-.trace-rows > .hole {
-  color: var(--wa-color-warning-on-quiet);
-  font-weight: var(--wa-font-weight-semibold);
-}
-.trace-bands > .error {
-  background: var(--wa-color-danger-fill-quiet);
-}
-.trace-rows > .error {
-  color: var(--wa-color-danger-on-quiet);
-  font-weight: var(--wa-font-weight-semibold);
-}
+.json-editor:focus { outline: 1px solid var(--guest); outline-offset: -1px; }
 .trace-edited {
   font-size: var(--wa-font-size-xs);
 }

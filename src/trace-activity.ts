@@ -3,6 +3,8 @@ import { customElement, property, query, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import type { AbiStore } from './abi-instrument';
 import { trace } from './bindgen';
+import type { CallLog } from './call-log';
+import { withHoles } from './trace-edit';
 import { errorText } from './log';
 import { duration, spanTime, timeline, type Lane, type Point, type Span } from './trace-model';
 import './trace-activity.css';
@@ -52,7 +54,7 @@ export class TraceActivity extends LitElement {
   private subscribe(store?: AbiStore) {
     if (store === this.observing) return;
     if (this.observing) {
-      this.observing.onTrace = undefined;
+      this.observing.removeEventListener('trace', this.refresh);
       this.observing.pairs.removeEventListener('change', this.refresh);
       this.observing.sets.removeEventListener('change', this.refresh);
     }
@@ -60,7 +62,7 @@ export class TraceActivity extends LitElement {
     this.frame = 0;
     this.observing = store;
     if (store) {
-      store.onTrace = this.refresh;
+      store.addEventListener('trace', this.refresh);
       store.pairs.addEventListener('change', this.refresh);
       store.sets.addEventListener('change', this.refresh);
     }
@@ -262,9 +264,9 @@ export class TraceActivity extends LitElement {
 
   // The JSONL tab shares the graph's source lines and selection. Its
   // template is only requested while that tab is visible.
-  public renderLines() {
+  public renderLines(log?: CallLog) {
     if (!this.text) return html`<div class="console-empty">No observations yet.</div>`;
-    const lines = this.text.replace(/\n$/, '').split(/\r?\n/);
+    const lines = withHoles(this.text, log).replace(/\n$/, '').split(/\r?\n/);
     const points = new Map(this.model.points.map(point => [point.sourceLine, point]));
     return html`${this.diagnostic()}${lines.map((raw, i) => {
       const point = points.get(i + 1);

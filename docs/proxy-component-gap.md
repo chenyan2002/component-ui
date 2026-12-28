@@ -1,4 +1,6 @@
-# Gap between component-ui and proxy-component
+# Historical gap between component-ui and proxy-component
+
+This comparison describes the previous answers file format. See [P3 in Component UI](p3.md) for current JSONL replay.
 
 [proxy-component](https://github.com/chenyan2002/proxy-component) instruments a component to
 record, replay, fuzz or mock its imports. Its dialog mode does what component-ui does in the

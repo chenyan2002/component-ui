@@ -11,6 +11,7 @@ import { formatValue } from '../../src/wave';
 import { AnswerSource } from '../../src/answering';
 import { abi, trace as inspector } from '../../src/bindgen';
 import { timeline } from '../../src/trace-model';
+import { replayTrace } from '../../src/trace-replay';
 import { CallLog } from '../../src/call-log';
 import { CallRecord } from '../../src/call-record';
 import { call, drop, ExportsContext } from '../../src/calls';
@@ -263,7 +264,9 @@ test('a mock write can block before a guest read, complete partially or lose its
     assert.equal(driver.abi.sets.size, 0);
     assert.deepEqual(session.pairBindings(), []);
   }
-  const trace = session.finish().trim().split('\n').map(line => JSON.parse(line));
+  const recording = session.finish();
+  await replayTrace(nodePlatform, driver.component, recording);
+  const trace = recording.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(trace.filter(row => row.side.Host?.startsWith('#stream') && row.HostDone)
     .map(row => row.HostDone), [
       { count: 1, items: null, result: 'Completed' }, { count: 0, items: null, result: 'Dropped' },
@@ -318,7 +321,9 @@ test('mock streams queue host operations and drain a returned reader', { timeout
   assert.deepEqual(chunks, [1, 2, 3, 4]);
   await reader.drop();
   await driver.ctx.exports._util.whenIdle();
-  const trace = session.finish().trim().split('\n').map(line => JSON.parse(line));
+  const recording = session.finish();
+  await replayTrace(nodePlatform, driver.component, recording);
+  const trace = recording.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(trace.filter(row => row.side.Host === '#stream-1').map(row =>
     row.HostWrite?.items ?? row.HostDone?.count ?? 'drop'), ['[1, 2]', 2, '[3, 4]', 2, 'drop']);
   assert.deepEqual(session.pairBindings(), []);
@@ -341,7 +346,9 @@ test('passing a lifted stream back transfers the same pair without host copies',
   assert.ok(pairs.rows()[0].history.includes('Reader passed to guest'));
   assert.deepEqual(mocks.choices(WIT.Stream(WIT.U8)), []);
   assert.deepEqual(session.pairBindings(), []);
-  assert.doesNotMatch(session.finish(), /Host(Read|Write|Done)/);
+  const recording = session.finish();
+  assert.doesNotMatch(recording, /Host(Read|Write|Done)/);
+  await replayTrace(nodePlatform, driver.component, recording);
 });
 
 test('the host can read a stream while the import receiving it still awaits an answer', { timeout: 5000 }, async t => {
@@ -360,6 +367,7 @@ test('the host can read a stream while the import receiving it still awaits an a
   assert.ok(entry.prompt.answer({ kind: 'text', text: '10' }));
   assert.equal(await run, undefined);
   assert.deepEqual(driver.abi.session.pairBindings(), []);
+  await replayTrace(nodePlatform, driver.component, driver.abi.session.finish());
 });
 
 test('disposing the store rejects queued mock operations', async () => {
@@ -417,6 +425,7 @@ test('host streams and futures keep their labels when lowered into the guest', a
   }
   const trace = driver.abi.session.finish();
   assert.match(trace, /\(#stream-1, #future-1\)/);
+  await replayTrace(nodePlatform, driver.component, trace);
   assert.match(trace, /"end":"#future-2"/);
   const activity = timeline(inspector.inspect(trace).observations);
   assert.equal(activity.pending, false);
@@ -461,6 +470,7 @@ test('blocking and callback delivery preserve host time and async resource borro
   await driver.run('test:p3/api.fetch(1)', '1010');
   await driver.run('test:p3/api.fresh(1)', '1');
   const recording = driver.abi.session.finish();
+  await replayTrace(nodePlatform, driver.component, recording);
   const rows = recording.trim().split('\n').map(line => JSON.parse(line));
   const { points } = timeline(inspector.inspect(recording).observations);
   for (const delivery of [rows.find(r => r.Ret?.ret === '1010'), rows.find(r => r.Callback?.event.Subtask?.ret === '1010')]) {
@@ -513,7 +523,9 @@ test('stream lifts and a top-level future result keep their labels through host 
     { description: 'Host read 4 items', value: '[1, 2, 3, 4]' },
     'Host dropped reader', 'Guest wrote 4 items (reader closed)', 'Guest dropped writer',
   ]);
-  const rows = driver.abi.session.finish().trim().split('\n').map(line => JSON.parse(line));
+  const recorded = driver.abi.session.finish();
+  await replayTrace(nodePlatform, driver.component, recorded);
+  const rows = recorded.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(rows.find(row => row.Call)?.Call.args, ['#stream-1']);
   assert.deepEqual(rows.filter(row => row.Write).map(row => row.Write.end), ['#stream-1', '#stream-2']);
   for (const label of ['#stream-1', '#stream-2']) {

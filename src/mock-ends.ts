@@ -199,6 +199,9 @@ export class MockEnd {
 }
 
 export class MockEnds extends EventTarget {
+  // Replay names new host pairs from the recorded WAVE value. Parsing an
+  // invalid argument must not reserve its label in Γ.
+  recordedLabels?: WeakMap<object, string>;
   private readonly unbound = new Map<string, object>();
   private readonly readable = new Map<string, MockEnd>();
   private readonly writable = new Map<string, MockEnd>();
@@ -241,6 +244,12 @@ export class MockEnds extends EventTarget {
     if (end && this.available(type, end)) return this.placeholder(type, end);
     const writer = this.writable.get(label);
     if (writer && sameType(type, writer.type)) return this.unbound.get(label);
+    if (this.recordedLabels && !end && !writer) {
+      this.abi.registry.checkFree(label.slice(1));
+      const value = this.placeholder(type);
+      this.recordedLabels.set(value, label);
+      return value;
+    }
   }
 
   bind(label: string, writer: Writer) {

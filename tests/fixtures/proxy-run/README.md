@@ -5,8 +5,7 @@ The [CLI tests](../../node/cli.test.ts) check synchronous recordings from
 
 - `guest.wasm` comes from `tests/fixtures/proxy-run/guest`, built with
   `cargo build --manifest-path tests/fixtures/proxy-run/guest/Cargo.toml --target wasm32-wasip2 --release`.
-- `lend.txt` and `record.txt` supply the calls and mock answers. The tests compare each
-  new recording with the corresponding `.trace` file, ignoring the run-specific clock.
+- The CLI tests replay the JSONL recordings on the original guest without live imports.
 - `lend.trace` is the hand-written `tests/fixtures/proxy-run/lend.trace`. The guest borrows
   a host counter. WAVE omits the optional `none` field when writing the recording again.
 - `record.trace` contains the JSON lines of `crates/trace/samples/resources.trace` with the

@@ -167,6 +167,19 @@ export class Session implements Disposable {
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
+  static replayPrefix(sites: Array<HookSite>, usePairs: boolean, text: string): Session;
+  replaying(): boolean;
+  /**
+  * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
+  */
+  resume(): void;
+  /**
+  * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
+  */
+  guestProgress(): number;
+  /**
+  * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
+  */
   sourceOf(instance: number, handle: number): string;
   snapshot(): string;
   /**

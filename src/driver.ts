@@ -30,7 +30,7 @@ function splitCall(text: string): [string, string] {
   return [text.slice(0, open).trim(), text.trimEnd().slice(open + 1, -1)];
 }
 
-// A call's result isn't the one expected of it, e.g. by an answers file's `> call = result` line.
+// A call's result isn't the one expected of it, e.g. by a recorded ExportRet.
 export class ResultDiffers extends Error {}
 
 // How a driver's instance is answered: `importCode` implements imports in JavaScript, by package

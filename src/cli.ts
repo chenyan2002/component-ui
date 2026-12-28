@@ -3,11 +3,12 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import * as WIT from './wit';
 import { callParameters, importKey } from './call-record';
-import { implementedImports, parseAnswer, parseScript, Script, scriptHeader, ScriptLine, scriptOf, scriptText } from './answers';
+import { InlineAnswers } from './answers';
+import { throughLine, withHoles } from './trace-edit';
 import { Answer, DEFAULTS_LEVELS, DefaultsLevel } from './answering';
 import { answeredValue, CallEntry, CallLog, ImportEntry, isOwnCall, StreamEntry } from './call-log';
 import { Driver, Stopped } from './driver';
-import { replay } from './replay';
+import { replayTrace, TraceReplay } from './trace-replay';
 import { errorText } from './log';
 import { collapsedFrames } from './frames';
 import { JSPI_SUPPORTED, loadComponent } from './loader';
@@ -18,64 +19,33 @@ import { nodePlatform } from './platform-node';
 import { describeInstance } from './resources';
 import { allCallables, Callable, exportCallables, interfaceCallables } from './callables';
 
-// The command line of component-ui, for running a component without the UI, e.g. by an agent:
-//
-//     component-ui inspect calc.wasm
-//     component-ui call calc.wasm 'docs:calc/calc@0.1.0.eval-expression(add, 1, 2)' --answers answers.txt
-//
-// Calls are written as the console shows them, and run in order on one instance. The mocked
-// imports, i.e. those not implemented in JavaScript, are answered from `--answers` and
-// `--answer`, in the order the guest calls them, then from the happy path (see src/answers.ts).
-// A run stops at the first import without an answer, which it reports with the type of value
-// it expects, and the instances the answer could use.
-
 const USAGE = `Usage:
   component-ui inspect <component.wasm>
       Shows the exports to call, the mocked imports to answer, and the types they use.
   component-ui template <component.wasm> <pkg>
       Prints a module implementing an imported package, e.g. 'docs:adder/add', in JavaScript,
       with each function and class commented out, for --imports.
+  component-ui replay <component.wasm> <recording.jsonl>
+      Replays recorded host actions and checks the guest's observations.
   component-ui call <component.wasm> [<call>...] [options]
       Calls exports in order, on one instance, e.g. 'iface.func(1, "a")', 'new iface/res(1)'
       or 'iface/res.method(#borrow-res-1)', as the output shows them, with WAVE arguments;
-      without calls, those of the answers file, its '> call' lines.
-Options:
-  --answers <file>        Read an answers file. '> call = <result>'
-                          lines check results. Give answers in guest call order, e.g.
-                          'iface.func(args) = <wave>', including a mock's constructor's,
-                          'new iface/res(args) = #label'. A call that returns nothing,
-                          'iface.func(args)', and the guest's drops, 'drop #label', are lines
-                          too, which a replay checks in order; repeatable
-  --answer <answer>       One answer, after those of --answers; repeatable
-  --save <file>           Writes the run as an answers file, which reproduces it; it may be the
-                          --answers file. Where the run stopped, it writes the answer as '?'
+      or continue a JSONL recording with --resume.
+  --resume <file>         Continue a JSONL recording and update it in place. Use --trace
+                          with a different path to save a branch and keep the original.
+  --through <line>        With --resume, replay through this line and replace the rest.
+  --answer <answer>       Supply a live import result as 'iface.func(args) = value'. Repeatable.
   --trace <file>          Writes proxy-component JSON Lines with nanosecond timing, calls,
                           drops, async observations and copy payloads. A run waiting for an
                           answer writes the observations so far.
-  --defaults <level>      Answers past the file's last: 'happy' (the default) takes 'ok' and new
-                          mocks where there is an obvious answer; 'none' stops at every mocked
-                          import that needs an answer
-  --ignore-import-args    Doesn't check an import's arguments against its line: the line answers
-                          the guest's call of the same import whatever it passes, and 'drop'
-                          lines are ignored; --save writes the guest's arguments and drops, e.g.
-                          to update the file after the guest changed what it passes
-  --imports <pkg>=<file>  Implements an imported package, e.g. 'docs:adder/add=add.js', in JavaScript.
-                          --save records its answers, which a replay without it gives the guest;
-                          with --imports again, the JavaScript answers, and the objects it
-                          returns take the labels the lines say
-  --from <line>           Prints the run from the import that used this answer, e.g.
-                          'answers.txt:12' or '12' for the first --answers file; by default,
-                          from the last answer used
+  --defaults <level>      'happy' supplies obvious results, 'none' asks for every result
+  --imports <pkg>=<file>  Implements a package in JavaScript for a fresh call
+  --from <source>         Print from an answer, e.g. 'JSONL:12' or '--answer 1'
   --all                   Prints the whole run
-  --no-wasi-shim          Doesn't provide WASI from the preview2 shim, so that WASI imports are
-                          mocked like any other, and the answers file answers them. With the shim, a
-                          replay gives the guest the file's answers to WASI in place of the shim's,
-                          and the shim answers past them
-                          Also for inspect and template
+  --no-wasi-shim          Mock WASI imports. Also for inspect and template.
 In values, a handle is a label, e.g. '#x-1', or '#borrow-x-1' for a borrow. Where the host passes
 a new host resource, an export's argument or an import's result, a label no live instance has is a
-new mock, e.g. '#y-5' or '#y'. --save writes the labels a run gave, which a replay reads, e.g.
-in '> new iface/res(1) = #res-1'. A list<u8> may be written
+new mock, e.g. '#y-5' or '#y'. A list<u8> may be written
 b"…": ASCII, with \\xNN for other bytes, e.g. b"cache MISS\\x00".
 Exits with 0 when all calls ran, 2 when an import needs an answer, 3 when a call failed, e.g.
 trapped, and 1 on errors.`;
@@ -165,7 +135,7 @@ interface Write {
 }
 
 // How a call or an import ended: its result, e.g. `= 3`, or error and the guest's frames, marked
-// with who answered it, e.g. `(answers.txt:1)`; `shown` is its value as the answers file writes
+// with who answered it, e.g. `(JSONL:1)`; `shown` is its value as WAVE renders
 // it.
 function endingLines(entry: CallEntry | ImportEntry, by: Answer | undefined, shown?: string): string[] {
   if (entry.status === 'pending') {
@@ -178,7 +148,7 @@ function endingLines(entry: CallEntry | ImportEntry, by: Answer | undefined, sho
   return [marked(`! ${entry.output}`), ...collapsedFrames(entry.frames).map((frame) => `  at ${frame}`)];
 }
 
-// An import, e.g. `↳ add(1, 2)` and `= 3  (answers.txt:1)`; still unanswered, `? u32`.
+// An import, e.g. `↳ add(1, 2)` and `= 3  (JSONL:1)`; still unanswered, `? u32`.
 function importLines(entry: ImportEntry, indent: string): RunLine[] {
   const by = entry.answered?.by;
   const lines = [
@@ -261,8 +231,9 @@ function printRun(lines: RunLine[], print: (line: string) => void, from?: string
 
 // The hint at a stop: the type the answer must have, the named types it uses, and the instances
 // it could use, e.g. `instances of backend: #backend-4 (from …)`.
-function stopHint(driver: Driver, stopped: Stopped, hole: string | undefined): string[] {
-  const type = stopped.func!.ret;
+function stopHint(driver: Driver, stopped: Stopped, location?: string): string[] {
+  const type = stopped.func?.ret;
+  if (!type) return [];
   const types = new Map<string, WIT.Type>();
   namedTypes(type, types);
   // Where the instances the call takes came from, e.g. the backend whose name it wants.
@@ -277,15 +248,10 @@ function stopHint(driver: Driver, stopped: Stopped, hole: string | undefined): s
     ...[...types].map(([name, ty]) => `    ${name} = ${ty.expr}`),
     ...origins,
     ...driver.instancesFor([type], 'host').map((line) => `  ${line}`),
-    ...(hole
-      ? [`  replace the ? at ${hole} with the answer, and run again`]
-      : ['  add the answer to the answers, e.g.:', `    ${stopped.record.label} = <${type.name}>`]),
+    ...(location
+      ? [`  ${location}  replace "answer":"?" with a WAVE result string and run again with --resume`]
+      : ['  supply the next result with --answer', `    ${stopped.record.label} = <${type.name}>`]),
   ];
-}
-
-// Where an answer comes from, as `--from` names it: `answers.txt:12`, or `12` in the first file.
-function fromSource(from: string, files: string[]): string {
-  return /^\d+$/.test(from) && files.length > 0 ? `${files[0]}:${from}` : from;
 }
 
 async function callCommand(file: string, argCalls: string[], values: Record<string, any>, print: (line: string) => void): Promise<number> {
@@ -293,13 +259,10 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
   if (!DEFAULTS_LEVELS.includes(level)) {
     throw new UsageError(`Expected --defaults ${DEFAULTS_LEVELS.join(', ')}, got ${level}`);
   }
-  const files: string[] = values.answers ?? [];
-  const lines: ScriptLine[] = [];
-  for (const answers of files) {
-    const text = await readFile(answers, 'utf8');
-    lines.push(...parseScript(text, answers));
-  }
-  (values.answer ?? []).forEach((answer: string, i: number) => lines.push(parseAnswer(answer, `--answer ${i + 1}`)));
+  if (!argCalls.length && !values.resume) throw new UsageError('Give at least one call or --resume <file>');
+  if (values.through !== undefined && !values.resume) throw new UsageError('--through requires --resume');
+  if (values.resume && values.imports) throw new UsageError('--resume uses mock imports only');
+  const answers = new InlineAnswers(values.answer ?? [], level);
   const importCode: Record<string, string> = {};
   for (const option of values.imports ?? []) {
     const eq = option.lastIndexOf('=');
@@ -308,27 +271,24 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
     }
     importCode[option.slice(0, eq)] = await readFile(option.slice(eq + 1), 'utf8');
   }
-  const wasiShim = !values['no-wasi-shim'];
-  // The answers recorded from the JavaScript of --imports, which runs again, give the labels of
-  // the objects it returns.
-  const script = new Script(lines, level, false, values['ignore-import-args'] ?? false);
-  // The calls: those of the command line, or of the file, which must be the same if both have them.
-  const fileCalls = script.calls;
-  if (argCalls.length > 0 && fileCalls.length > 0 && argCalls.join('\n') !== fileCalls.map((line) => line.call).join('\n')) {
-    throw new UsageError(`The calls differ from those of the answers, ${fileCalls.map((line) => line.call).join(', ')}; give either`);
+  const bytes = await readFile(file);
+  let replay: TraceReplay | undefined;
+  if (values.resume) {
+    const text = await readFile(values.resume, 'utf8');
+    const prefix = values.through === undefined ? text : throughLine(text, Number(values.through));
+    replay = new TraceReplay(prefix, { live: answers, prefix: true });
   }
-  const calls = fileCalls.length > 0 ? fileCalls.map((line) => ({ text: line.call, line })) : argCalls.map((text) => ({ text, line: undefined }));
-  if (calls.length === 0) {
-    throw new UsageError('Give at least one call, on the command line or as `> call` lines of the answers');
-  }
-  const header = scriptHeader(`component-ui call ${file} --defaults ${level}${wasiShim ? '' : ' --no-wasi-shim'}`, implementedImports(importCode));
-  const driver = await Driver.start(nodePlatform, await readFile(file), script, importCode, wasiShim);
+  const driver = replay ? await replay.create(nodePlatform, await loadComponent(nodePlatform, bytes, false), new CallLog())
+    : await Driver.start(nodePlatform, bytes, answers, importCode, !values['no-wasi-shim']);
   for (const custom of Object.keys(importCode).filter((pkg) => !driver.component.customImports.includes(pkg))) {
     throw new UsageError(`The component imports no ${custom}; it imports ${driver.component.customImports.join(', ')}`);
   }
-  const { stopped, diverged, failed, callLines, rest } = await replay(driver, script, calls);
-  const saving = values.save ? scriptOf(driver.log, { header, callLines, rest }) : [];
-  const from = values.all ? undefined : values.from !== undefined ? fromSource(values.from, files) : script.lastUsed?.source;
+  let stopped = await replay?.run(driver);
+  for (const call of argCalls) {
+    if (stopped) break;
+    stopped = await driver.run(call);
+  }
+  const from = values.all ? undefined : values.from ?? answers.lastUsed?.source ?? replay?.lastInput;
   printRun(runLines(driver.log), print, from);
   // The imports whose JavaScript wasn't called, as an argument was a mock, which their notes say.
   const skipped = new Set(driver.log.imports().filter((entry) => entry.note !== undefined).map((entry) => entry.record.callee));
@@ -336,24 +296,30 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
     print(`warning: your JavaScript of ${[...skipped].join(', ')} wasn't called where an argument was a mock; those calls were mocked instead`);
   }
   // The run is the guest's as far as it went, unless it differs from the file.
-  const faithful = !diverged && (!stopped || stopped.unanswered);
-  if (faithful && values.save) {
-    await writeFile(values.save, scriptText(saving));
+  const error = stopped ? (stopped.unanswered ? undefined : stopped.reason) : answers.unused();
+  if (error) {
+    print(`stopped: ${error}`);
+    return FAILED;
   }
-  if (faithful && values.trace) {
-    await writeFile(values.trace, driver.abi.session.snapshot());
-  }
-  if (!faithful) {
-    print(`stopped: ${diverged ?? stopped!.reason}`);
-    return diverged && failed ? CALL_FAILED : FAILED;
+  // Preserve the input on failure. An explicit --trace can still capture a trap.
+  const failed = driver.lastFailure();
+  const output = values.trace ?? (failed ? undefined : values.resume);
+  let location: string | undefined;
+  if (output) {
+    const text = withHoles(driver.abi.session.snapshot(), driver.log);
+    const id = stopped?.record.traceId;
+    if (id) {
+      const index = text.split('\n').findIndex(line => line.includes('"answer":"?"') && JSON.parse(line).Call?.subtask === id);
+      if (index >= 0) location = `${output}:${index + 1}`;
+    }
+    await writeFile(output, text);
   }
   if (stopped) {
     print(`stopped: ${stopped.reason}`);
-    const hole = values.save ? saving.findIndex((line) => line.hole) + 1 || undefined : undefined;
-    stopHint(driver, stopped, hole === undefined ? undefined : `${values.save}:${hole}`).forEach((line) => print(line));
+    stopHint(driver, stopped, location).forEach(line => print(line));
     return NEEDS_ANSWER;
   }
-  return driver.lastFailure() ? CALL_FAILED : 0;
+  return failed ? CALL_FAILED : 0;
 }
 
 // Prints the JavaScript template for an imported package, as the UI's editor starts with it.
@@ -362,7 +328,7 @@ async function template(file: string, pkg: string | undefined, wasiShim: boolean
   if (!pkg || !component.customImports.includes(pkg)) {
     throw new UsageError(`Give a package to implement: ${component.customImports.join(', ') || 'the component imports none'}`);
   }
-  print(importTemplate(component.imports, pkg, 'from the answers'));
+  print(importTemplate(component.imports, pkg, 'from --answer'));
 }
 
 async function main(argv: string[], print: (line: string) => void = console.log): Promise<number> {
@@ -370,12 +336,11 @@ async function main(argv: string[], print: (line: string) => void = console.log)
     args: argv,
     allowPositionals: true,
     options: {
-      answers: { type: 'string', multiple: true },
+      resume: { type: 'string' },
+      through: { type: 'string' },
       answer: { type: 'string', multiple: true },
-      save: { type: 'string' },
       trace: { type: 'string' },
       defaults: { type: 'string' },
-      'ignore-import-args': { type: 'boolean' },
       imports: { type: 'string', multiple: true },
       from: { type: 'string' },
       all: { type: 'boolean' },
@@ -388,8 +353,15 @@ async function main(argv: string[], print: (line: string) => void = console.log)
     print(USAGE);
     return 0;
   }
-  if (!file || !['inspect', 'template', 'call'].includes(command)) {
+  if (!file || !['inspect', 'template', 'call', 'replay'].includes(command)) {
     throw new UsageError(command ? `Unknown command ${command}` : 'Give a command');
+  }
+  if (command === 'replay') {
+    if (calls.length !== 1 || Object.keys(values).length) throw new UsageError('Expected replay <component.wasm> <recording.jsonl>');
+    const component = await loadComponent(nodePlatform, await readFile(file), false);
+    const result = await replayTrace(nodePlatform, component, await readFile(calls[0], 'utf8'));
+    print('Verified ' + result.trim().split('\n').length + ' observations');
+    return 0;
   }
   if (command === 'inspect') {
     await inspect(file, !values['no-wasi-shim'], print);

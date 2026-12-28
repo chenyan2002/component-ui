@@ -34,7 +34,7 @@ export class ImportDialogs implements MockFactory {
   // Answers the guest constructing a mock; without, the mock takes a fresh label.
   public constructs?: (record: CallRecord, func: WIT.FuncClass, resource: WIT.ResourceClass) => Constructed;
   // Checks a mocked call of a function without a result, which needs no answer, e.g. against an
-  // answers file's line for it: the answer, if any, which may trap the guest; `stop` where the
+  // recording's line for it: the answer, if any, which may trap the guest; `stop` where the
   // run differs.
   public unanswered?: (record: CallRecord, func: WIT.FuncClass) => Answer | 'stop' | undefined;
 
@@ -240,11 +240,11 @@ export class ImportDialogs implements MockFactory {
       } else {
         line.result('');
       }
-      return undefined;
+      return answer?.ready;
     }
     // jco returns the `ok` payload of a `result` and throws the `err` payload.
     const isResult = thrownType(func) !== undefined;
-    // An answer given while prompting, e.g. an answers file's, is returned right away, so that it
+    // An answer given while prompting, e.g. a recording's, is returned right away, so that it
     // also reaches a guest that can't wait, e.g. in a destructor; for a later one, the guest
     // waits on a promise.
     let settled: { value: any } | { err: unknown } | undefined;

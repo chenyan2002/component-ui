@@ -87,6 +87,8 @@ struct Observations {
     clock: Clock,
     pairs: Option<Pairs>,
     expected: Option<Cursor>,
+    guest_progress: u32,
+    prefix_left: Option<usize>,
     answers: HashMap<String, VecDeque<Option<String>>>,
     jsonl: String,
     mismatch: Option<String>,
@@ -110,6 +112,18 @@ impl Writer for Observations {
             self.mismatch = Some(error);
             return;
         }
+        if matches!(line.side, Side::Guest(_)) {
+            self.guest_progress += 1;
+        }
+        // A synchronous guest can run past the last input before JS gets
+        // control again. Release the cursor in the accepting hook itself.
+        if let Some(left) = &mut self.prefix_left {
+            *left -= 1;
+            if *left == 0 {
+                self.expected = None;
+                self.prefix_left = None;
+            }
+        }
         self.jsonl.push_str(&trace::json(&line));
         self.jsonl.push('\n');
     }
@@ -129,6 +143,7 @@ impl Session {
         sites: Vec<HookSite>,
         use_pairs: bool,
         lines: Option<Vec<Line>>,
+        prefix: bool,
     ) -> Result<abi::Session, String> {
         let sites = sites
             .into_iter()
@@ -152,6 +167,7 @@ impl Session {
         // A reply can be immediately returned or delivered later. Only peek
         // at values here. The caller decides when to supply each one.
         let mut answers: HashMap<_, VecDeque<_>> = HashMap::new();
+        let prefix_left = lines.as_ref().filter(|_| prefix).map(Vec::len);
         let expected = lines.map(|lines| {
             for line in &lines {
                 match &line.event {
@@ -175,6 +191,8 @@ impl Session {
         });
         let writer = Observations {
             clock: Clock::new(),
+            guest_progress: 0,
+            prefix_left,
             pairs: use_pairs.then(Pairs::default),
             expected,
             answers,
@@ -222,11 +240,40 @@ impl Session {
 
 impl GuestSession for Session {
     fn record_run(sites: Vec<HookSite>, use_pairs: bool) -> Result<abi::Session, String> {
-        Self::create(sites, use_pairs, None)
+        Self::create(sites, use_pairs, None, false)
     }
 
     fn replay(sites: Vec<HookSite>, use_pairs: bool, text: String) -> Result<abi::Session, String> {
-        Self::create(sites, use_pairs, Some(document::strict(&text)?))
+        Self::create(sites, use_pairs, Some(document::strict(&text)?), false)
+    }
+
+    fn replay_prefix(
+        sites: Vec<HookSite>,
+        use_pairs: bool,
+        text: String,
+    ) -> Result<abi::Session, String> {
+        Self::create(sites, use_pairs, Some(document::strict(&text)?), true)
+    }
+
+    fn replaying(&self) -> bool {
+        self.0
+            .borrow_mut()
+            .rt
+            .mode_mut()
+            .trace_mut()
+            .expected
+            .is_some()
+    }
+
+    fn resume(&self) -> Result<(), String> {
+        self.hook(|rt| {
+            if let Some(cursor) = &rt.mode_mut().trace_mut().expected {
+                cursor.finish().map_err(Error)?;
+            }
+            rt.finish()?;
+            rt.mode_mut().trace_mut().expected = None;
+            Ok(())
+        })
     }
 
     fn relate(
@@ -592,15 +639,17 @@ impl GuestSession for Session {
         self.0.borrow_mut().rt.mode_mut().trace_mut().jsonl.clone()
     }
 
+    fn guest_progress(&self) -> Result<u32, String> {
+        let mut state = self.0.borrow_mut();
+        if let Some(error) = &state.failure {
+            return Err(error.clone());
+        }
+        Ok(state.rt.mode_mut().trace_mut().guest_progress)
+    }
+
     fn finish(&self) -> Result<String, String> {
-        let text = self.hook(|rt| {
-            let writer = rt.mode_mut().trace_mut();
-            if let Some(cursor) = &writer.expected {
-                cursor.finish().map_err(Error)?;
-            }
-            rt.finish()?;
-            Ok(rt.mode_mut().trace_mut().jsonl.clone())
-        })?;
+        self.resume()?;
+        let text = self.snapshot();
         self.0.borrow_mut().finished = true;
         Ok(text)
     }

@@ -111,7 +111,10 @@ task yet.
 The internal `Driver.create` option `check` compares a live execution against
 a trace. Set `guide` to choose among ready waitables
 and `pairs` to resolve stream and future identities. This check still runs
-the supplied imports. Scheduled replay remains separate work.
+the supplied imports. [Scheduled replay](../../src/trace-replay.ts) uses mocks.
+`Session.replayPrefix` drops the cursor after the last accepted observation,
+so the same instance can continue recording. `resume()` validates a complete
+run before releasing the cursor. `finish()` also closes the session.
 
 ## Recording
 

@@ -1,6 +1,7 @@
+import { observations } from '../recording';
 import { expect, Page, test } from '@playwright/test';
 import {
-  applyImports, arg, call, callEntries, choices, choose, expectCall, fate, funcCard, loadExample, picker, resource, row, rows, saveTrace, Y,
+  applyImports, arg, call, callEntries, choices, choose, expectCall, fate, funcCard, loadExample, picker, resource, row, rows, download, Y,
 } from './helpers';
 
 test.beforeEach(async ({ page }) => {
@@ -156,16 +157,10 @@ test('resources the host hands to the guest are tracked until the guest drops or
   await expect(fate(row(page, 'y-2'))).toHaveText('→ dropped by the guest');
   // Save records the answers of imports implemented in JavaScript, so the CLI replays them
   // without it.
-  const [, text] = await saveTrace(page);
-  expect(text).toMatch(/^\/\/! imports implemented in JavaScript: imports$/m);
-  expect(text.split('\n').slice(2, 8)).toEqual([
-    '> exports.test-imports() = ok',
-    'new imports/y(10) = #y-1',
-    'imports/y.get-a(#borrow-y-1) = 10',
-    'imports/y.set-a(#borrow-y-1, 20)',
-    'imports/y.get-a(#borrow-y-1) = 20',
-    'imports/y.add(#y-1, 10) = #y-2',
-  ]);
+  const [, text] = await download(page, 'trace-export');
+  const recording = observations(text);
+  expect(recording.filter(row => row.Ret).slice(0, 5).map(row => row.Ret.ret)).toEqual(['#y-1', '10', null, '20', '#y-2']);
+  expect(recording.at(-1).ExportRet.ret).toBe('ok');
 });
 
 test('Random picks a live instance for a resource argument', async ({ page }) => {

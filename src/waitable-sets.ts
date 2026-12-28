@@ -90,7 +90,9 @@ export class WaitableSets extends EventTarget {
       decrementNumWaiting: (n?: number) => { decrement(n); this.changed(); },
     });
     if (this.guide) {
-      Object.assign(set, { getPendingEvent: () => this.takeRecorded(set.componentIdx(), members) });
+      const take = set.getPendingEvent.bind(set);
+      Object.assign(set, { getPendingEvent: () => this.session.replaying()
+        ? this.takeRecorded(set.componentIdx(), members) : take() });
     }
     this.changed();
   }

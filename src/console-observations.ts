@@ -10,7 +10,7 @@ interface Lines {
 
 // The console already has interactive WIT calls, answers and export results.
 // Link those to the recording and splice every intervening observation into
-// its own position. Keep the Answers script and its numbering independent.
+// its own position.
 export function consoleObservations(entries: LogItem[], points: Point[]) {
   const lines = new Map<CallEntry | ImportEntry, Lines>();
   const starts = new Map<string, Point>();
