@@ -1,4 +1,4 @@
-import { html, LitElement, nothing, TemplateResult } from 'lit';
+import { html, LitElement, nothing, type PropertyValues, TemplateResult } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
 import { DefaultsLevel } from './answering';
@@ -21,6 +21,7 @@ const LEVELS: Array<{ level: DefaultsLevel; label: string; description: Template
 
 // Where the console's choice of how imports are answered is kept.
 const DEFAULTS_KEY = 'component-ui.defaults';
+const IGNORE_ARGS_KEY = 'component-ui.ignore-import-args';
 
 function storedDefaults(): DefaultsLevel {
   const level = localStorage.getItem(DEFAULTS_KEY);
@@ -140,6 +141,7 @@ export class ConsolePanel extends LitElement {
   // as the CLI's `--defaults` does during live calls. The app answers by it (see
   // `defaultsSource`), and the console prompts the user for the rest.
   @state() accessor defaults: DefaultsLevel = storedDefaults();
+  @state() accessor ignoreArgs = localStorage.getItem(IGNORE_ARGS_KEY) !== 'false';
   @state() accessor settingsOpen = false;
   public readonly log = new CallLog((added) => {
     if (added) {
@@ -151,6 +153,7 @@ export class ConsolePanel extends LitElement {
   });
   @property({ attribute: false }) accessor trace: ConsoleTrace | undefined = undefined;
   @property({ attribute: false }) accessor points: Point[] = [];
+  @property({ attribute: false }) accessor pinned: number | undefined;
   @property({ attribute: false }) accessor traceIssue = '';
   @property({ attribute: false }) accessor external = false;
   private observations = consoleObservations([], []);
@@ -227,6 +230,13 @@ export class ConsolePanel extends LitElement {
           ${label}<div class="muted console-defaults-description">${description}</div>
         </wa-radio>`)}
       </wa-radio-group>
+      <wa-switch class="console-ignore-args" .checked=${live(this.ignoreArgs)} @change=${(e: Event) => {
+        this.ignoreArgs = (e.target as HTMLInputElement).checked;
+        localStorage.setItem(IGNORE_ARGS_KEY, String(this.ignoreArgs));
+      }}>
+        Ignore import arguments in a replay
+        <div slot="hint" class="console-defaults-description">Replay and Continue update import arguments and dropped handle names from the guest. Import names and results must still match.</div>
+      </wa-switch>
       <wa-switch class="console-wasi-shim" .checked=${live(this.wasiShim)} @change=${(e: Event) => {
         this.dispatchEvent(new CustomEvent('wasi-shim', { detail: (e.target as HTMLInputElement).checked, bubbles: true }));
       }}>
@@ -242,13 +252,17 @@ export class ConsolePanel extends LitElement {
     this.resizes.observe(this.list);
   }
 
-  protected updated() {
+  protected updated(changed: PropertyValues<this>) {
     if (this.streamFollow) {
       this.streamFollow = false;
       const pre = this.querySelector<HTMLElement>('.log-entry.stream:last-child pre');
       if (pre) {
         pre.scrollTop = pre.scrollHeight;
       }
+    }
+    if (changed.has('pinned')) {
+      this.follow = !this.pinned;
+      this.content.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'center' });
     }
     this.scrollToEnd();
     // A new prompt takes the focus, so the answer can be typed right away.
@@ -262,7 +276,7 @@ export class ConsolePanel extends LitElement {
   }
 
   private scrollToEnd() {
-    if (this.follow) {
+    if (this.follow && !this.pinned) {
       this.list.scrollTop = this.list.scrollHeight;
       this.scrolledTo = this.list.scrollTop;
     }
@@ -297,6 +311,17 @@ export class ConsolePanel extends LitElement {
     `;
   }
 
+  // An immediate import result and its call share a row. Match by number
+  // because the live Timeline rebuilds its points as observations arrive.
+  private current(...points: (Point | undefined)[]) {
+    return this.pinned && points.some(point => point?.number === this.pinned) ? 'true' : nothing;
+  }
+
+  private side(point?: Point) {
+    if (!point) return nothing;
+    return html`<span class="log-side ${point.side.tag}">${point.side.tag} ${point.side.val}:</span>`;
+  }
+
   private prompt(arrow: '›' | '↳', point?: Point) {
     if (!point) return html`<span class="log-prompt">${arrow}</span>`;
     return html`<button class="log-prompt" data-event=${point.tag}
@@ -307,9 +332,12 @@ export class ConsolePanel extends LitElement {
   private renderObservations(points?: Point[]) {
     return points?.map(point => {
       const delivered = point.spans.some(span => span.kind === 'call' && span.end === point);
-      return html`<div class="log-observation">
+      // Display already includes the side label. Style it consistently with
+      // WIT calls without repeating it in the event text.
+      const event = point.display.slice(point.display.indexOf(': ') + 2);
+      return html`<div class="log-observation" aria-current=${this.current(point)}>
         ${this.prompt(point.tag === 'Export' ? '›' : '↳', point)}
-        <code class=${delivered ? 'log-import-output' : ''}>${point.display}</code>
+        ${this.side(point)} <code class=${delivered ? 'log-import-output' : ''}>${event}</code>
       </div>`;
     });
   }
@@ -322,8 +350,8 @@ export class ConsolePanel extends LitElement {
     const subtask = lines?.start.tag === 'Call' && !lines.result ? lines.start : undefined;
     return html`${this.renderObservations(lines?.before)}<div class="log-import ${entry.status}"
       data-subtask=${entry.record.traceId ?? nothing} tabindex="-1">
-      ${same ? nothing : html`<div class="log-call">
-        ${this.prompt('↳', lines?.start)}
+      ${same ? nothing : html`<div class="log-call" aria-current=${this.current(lines?.start, lines?.result)}>
+        ${this.prompt('↳', lines?.start)}${this.side(lines?.start)}
         <code>${entry.record.label}</code>
         ${subtask ? html`<span class="log-subtask">${subtask.callId}</span>` : nothing}
         ${!entry.output || subtask?.spans[0]?.end ? nothing
@@ -408,13 +436,13 @@ export class ConsolePanel extends LitElement {
     const exportNs = entry.record?.kind === 'export' ? duration : undefined;
     const timingImports = exportNs === undefined ? [] : imports.filter((i) => i.record.callKind !== 'drop');
     const timingOpen = this.timingFor === entry;
-    const elapsed = entry.elapsed === undefined ? undefined : `${entry.elapsed} ms`;
+    const lines = this.observations.lines.get(entry);
+    const elapsed = entry.elapsed === undefined || (lines && lines.start.at === undefined) ? undefined : `${entry.elapsed} ms`;
     const meta = entry.record?.kind === 'export' ? elapsed
       : elapsed === undefined ? entry.time : `${entry.time} · ${elapsed}`;
-    const lines = this.observations.lines.get(entry);
     return html`${this.renderObservations(lines?.before)}<div class="log-entry ${entry.status}">
-      <div class="log-call">
-        ${this.prompt('›', lines?.start)}
+      <div class="log-call" aria-current=${this.current(lines?.start)}>
+        ${this.prompt('›', lines?.start)}${this.side(lines?.start)}
         <code>${entry.label}</code>
         ${this.renderMenu(entry)}
         ${waiting ? html`<span class="log-meta waiting">waiting for an import</span>`
@@ -437,7 +465,8 @@ export class ConsolePanel extends LitElement {
       ${this.renderObservations(lines?.beforeResult)}
       ${!entry.output
         ? lines?.result ? this.renderObservations([lines.result]) : nothing
-        : html`<div class="log-output" data-event=${lines?.result?.tag ?? nothing}>
+        : html`<div class="log-output" data-event=${lines?.result?.tag ?? nothing} aria-current=${this.current(lines?.result)}>
+            ${this.side(lines?.result)}
             <pre>${entry.output}${renderDefault(entry.imports.find(isCall))}</pre>
             <wa-copy-button class="log-copy" .value=${entry.output}></wa-copy-button>
           </div>`}

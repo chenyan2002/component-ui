@@ -17,7 +17,7 @@ test('JSONL replays browser HTTP reads during a constructor and drops after the 
   const component = await loadComponent(nodePlatform, readFileSync('public/wasi_http_p3.wasm'));
   const text = fixture('http.trace');
   const result = await replayTrace(nodePlatform, component, text);
-  assert.deepEqual(observations(result), observations(text));
+  assert.equal(result.trim(), text.trim());
   await assert.rejects(replayTrace(nodePlatform, component, text.replace('routes: GET', 'changed: GET')), /HostDone/);
   await assert.rejects(replayTrace(nodePlatform, component, text + 'invalid\n'), /L26/);
   await assert.rejects(replayTrace(nodePlatform, component, ''), /empty trace/);
@@ -30,9 +30,10 @@ test('JSONL answers pending calls by subtask in the recorded delivery order', as
   const text = fixture('race.trace');
   const lines = text.trim().split('\n');
   [lines[4], lines[5]] = [lines[5], lines[4]];
-  for (const recording of [text, lines.join('\n').replace('10101020', '10201010')]) {
+  const untimed = observations(text).map(row => JSON.stringify(row)).join('\n');
+  for (const recording of [text, untimed, lines.join('\n').replace('10101020', '10201010')]) {
     const replayed = await replayTrace(nodePlatform, component, recording);
-    assert.deepEqual(observations(replayed), observations(recording, false));
+    assert.equal(replayed.trim(), recording.trim());
   }
 });
 

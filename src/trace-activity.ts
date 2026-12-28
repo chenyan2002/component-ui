@@ -3,8 +3,6 @@ import { customElement, property, query, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import type { AbiStore } from './abi-instrument';
 import { trace } from './bindgen';
-import type { CallLog } from './call-log';
-import { withHoles } from './trace-edit';
 import { errorText } from './log';
 import { duration, spanTime, timeline, type Lane, type Point, type Span } from './trace-model';
 import './trace-activity.css';
@@ -14,6 +12,7 @@ const trackHeight = 16;
 const laneCenter = 18;
 const laneHeight = (lane: Lane) => 2 * laneCenter + (lane.tracks - 1) * trackHeight;
 const axisHeight = 24;
+const toolbarHeight = 28;
 
 @customElement('trace-activity')
 export class TraceActivity extends LitElement {
@@ -91,8 +90,7 @@ export class TraceActivity extends LitElement {
       this.model = timeline([]);
       this.issue = '';
     }
-    // A live session may spend most of its time waiting for user input.
-    if (changed.has('file')) this.timing = this.file !== undefined;
+    if (changed.has('file') && (changed.get('file') === undefined || this.file === undefined)) this.timing = this.file !== undefined;
     if (this.mode !== 'off' && (switched || changed.has('file') || changed.has('store') || changed.has('mode'))) this.read();
   }
 
@@ -118,7 +116,13 @@ export class TraceActivity extends LitElement {
     if (this.follow || !this.selected) this.selected = this.follow ? this.model.points.length : 1;
   }
 
-  private get current() { return this.model.points[this.selected - 1]; }
+  get current() { return this.model.points[this.selected - 1]; }
+  get preferredHeight() {
+    const lanes = this.model.lanes.slice(0, 3);
+    const view = this.viewport;
+    const scrollbar = view ? view.offsetHeight - view.clientHeight : 0;
+    return toolbarHeight + axisHeight + lanes.reduce((height, lane) => height + laneHeight(lane), 0) + scrollbar;
+  }
   private x(point: Point) { return labelWidth + (point.number - 0.5) * this.pitch; }
 
   protected updated(changed: PropertyValues<this>) {
@@ -137,7 +141,7 @@ export class TraceActivity extends LitElement {
     else if (x < view.scrollLeft + labelWidth + 14 || x > view.scrollLeft + view.clientWidth - 14) {
       view.scrollLeft = x - (view.clientWidth + labelWidth) / 2;
     }
-    // At the default height there may be room for just one lane under the axis.
+    // Keep the selected lane visible beyond the first three rows.
     const member = this.follow ? view.querySelector<HTMLElement>('.set-member') : undefined;
     const row = (member ?? view.querySelector<HTMLElement>('.lane-mark.chosen:not(.shared)'))?.parentElement;
     if (!row) return;
@@ -197,7 +201,6 @@ export class TraceActivity extends LitElement {
             ${!this.timing || span.delivery === undefined ? nothing : html`<span>Return to observation ${duration(span.delivery)}</span>`}
             ${other ? html`<button @click=${() => this.select(other)}>Go to L${other.sourceLine}</button>` : nothing}`;
         })}
-        ${this.timing && this.file === undefined ? html`<span>Includes time waiting for input</span>` : nothing}
       </div>
     </div>`;
   }
@@ -262,30 +265,12 @@ export class TraceActivity extends LitElement {
     </div>`;
   }
 
-  // The JSONL tab shares the graph's source lines and selection. Its
-  // template is only requested while that tab is visible.
-  public renderLines(log?: CallLog) {
-    if (!this.text) return html`<div class="console-empty">No observations yet.</div>`;
-    const lines = withHoles(this.text, log).replace(/\n$/, '').split(/\r?\n/);
-    const points = new Map(this.model.points.map(point => [point.sourceLine, point]));
-    return html`${this.diagnostic()}${lines.map((raw, i) => {
-      const point = points.get(i + 1);
-      const chosen = !!point && point === this.current;
-      return html`<button class=${chosen ? 'chosen' : ''} ?disabled=${!point}
-        tabindex=${chosen ? 0 : -1} @click=${() => point && this.select(point)}><b>${i + 1}</b>${raw}</button>`;
-    })}`;
-  }
-
-  private diagnostic() {
-    return this.issue ? html`<div class="trace-problem">${this.issue}</div>` : nothing;
-  }
-
   protected render() {
     if (this.mode !== 'graph' || !this.model.points.length) return nothing;
     const { points, lanes } = this.model;
     const last = points[points.length - 1];
     return html`
-      <div class="activity-tools">
+      <div class="activity-tools" style="flex:0 0 ${toolbarHeight}px">
         <span class="panel-title">Timeline</span>
         ${this.issue ? html`<span class="activity-warning" title=${this.issue}>Skipped lines</span>` : nothing}
         <span>${points.length} ${points.length === 1 ? 'event' : 'events'}${!this.timing || last.elapsed === undefined ? '' : ' · ' + duration(last.elapsed)}</span>
@@ -293,7 +278,7 @@ export class TraceActivity extends LitElement {
         ${this.current ? this.renderDetail(this.current) : nothing}
         <span class="activity-key"><b>●</b> Guest &nbsp; <b>◆</b> Host &nbsp; ↔ Transfer</span>
         ${points[0].at === undefined ? nothing : html`<button aria-pressed=${this.timing}
-          title="Show elapsed times, including time spent answering prompts"
+          title="Show elapsed time since the first observation"
           @click=${() => this.timing = !this.timing}>Timing</button>`}
         <button aria-label="Zoom out" ?disabled=${this.pitch <= 28} @click=${() => this.pitch -= 8}>−</button>
         <button aria-label="Zoom in" ?disabled=${this.pitch >= 84} @click=${() => this.pitch += 8}>+</button>

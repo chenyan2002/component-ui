@@ -67,7 +67,7 @@ npm install && npm run build:cli && npm link
    the inclusive, one-based JSONL line immediately before the old result.
    Supply the new `--answer` and add `--trace branch.jsonl` to preserve the
    original suffix. Otherwise the resumed run replaces it.
-   In the browser, open JSONL, select Edit, fill the hole and select Continue.
+   In the browser, fill the hole directly in the JSONL tab and select Continue.
 
 ## Reading a run
 

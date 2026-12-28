@@ -239,33 +239,24 @@ trace-activity {
 }
 .activity-metrics button { color: var(--guest); padding: 0; border: 0; height: auto; line-height: inherit; }
 .activity-metrics:not(:has(*)) { display: none; }
-.json-lines button {
-  display: block;
-  white-space: pre;
-  width: max-content;
-  min-width: 100%;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  border: 0;
-  cursor: pointer;
-  font: inherit;
-  padding: 3px 10px 3px 0;
+.json-lines {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  font: var(--wa-font-size-s)/1.6 var(--wa-font-family-code);
 }
-.json-lines button:enabled:is(:hover, .chosen) { background: var(--accent); }
-.json-lines button:disabled { color: var(--wa-color-danger-on-quiet); cursor: text; }
-.json-lines b {
-  position: sticky;
-  left: 0;
-  background: var(--paper);
-  color: var(--axis);
-  display: inline-block;
-  text-align: right;
-  padding-inline: 8px;
+.json-numbers {
+  flex-shrink: 0;
   min-width: 5ch;
+  padding-block: var(--wa-space-s) 2rem;
+  overflow: hidden;
+  text-align: right;
+  color: var(--axis);
   border-right: 1px solid var(--rule);
-  margin-right: 10px;
 }
+.json-numbers div { padding-inline: 8px; }
+.json-numbers .chosen { background: var(--accent); color: var(--guest); }
+.json-numbers .invalid { color: var(--wa-color-danger-on-quiet); }
 @container (max-width: 56rem) {
   .activity-key { display: none; }
   .activity-detail { display: block; }

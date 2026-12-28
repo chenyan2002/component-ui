@@ -81,6 +81,7 @@ export class HostActions {
     const { end, ctx } = this;
     this.error = '';
     try {
+      ctx.abi.session.omitTiming();
       if (action === 'drop') {
         await end.drop();
       } else if (action === 'write') {

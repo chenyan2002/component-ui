@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-// A replay has its own clock. Compare the observations and validate timing
-// separately, including gaps shared by multiple overlapping calls.
+// Validate a live recording's clock, including gaps shared by overlapping
+// calls. Compare replayed timing directly against the original input.
 export function observations(text: string, timed = true) {
   let last = 0;
   return text.trim().split('\n').map(line => {

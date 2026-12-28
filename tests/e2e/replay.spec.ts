@@ -3,7 +3,7 @@ import { expect, Locator, Page, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import type { ConsolePanel } from '../../src/console';
 import {
-  answerImport, call, download, expectCall, funcCard, importPrompt, loadExample, openConsole, uploadFixture,
+  answerImport, call, consoleSettings, download, expectCall, funcCard, importPrompt, loadExample, openConsole, uploadFixture,
 } from './helpers';
 
 const s32 = (value: string) => async (prompt: Locator) => {
@@ -35,43 +35,69 @@ test('replay the browser HTTP recording including both reads and all host drops'
   await expect(page.locator('.trace-file')).toHaveCount(0);
   await expect(importPrompt(page)).toHaveCount(0);
   const [, actual] = await download(page, 'trace-export');
-  expect(observations(actual)).toEqual(observations(text));
+  expect(actual.trim()).toEqual(text.trim());
+
+  const pinned = page.locator('.console-log [aria-current="true"]');
+  const first = page.locator('.lane-mark[data-line="1"]');
+  const last = page.locator('.log-observation').last();
+  await expect(last).toBeInViewport();
+  await first.click();
+  await expect(pinned).toContainText('wasi:http/handler');
+  await expect(pinned).toBeInViewport();
+  await expect(last).not.toBeInViewport();
+  await page.keyboard.press('ArrowRight');
+  await expect(pinned.locator('[data-event="Call"]')).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(pinned.locator('[data-event="Ret"]')).toHaveText('= get');
+  await page.locator('.lane-mark[data-line="21"]').click();
+  await expect(pinned).toContainText('ok(#response-1)');
+  await expect(pinned).toBeInViewport();
+  await page.getByRole('button', { name: 'Follow' }).click();
+  await expect(pinned).toHaveCount(0);
+  await expect(last).toBeInViewport();
 });
 
 test('edit a JSONL hole, continue and undo with the newly recorded result', async ({ page }) => {
   await loadExample(page, 'calculator.wasm');
   const pending = calc.split('\n').slice(0, 2).join('\n').slice(0, -1) + ',"answer":"?"}';
   await openRecording(page, pending);
-  await page.locator('.trace-edit').click();
   const editor = page.getByRole('textbox', { name: 'Edit JSONL' });
   await expect(editor).toHaveValue(pending);
+  await expect(page.locator('.json-numbers .chosen')).toHaveText('2');
   await page.keyboard.type('17');
   await expect(editor).toHaveValue(pending.replace('?', '17'));
   await page.locator('wa-button', { hasText: 'Revert' }).click();
-  await expect(page.locator('.json-lines')).toContainText('"answer":"?"');
-  await page.locator('.trace-edit').click();
+  await expect(page.locator('.json-editor')).toHaveValue(/"answer":"\?"/);
   await editor.fill(pending.replace('?', '17'));
   await page.locator('.trace-continue').click();
   await expectCall(page, 'docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)', 'ok', '17');
   const [, recorded] = await download(page, 'trace-export');
   expect(recorded).not.toContain('"answer"');
-  expect(observations(recorded)[2].Ret.ret).toBe('17');
+  expect(recorded).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
+  expect(observations(recorded, false)[2].Ret.ret).toBe('17');
   await page.locator('#tab-JSONL').click();
   await page.locator('.trace-clear').click();
   await expect(page.locator('.console-empty').first()).toBeVisible();
   await page.locator('#tab-JSONL').click();
   await page.locator('.trace-undo').click();
   await expectCall(page, 'docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)', 'ok', '17');
+  const [, restored] = await download(page, 'trace-export');
+  expect(restored).toEqual(recorded);
 });
 
 test('ask again directly from a replayed console entry', async ({ page }) => {
   await loadExample(page, 'calculator.wasm');
-  await openRecording(page);
+  const timed = calc.split('\n').map((line, i) => ({ ...JSON.parse(line), at: 100 + i, overhead: 0 }));
+  await openRecording(page, timed.map(row => JSON.stringify(row)).join('\n'));
   await page.locator('.trace-run').click();
   await page.locator('.log-import .log-menu-trigger').first().click();
   await page.getByRole('menuitem', { name: 'Ask again' }).click();
   await answerImport(page, 'docs:adder/add@0.1.0.add(1, 2)', prompt => prompt.locator('input').fill('50'));
   await expectCall(page, 'docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)', 'ok', '50');
+  const [, resumed] = await download(page, 'trace-export');
+  const rows = resumed.trim().split('\n').map(line => JSON.parse(line));
+  expect(rows.slice(0, 2)).toEqual(timed.slice(0, 2));
+  expect(JSON.stringify(rows.slice(2))).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
 });
 
 test('a pending resource method survives a JSONL round trip', async ({ page }) => {
@@ -79,13 +105,39 @@ test('a pending resource method survives a JSONL round trip', async ({ page }) =
   await call(funcCard(page, 'test-imports'));
   await expect(importPrompt(page)).toBeVisible();
   const [, text] = await download(page, 'trace-export');
-  expect(observations(text).at(-1).answer).toBe('?');
+  expect(observations(text, false).at(-1).answer).toBe('?');
+  expect(text).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
   await page.locator('#tab-JSONL').click();
-  await expect(page.locator('.json-lines')).toContainText('"answer":"?"');
+  await expect(page.locator('.json-editor')).toHaveValue(/"answer":"\?"/);
   await openRecording(page, text);
   await page.locator('.trace-continue').click();
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
   await expect(page.locator('.console-log')).toContainText('set-a');
+});
+
+test('replay updates import arguments and guest drops by default and remembers opting out', async ({ page }) => {
+  await loadExample(page, 'wasi_http_p3.wasm');
+  const text = readFileSync('tests/fixtures/async/http.trace', 'utf8');
+  const edited = text.replace('#request-1', '#req');
+  await openRecording(page, edited);
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  await expect(page.locator('.console-log')).toContainText('ok(#response-1)');
+  const [, updated] = await download(page, 'trace-export');
+  expect(updated.trim()).toEqual(text.replaceAll('request-1', 'req').trim());
+
+  await openRecording(page, edited.replace('get-method', 'wrong-method'));
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-problem')).toContainText('wrong-method');
+
+  const dialog = await consoleSettings(page);
+  await dialog.locator('.console-ignore-args [part="control"]').click();
+  await expect(dialog.locator('.console-ignore-args')).toHaveJSProperty('checked', false);
+  await page.reload();
+  await loadExample(page, 'wasi_http_p3.wasm');
+  await openRecording(page, edited);
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-problem')).toContainText('#borrow-request-1');
 });
 
 test('a changed result fails strict replay with the input available for repair', async ({ page }) => {
@@ -93,7 +145,7 @@ test('a changed result fails strict replay with the input available for repair',
   await openRecording(page, calc.replace('"ret":"3"', '"ret":"7"'));
   await page.locator('.trace-run').click();
   await expect(page.locator('.trace-problem')).toContainText('ExportRet');
-  await expect(page.locator('.json-lines')).toContainText('"ret":"7"');
+  await expect(page.locator('.json-editor')).toHaveValue(/"ret":"7"/);
 });
 
 test('replay a proxy recording and inspect its original timing', async ({ page }) => {
@@ -103,7 +155,7 @@ test('replay a proxy recording and inspect its original timing', async ({ page }
   await page.locator('.trace-run').click();
   await expect(page.locator('.log-timing-toggle').first()).toBeVisible();
   const [, actual] = await download(page, 'trace-export');
-  expect(observations(actual)).toEqual(observations(text));
+  expect(actual.trim()).toEqual(text.trim());
 });
 
 test('the import timing table ranks twenty methods and aggregates the rest', async ({ page }) => {
@@ -175,14 +227,11 @@ test('timeline follows a live import and keeps the selected observation across v
   await expect(activity.locator('.activity-detail')).toContainText('Go to L5');
   await expect(activity.locator('.lane-tick.chosen')).toContainText('Call');
   await expect(activity.locator('.activity-detail')).not.toContainText('Host ');
-  const timing = activity.getByRole('button', { name: 'Timing' });
-  await expect(timing).toHaveAttribute('aria-pressed', 'false');
-  await timing.click();
-  await expect(activity.locator('.activity-detail')).toContainText('Includes time waiting for input');
-  await expect(activity.locator('.activity-detail')).toContainText('Host ');
+  await expect(activity.getByRole('button', { name: 'Timing' })).toHaveCount(0);
   await expect(activity.locator('.lane-mark.chosen').first()).toHaveAttribute('data-line', line!);
   await pane.getByRole('tab', { name: 'JSONL' }).click();
-  await expect(pane.locator('.json-lines .chosen')).toContainText('"Call"');
+  await expect(pane.locator('.json-numbers .chosen')).toHaveText(line!);
+  await expect(pane.locator('.json-editor')).toBeEditable();
   await expect(activity).toBeHidden();
   await expect(toggle).toBeHidden();
   await pane.getByRole('tab', { name: 'JSONL' }).press('ArrowLeft');
@@ -206,6 +255,7 @@ test('open a JSONL document independently of the live run', async ({ page }) => 
   await pane.locator('input[type=file]').setInputFiles({ name: 'test.jsonl', mimeType: 'application/jsonl', buffer });
   await expect(pane.locator('.trace-problem')).toContainText('L2');
   await openConsole(page);
+  await expect(pane.locator('.console-log .log-side')).toHaveText(['guest #task-1:', 'guest #task-1:', 'host #stream-1:']);
   await expect(pane.locator('.console-log .log-prompt')).toHaveText(['›', '↳', '↳']);
   await expect(pane.locator('.console-log .log-note')).toContainText('Skipped 1 invalid line. L2');
   await expect(pane.locator('.console-log')).toContainText('host #stream-1: write [42]');
@@ -213,16 +263,20 @@ test('open a JSONL document independently of the live run', async ({ page }) => 
   await expect(pane.locator('.lane-span.read')).toHaveText('Read blocked');
   await pane.locator('.lane-mark.shared').click();
   await expect(pane.locator('.activity-detail')).toContainText('+1 ns');
+  await expect(pane.locator('.console-log [aria-current="true"]')).toContainText('stream.read #stream-1');
   await pane.getByRole('button', { name: 'Zoom in' }).click();
   await pane.getByRole('tab', { name: 'JSONL' }).click();
-  await expect(pane.locator('.json-lines button:disabled')).toContainText('invalid line');
-  const selected = pane.locator('.json-lines .chosen');
-  await expect(selected).toContainText('9007199254740994');
-  await selected.press('ArrowDown');
-  await expect(selected).toContainText('HostWrite');
-  await expect(selected).toBeFocused();
+  const editor = pane.locator('.json-editor');
+  await expect(editor).toHaveValue(buffer.toString());
+  await expect(pane.locator('.json-numbers .invalid')).toHaveText('2');
+  const selected = pane.locator('.json-numbers .chosen');
+  await expect(selected).toHaveText('3');
+  await editor.press('ArrowDown');
+  await expect(selected).toHaveText('4');
+  await expect(editor).toBeFocused();
   await pane.getByRole('button', { name: 'Back to live' }).click();
-  await expect(pane.locator('.json-lines')).toContainText('No observations yet');
+  await expect(editor).toHaveValue('');
+  await expect(editor).toBeEditable();
   await openConsole(page);
   await expect(pane.locator('trace-activity')).toBeHidden();
 });

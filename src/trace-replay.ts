@@ -46,7 +46,7 @@ export class TraceReplay implements AnswerSource {
 
   constructor(
     private readonly text: string,
-    private readonly options: { live?: AnswerSource; prefix?: boolean; interactive?: boolean } = {},
+    private readonly options: { live?: AnswerSource; prefix?: boolean; interactive?: boolean; onPrompt?: () => void } = {},
   ) {
     const document = trace.inspect(text);
     const invalid = document.skipped[0];
@@ -95,7 +95,11 @@ export class TraceReplay implements AnswerSource {
     if (this.options.prefix && start?.tag === 'Call' && !end && start.callId === call?.label) {
       const value = this.inputs.get(start);
       if (value !== undefined && !type) throw new Error(`L${start.sourceLine}: ${record.label} returns nothing`);
-      if (this.options.interactive && type && (!value || value === '?')) return undefined;
+      if (this.options.interactive && type && (!value || value === '?')) {
+        // A hole prompts directly, bypassing live defaults.
+        this.options.onPrompt?.();
+        return undefined;
+      }
       const input: Answer | undefined = value && value !== '?'
         ? { source: 'JSONL:' + start.sourceLine, value }
         : this.options.live?.answer(record, func, context, type);

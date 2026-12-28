@@ -1,13 +1,20 @@
 import { observations } from '../recording';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import {
   answerImport, applyImports, arg, call, callEntries, callEntry, choices, choose, download, expectCall, funcCard, importPrompt, loadExample,
   openHostResources, openImports, picker, resource, row, setDefaults, streamEntries, uploadFixture,
 } from './helpers';
 
 const PUBLIC_DIR = path.join(import.meta.dirname, '..', '..', 'public');
+
+async function expectTimelineHeight(view: Locator) {
+  // The sticky axis and up to three lanes, including overlapping spans.
+  const height = await view.locator('.activity-row').evaluateAll(rows =>
+    rows.slice(0, 4).reduce((sum, row) => sum + row.getBoundingClientRect().height, 0));
+  await expect.poll(() => view.evaluate(el => el.clientHeight)).toBe(height);
+}
 
 test('shows the welcome screen before a component is loaded', async ({ page }) => {
   await page.goto('./');
@@ -257,6 +264,36 @@ test.describe('variants', () => {
     await loadExample(page, 'variants.wasm');
   });
 
+  test('Timeline grows with the first three lanes and scrolls to the fourth', async ({ page }) => {
+    const view = page.locator('.activity-scroll');
+    const lanes = view.locator('.activity-row:not(.activity-axis)');
+    for (let n = 1; n <= 4; n++) {
+      await call(funcCard(page, 'invert-bool'));
+      await expect(lanes).toHaveCount(n);
+      await expectTimelineHeight(view);
+      await expect(lanes.last().locator('.lane-mark.chosen')).toBeInViewport();
+    }
+    await expect.poll(() => view.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  });
+
+  test('manual Timeline height survives new lanes and tab switches', async ({ page }) => {
+    const card = funcCard(page, 'invert-bool');
+    await call(card);
+    const view = page.locator('.activity-scroll');
+    await expect(view).toBeVisible();
+    await expectTimelineHeight(view);
+    const height = () => view.evaluate(el => el.clientHeight);
+    const initial = await height();
+    await page.locator('.console-split').getByRole('separator').press('Shift+ArrowUp');
+    await expect.poll(height).toBeGreaterThan(initial);
+    const resized = await height();
+    await call(card);
+    await expect(view.locator('.lane-mark')).toHaveCount(4);
+    await page.locator('#tab-JSONL').click();
+    await page.locator('#tab-Console').click();
+    await expect.poll(height).toBe(resized);
+  });
+
   test('requires selecting a case', async ({ page }) => {
     const card = funcCard(page, 'roundtrip-enum');
     await call(card);
@@ -396,8 +433,7 @@ test('stream and future pairs show both holders without pulling data', async ({ 
   const workspaceHeight = await page.locator('#workspace').evaluate(el => el.clientHeight);
   expect(await page.locator('.workspace-top').evaluate(el => el.clientHeight))
     .toBeCloseTo(workspaceHeight * 0.5, -1);
-  expect(await pane.locator('trace-activity').evaluate(el => el.clientHeight))
-    .toBeCloseTo(workspaceHeight * 0.13, -1);
+  await expectTimelineHeight(pane.locator('.activity-scroll'));
   await expect(pane.locator('.activity-tools')).toContainText('4 lanes');
   await page.getByRole('button', { name: '1 waitable set' }).click();
   const sets = page.getByRole('table', { name: 'Waitable sets' });
@@ -438,6 +474,7 @@ test('two async imports can be pending before the guest resumes', async ({ page 
   await pane.getByRole('button', { name: 'Timing' }).click();
   const calls = pane.locator('.lane-span.call');
   await expect(calls).toHaveCount(2);
+  await expectTimelineHeight(pane.locator('.activity-scroll'));
   const offsets = await calls.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
   expect(offsets[0]).not.toBe(offsets[1]);
   await pane.locator('.lane-mark[data-line="2"]').click();
@@ -488,7 +525,10 @@ test('host writes a stream and future while an export waits', async ({ page }) =
   await expect(consoleLog).toContainText('host #stream-1: done 1');
   await expect(consoleLog).toContainText('host #future-1: drop');
   await consoleLog.locator('[data-event="HostWrite"]').first().click();
-  await expect(page.locator('.json-lines .chosen')).toContainText('"HostWrite"');
+  const recording = await page.locator('.json-editor').inputValue();
+  const selected = Number(await page.locator('.json-numbers .chosen').textContent());
+  expect(recording.split('\n')[selected - 1]).toContain('"HostWrite"');
+  expect(recording).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
 });
 
 test('a reader returned by a guest can be passed to another export', async ({ page }) => {
@@ -538,6 +578,10 @@ test('mock HTTP response readers can be driven during an import prompt', async (
   await expect(marks.first()).toHaveAttribute('title', /\(#response-1, #future-2\)/);
   await expect(body.locator('.pair-history code')).toContainText('routes: GET /');
   await expect(bodyForm.locator('.host-value')).toContainText('routes: GET /');
+  const pinned = page.locator('.console-log [aria-current="true"]');
+  await page.locator('.lane-mark[data-line="1"]').click();
+  await expect(pinned).toContainText('wasi:http/handler');
+  await expect(pinned).toBeInViewport();
   await bodyForm.locator('wa-button', { hasText: 'Drop' }).click();
   await trailerForm.locator('wa-button', { hasText: 'Drop' }).click();
   await page.locator('.pair-row[data-id="#future-2"] .host-toggle').click();
@@ -546,19 +590,28 @@ test('mock HTTP response readers can be driven during an import prompt', async (
   const consoleLog = page.locator('.console-log');
   await expect(consoleLog).toContainText('host #future-2: drop');
   await expect(marks).toHaveText(['↔', '◆']);
+  await expect(pinned).toBeInViewport();
   await marks.first().click();
   await expect(page.locator('.activity-detail')).toContainText('(#response-1, #future-2)');
+  await expect(pinned).toContainText('(#response-1, #future-2)');
+  await expect(pinned).toBeInViewport();
   await expect(consoleLog).toContainText('stream.write #stream-1');
   await expect(consoleLog).toContainText('future.write #future-1');
   await expect(consoleLog).toContainText('host #stream-1: read 1024');
   await expect(consoleLog).toContainText('host #future-1: read 1');
   const [, jsonl] = await download(page, 'trace-export');
-  const events = observations(jsonl);
+  const events = observations(jsonl, false);
+  expect(jsonl).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
   await expect(consoleLog.locator('.log-entry > .log-call .log-prompt')).toHaveText('›');
   await expect(consoleLog.locator('.log-import .log-prompt[data-event="Call"]')).toHaveText(Array(5).fill('↳'));
   await expect(consoleLog.locator('[data-event]')).toHaveCount(events.length);
-  expect(await consoleLog.locator('[data-event]').evaluateAll(lines => lines.map(line => line.getAttribute('data-event'))))
-    .toEqual(events.map(event => Object.keys(event).find(key => /^[A-Z]/.test(key))));
+  expect(await consoleLog.locator('[data-event]').evaluateAll(lines => lines.map(line => ({
+    tag: line.getAttribute('data-event'),
+    side: line.closest('.log-call, .log-output, .log-observation')?.querySelector('.log-side')?.textContent,
+  })))).toEqual(events.map(event => ({
+    tag: Object.keys(event).find(key => /^[A-Z]/.test(key)),
+    side: event.side.Guest ? `guest ${event.side.Guest}:` : `host ${event.side.Host}:`,
+  })));
 });
 
 test('concurrent import results accept mock pairs and typed resource payloads', async ({ page }) => {

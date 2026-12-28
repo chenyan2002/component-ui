@@ -14,7 +14,7 @@ test a subcomponent before composing it with `wac`.
   guest calls it, the console prompts for its return value, and the guest waits for your answer. This includes methods of imported/host resources, which can also be passed to exports as mock arguments.
 - **Resource table.** Tracks each resource instance during its lifetime, and reports various meta data
   about the instance: the owner, the holder, the history of the instance (which call creates it, who moves/drops the instance).
-- **Deterministic replay.** The call logs can be saved locally and replayed in the [command line](#command-line).
+- **Deterministic replay.** Recordings can be saved locally and replayed in the [command line](#command-line).
   The recorded trace from [proxy-component](https://github.com/chenyan2002/proxy-component) can also be imported
   to replay in the browser.
 
@@ -33,13 +33,13 @@ Run `--help` to list its options.
 ```sh
 npm run build:cli
 node dist-cli/component-ui.mjs inspect public/resource.wasm
-node dist-cli/component-ui.mjs call public/resource.wasm 'new exports/x(5)' 'exports.test-imports()' --save run.txt
+node dist-cli/component-ui.mjs call public/resource.wasm 'new exports/x(5)' 'exports.test-imports()' --trace run.jsonl
 ```
 
-`--save` writes the run as an answers file, which `--answers` replays, checking every call, import
-and drop in order. `--trace run.jsonl` writes the same run as a trace in
-[proxy-component](https://github.com/chenyan2002/proxy-component)'s JSON Lines, which `--answers`
-reads too, as the answers file of the same lines.
+`--trace run.jsonl` writes [proxy-component](https://github.com/chenyan2002/proxy-component)'s JSON Lines.
+If a mock needs input, replace `"answer":"?"` with a WAVE result string and run
+`component-ui call public/resource.wasm --resume run.jsonl` to continue in place.
+Use `component-ui replay public/resource.wasm run.jsonl` to verify a complete recording.
 
 ### As a skill for agents
 

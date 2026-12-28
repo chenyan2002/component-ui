@@ -38,35 +38,42 @@ fn pair_binding(gamma: &Gamma, name: &str) -> Result<(Kind, EndPair), Error> {
 // A synchronous hook may run inside a longer WIT conversion. No work
 // interval spans a guest call, a host call or an await.
 struct Clock {
-    origin: Instant,
+    // A timed continuation starts at the end of the input. Keep the
+    // clock stationary while replaying, even inside a nested hook.
+    offset: Option<u64>,
+    origin: Option<Instant>,
     since: Option<u64>,
     spent: u64,
     depth: usize,
 }
 
 impl Clock {
-    fn new() -> Self {
+    fn new(input: Option<&[Line]>) -> Self {
         Self {
-            origin: Instant::now(),
+            offset: input.map_or(Some(0), |lines| lines.last()?.at),
+            origin: input.is_none().then(Instant::now),
             since: None,
             spent: 0,
             depth: 0,
         }
     }
 
-    fn now(&self) -> u64 {
-        self.origin.elapsed().as_nanos() as u64
+    fn now(&self) -> Option<u64> {
+        let elapsed = self
+            .origin
+            .map_or(0, |start| start.elapsed().as_nanos() as u64);
+        Some(self.offset?.saturating_add(elapsed))
     }
 
     fn begin(&mut self) -> u64 {
-        let now = self.now();
+        let Some(now) = self.now() else { return 0 };
         self.depth += 1;
         self.since.get_or_insert(now);
         now
     }
 
     fn end(&mut self) -> u64 {
-        let now = self.now();
+        let Some(now) = self.now() else { return 0 };
         self.depth -= 1;
         if self.depth == 0 {
             self.spent += now - self.since.take().unwrap();
@@ -75,11 +82,17 @@ impl Clock {
     }
 
     fn stamp(&mut self, line: &mut Line) {
-        let now = self.now();
+        let Some(now) = self.now() else {
+            line.at = None;
+            line.overhead = None;
+            line.called_at = None;
+            line.returned_at = None;
+            return;
+        };
         line.at = Some(now);
         // Serialization itself counts towards the next observation.
         line.overhead =
-            Some(std::mem::take(&mut self.spent) + now - self.since.replace(now).unwrap());
+            Some(std::mem::take(&mut self.spent) + (now - self.since.replace(now).unwrap()));
     }
 }
 
@@ -87,11 +100,22 @@ struct Observations {
     clock: Clock,
     pairs: Option<Pairs>,
     expected: Option<Cursor>,
+    ignore_import_args: bool,
     guest_progress: u32,
     prefix_left: Option<usize>,
     answers: HashMap<String, VecDeque<Option<String>>>,
     jsonl: String,
+    live_start: usize,
     mismatch: Option<String>,
+}
+
+impl Observations {
+    fn resume(&mut self) {
+        if self.expected.take().is_some() {
+            self.live_start = self.jsonl.len();
+            self.clock.origin = self.clock.offset.map(|_| Instant::now());
+        }
+    }
 }
 
 impl Writer for Observations {
@@ -99,33 +123,56 @@ impl Writer for Observations {
         if self.mismatch.is_some() {
             return;
         }
-        self.clock.stamp(&mut line);
         if let Some(pairs) = &self.pairs
             && let Err(error) = pairs.resolve(&mut line)
         {
             self.mismatch.get_or_insert(error);
             return;
         }
-        if let Some(cursor) = &mut self.expected
-            && let Err(error) = cursor.push(&line)
-        {
-            self.mismatch = Some(error);
-            return;
+        if let Some(cursor) = &mut self.expected {
+            let mut check = None;
+            // Independent host chains can advance out of file order. Read
+            // the matching side's timing before push consumes the event.
+            if let Some(input) = cursor.next_of(&line.side) {
+                line.at = input.at;
+                line.overhead = input.overhead;
+                line.called_at = input.called_at;
+                line.returned_at = input.returned_at;
+                // Compare against the recorded arguments only for the same
+                // import or destructor. Write the guest's actual line below.
+                if self.ignore_import_args {
+                    match (&line.event, &input.event) {
+                        (Event::Call(a), Event::Call(b))
+                            if a.method == b.method && a.subtask == b.subtask =>
+                        {
+                            check = Some(input.clone());
+                        }
+                        (Event::GuestDrop(_), Event::GuestDrop(_)) => check = Some(input.clone()),
+                        _ => {}
+                    }
+                }
+            }
+            if let Err(error) = cursor.push(check.as_ref().unwrap_or(&line)) {
+                self.mismatch = Some(error);
+                return;
+            }
+        } else {
+            self.clock.stamp(&mut line);
         }
         if matches!(line.side, Side::Guest(_)) {
             self.guest_progress += 1;
         }
+        self.jsonl.push_str(&trace::json(&line));
+        self.jsonl.push('\n');
         // A synchronous guest can run past the last input before JS gets
         // control again. Release the cursor in the accepting hook itself.
         if let Some(left) = &mut self.prefix_left {
             *left -= 1;
             if *left == 0 {
-                self.expected = None;
+                self.resume();
                 self.prefix_left = None;
             }
         }
-        self.jsonl.push_str(&trace::json(&line));
-        self.jsonl.push('\n');
     }
 }
 
@@ -168,6 +215,7 @@ impl Session {
         // at values here. The caller decides when to supply each one.
         let mut answers: HashMap<_, VecDeque<_>> = HashMap::new();
         let prefix_left = lines.as_ref().filter(|_| prefix).map(Vec::len);
+        let clock = Clock::new(lines.as_deref());
         let expected = lines.map(|lines| {
             for line in &lines {
                 match &line.event {
@@ -190,13 +238,15 @@ impl Session {
             Cursor::new(lines)
         });
         let writer = Observations {
-            clock: Clock::new(),
+            clock,
             guest_progress: 0,
             prefix_left,
             pairs: use_pairs.then(Pairs::default),
             expected,
+            ignore_import_args: false,
             answers,
             jsonl: String::new(),
+            live_start: 0,
             mismatch: None,
         };
         let rt = Runtime::new(sites, LocalGamma(Gamma::new()), Record::new(writer));
@@ -255,6 +305,15 @@ impl GuestSession for Session {
         Self::create(sites, use_pairs, Some(document::strict(&text)?), true)
     }
 
+    fn ignore_import_args(&self) {
+        self.0
+            .borrow_mut()
+            .rt
+            .mode_mut()
+            .trace_mut()
+            .ignore_import_args = true;
+    }
+
     fn replaying(&self) -> bool {
         self.0
             .borrow_mut()
@@ -271,7 +330,7 @@ impl GuestSession for Session {
                 cursor.finish().map_err(Error)?;
             }
             rt.finish()?;
-            rt.mode_mut().trace_mut().expected = None;
+            rt.mode_mut().trace_mut().resume();
             Ok(())
         })
     }
@@ -633,6 +692,26 @@ impl GuestSession for Session {
                 .and_then(|line| line.event.ready())
                 .map(|ready| ready.source.clone()))
         })
+    }
+
+    fn omit_timing(&self) {
+        let mut state = self.0.borrow_mut();
+        let writer = state.rt.mode_mut().trace_mut();
+        // A mock may be requested before the replay prefix finishes.
+        // Only timestamps produced by this live run can be discarded.
+        if writer.clock.offset.take().is_none() {
+            return;
+        }
+        writer.clock.origin = None;
+        if writer.expected.is_none() && writer.live_start < writer.jsonl.len() {
+            let mut lines = document::strict(&writer.jsonl[writer.live_start..])
+                .expect("recorder produced invalid JSONL");
+            for line in &mut lines {
+                writer.clock.stamp(line);
+            }
+            writer.jsonl.truncate(writer.live_start);
+            writer.jsonl.push_str(&trace::print(&lines));
+        }
     }
 
     fn snapshot(&self) -> String {

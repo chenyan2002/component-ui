@@ -169,6 +169,7 @@ export class Session implements Disposable {
   */
   static replayPrefix(sites: Array<HookSite>, usePairs: boolean, text: string): Session;
   replaying(): boolean;
+  ignoreImportArgs(): void;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
@@ -181,6 +182,7 @@ export class Session implements Disposable {
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
   sourceOf(instance: number, handle: number): string;
+  omitTiming(): void;
   snapshot(): string;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.

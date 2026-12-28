@@ -457,8 +457,16 @@ export class ComponentApp extends LitElement {
       const panel = this.consolePanel!;
       panel.log.clear();
       s.appliedCode = { ...code };
-      const answers = defaultsSource(() => panel.defaults);
-      const replay = s.replay = input ? new TraceReplay(input.text, { live: answers, prefix: input.prefix, interactive: true }) : undefined;
+      const omitTiming = () => {
+        if (isCurrent()) s.driver?.abi.session.omitTiming();
+      };
+      const answers = defaultsSource(() => {
+        omitTiming();
+        return panel.defaults;
+      });
+      const replay = s.replay = input ? new TraceReplay(input.text, {
+        live: answers, prefix: input.prefix, interactive: true, onPrompt: omitTiming,
+      }) : undefined;
       const driver = replay ? await replay.create(browserPlatform, s.component, panel.log)
         : await Driver.create(browserPlatform, s.component, panel.log, {
           importCode: s.appliedCode, answers,
@@ -506,9 +514,10 @@ export class ComponentApp extends LitElement {
       const { replay, driver } = s;
       if (replay && driver) {
         try {
+          if (this.consolePanel!.ignoreArgs) driver.abi.session.ignoreImportArgs();
           await driver.ctx.activity.track(() => replay.run(driver));
           if (isCurrent() && this.tracePane) {
-            this.tracePane.replayStatus = input?.prefix ? 'Live mocks' : 'Verified · Live mocks';
+            this.tracePane.replayStatus = input?.prefix ? 'Live mocks' : 'Replayed';
             this.tracePane.refresh();
           }
         } catch (err) {

@@ -1,4 +1,4 @@
-import { html, LitElement, nothing } from 'lit';
+import { html, LitElement, noChange, nothing, type PropertyValues } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
 import { throughLine, withHoles } from './trace-edit';
@@ -31,7 +31,9 @@ export class TracePane extends LitElement {
   @state() accessor view: typeof tabs[number] = 'Console';
   @state() accessor showActivity = true;
   @state() private accessor hasActivity = false;
-  private lastLine?: HTMLElement;
+  @state() private accessor manualHeight: number | undefined;
+  @query('.json-editor') accessor editor!: HTMLTextAreaElement | null;
+  @query('.json-numbers') accessor numbers!: HTMLElement | null;
   private jsonTop = 0;
   @state() accessor file: { text: string; name: string } | undefined = undefined;
   @query('trace-activity') accessor activity!: TraceActivity;
@@ -52,10 +54,20 @@ export class TracePane extends LitElement {
   }
 
   public reset() {
+    this.manualHeight = undefined;
     this.replayStatus = '';
     this.revert();
     this.file = undefined;
     this.view = 'Console';
+  }
+
+  private resizeTimeline(event: Event) {
+    const split = event.currentTarget as HTMLElementTagNameMap['wa-split-panel'];
+    if (split.disabled || split.hidden || event.target !== split) return;
+    // Web Awesome also emits reposition for our own size changes. Remember
+    // user adjustments in pixels so switching tabs can restore them.
+    const pixels = split.positionInPixels;
+    if (Math.abs(pixels - Number(split.getAttribute('position-in-pixels'))) > 0.5) this.manualHeight = pixels;
   }
 
   private navigateTabs(event: KeyboardEvent) {
@@ -101,21 +113,6 @@ export class TracePane extends LitElement {
     this.view = 'JSONL';
   }
 
-  // Pin a snapshot while editing. Select the first unanswered value so the
-  // same JSONL can be filled in the browser or by an agent on disk.
-  private async edit() {
-    this.edited = this.recording;
-    this.replayError = '';
-    await this.updateComplete;
-    const input = this.querySelector<HTMLTextAreaElement>('.json-editor')!;
-    const marker = /"answer"\s*:\s*"\?"/.exec(input.value);
-    input.focus();
-    if (marker) {
-      const start = marker.index + marker[0].length - 2;
-      input.setSelectionRange(start, start + 1);
-    }
-  }
-
   private async onFile() {
     const file = this.fileInput.files?.[0];
     this.fileInput.value = '';
@@ -134,14 +131,61 @@ export class TracePane extends LitElement {
     this.dispatchEvent(new CustomEvent(event, { bubbles: true }));
   }
 
-  protected updated() {
-    const line = this.querySelector<HTMLElement>('.json-lines .chosen') ?? undefined;
-    if (line && (line !== this.lastLine || this.activity.follow)) {
-      const viewport = line.parentElement!;
-      viewport.scrollTop = line.offsetTop - (viewport.clientHeight - line.offsetHeight) / 2;
-      this.jsonTop = viewport.scrollTop;
+  // Keep native caret movement and selection in the textarea. Only move the
+  // caret from outside when opening a recording or following a Timeline link.
+  protected updated(changed: PropertyValues<this>) {
+    const input = this.editor;
+    if (!input) return;
+    const opening = changed.has('view') || changed.has('file') || (changed.has('edited') && this.edited === undefined);
+    if (opening) {
+      this.jsonTop = 0;
+      const hole = /"answer"\s*:\s*"\?"/.exec(input.value);
+      const line = this.activity.current?.sourceLine ?? 1;
+      const offset = input.value.split('\n', line - 1).reduce((n, row) => n + row.length + 1, 0);
+      const select = hole && (changed.has('file') || this.activity.follow || changed.has('edited'));
+      const start = select ? hole.index + hole[0].length - 2 : offset;
+      input.setSelectionRange(start, start + (select ? 1 : 0));
+      if (select) input.focus({ preventScroll: true });
+      const row = input.value.slice(0, start).split('\n').length;
+      input.scrollTop = (row - 0.5) * parseFloat(getComputedStyle(input).lineHeight) - input.clientHeight / 2;
+    } else if (!this.file && this.edited === undefined && this.activity.follow) {
+      input.scrollTop = input.scrollHeight;
     }
-    this.lastLine = line;
+    this.syncScroll();
+  }
+
+  private syncScroll() {
+    if (!this.editor || !this.numbers) return;
+    const top = this.editor.scrollTop;
+    if (top < this.jsonTop - 1) this.activity.follow = false;
+    this.numbers.scrollTop = this.jsonTop = top;
+  }
+
+  private selectLine() {
+    const input = this.editor!;
+    const line = input.value.slice(0, input.selectionStart).split('\n').length;
+    const point = this.activity.points.find(p => p.sourceLine === line);
+    if (point) this.activity.select(point);
+  }
+
+  private renderJson() {
+    const text = this.recording;
+    const valid = new Set(this.activity.points.map(p => p.sourceLine));
+    const selected = this.activity.current?.sourceLine;
+    return html`
+      ${this.activity.issue ? html`<div class="trace-problem">${this.activity.issue}</div>` : nothing}
+      <div class="json-lines">
+        <div class="json-numbers" aria-hidden="true">
+          ${text.split('\n').map((row, i) => html`<div class=${i + 1 === selected ? 'chosen' : row.trim() && !valid.has(i + 1) ? 'invalid' : ''}>${i + 1}</div>`)}
+        </div>
+        <textarea class="json-editor" spellcheck="false" wrap="off" aria-label="Edit JSONL"
+          placeholder="Call an export or paste a JSONL recording."
+          .value=${live(text)} @scroll=${this.syncScroll} @keyup=${this.selectLine} @click=${this.selectLine}
+          @input=${(e: Event) => {
+            this.edited = (e.target as HTMLTextAreaElement).value;
+            this.replayError = '';
+          }}></textarea>
+      </div>`;
   }
 
   protected render() {
@@ -151,6 +195,8 @@ export class TracePane extends LitElement {
     const inConsole = this.view === 'Console';
     // Observe the first event even while the empty graph is collapsed.
     const expanded = this.showActivity && this.hasActivity;
+    // The split position includes half of the 4px divider.
+    const height = expanded && inConsole ? this.manualHeight ?? this.activity.preferredHeight + 2 : noChange;
     return html`
       <div class="panel-header trace-heading">
         <div class="trace-tabs" role="tablist" aria-label="Console view" @keydown=${this.navigateTabs}>
@@ -182,11 +228,8 @@ export class TracePane extends LitElement {
               ?disabled=${this.disabled} @click=${() => this.request('clear')}>
               <wa-icon name="eraser" label="Clear"></wa-icon>
             </wa-button>
-            ${json && !edited ? html`
-              <wa-button size="s" appearance="plain" class="trace-edit" ?disabled=${this.disabled || !this.activity?.points.length}
-                title="Edit this JSONL recording" @click=${this.edit}>Edit</wa-button>` : nothing}
             ${edited ? html`
-              <wa-button size="s" appearance="plain" title="Discard the edits, and follow the run again" @click=${() => this.revert()}>
+            <wa-button size="s" appearance="plain" title="Discard edits to this recording" @click=${() => this.revert()}>
                 Revert
               </wa-button>` : nothing}
             <wa-button size="s" class="trace-run" variant=${edited ? 'neutral' : 'brand'} ?disabled=${blocked}
@@ -215,7 +258,8 @@ export class TracePane extends LitElement {
         </span>
       </div>
       <div id="console-content" role="tabpanel" aria-labelledby="tab-${this.view}">
-        <wa-split-panel class="console-split" orientation="vertical" position="70"
+        <wa-split-panel class="console-split" orientation="vertical" primary="end"
+          position-in-pixels=${height} @wa-reposition=${this.resizeTimeline}
           ?hidden=${!inConsole} ?disabled=${!expanded}>
           <console-panel slot="start" .wasiShim=${this.wasiShim} .trace=${this.trace} .external=${edited || this.file !== undefined}
             @import-prompt=${() => { if (!this.file && !edited) this.view = 'Console'; }}
@@ -228,21 +272,15 @@ export class TracePane extends LitElement {
             .mode=${json ? 'json' : inConsole && this.showActivity ? 'graph' : 'console'}
             @activity-change=${(e: CustomEvent<boolean>) => {
               this.hasActivity = e.detail;
+              if ((edited || this.file) && this.editor === document.activeElement) this.selectLine();
               this.consolePanel.points = this.activity.points;
+              this.consolePanel.pinned = inConsole && this.showActivity && !this.activity.follow
+                ? this.activity.current?.number : undefined;
               this.consolePanel.traceIssue = this.activity.issue;
               this.requestUpdate();
             }}></trace-activity>
         </wa-split-panel>
-        ${json && edited ? html`
-          ${this.activity?.issue ? html`<div class="trace-problem">${this.activity.issue}</div>` : nothing}
-          <textarea class="json-editor" spellcheck="false" wrap="off" aria-label="Edit JSONL"
-            .value=${live(this.edited!)} @input=${(e: Event) => this.edited = (e.target as HTMLTextAreaElement).value}></textarea>
-        ` : json ? html`<div class="activity-scroll json-lines" @keydown=${(e: KeyboardEvent) => this.activity.key(e)}
-          @scroll=${(e: Event) => {
-            const offset = (e.currentTarget as HTMLElement).scrollTop;
-            if (offset < this.jsonTop - 1) this.activity.follow = false;
-            this.jsonTop = offset;
-          }}>${this.activity?.renderLines(this.file ? undefined : this.consolePanel.log)}</div>` : nothing}
+        ${json ? this.renderJson() : nothing}
         ${this.replayError ? html`<div class="trace-problem" role="alert">${this.replayError}</div>` : nothing}
       </div>
     `;

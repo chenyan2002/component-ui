@@ -7272,6 +7272,30 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				_jcoSyncCallFailure = callerFailure;
 			}
 		};
+		let abiMethodSessionIgnoreImportArgs;
+		Session.prototype.ignoreImportArgs = function ignoreImportArgs() {
+			const callerFailure = _jcoSyncCallFailure;
+			_jcoSyncCallFailure = null;
+			try {
+				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
+				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle1 = this[symbolRscHandle];
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				try {
+					abiMethodSessionIgnoreImportArgs(handle0);
+				} catch (err) {
+					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
+					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
+					throw err;
+				}
+				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
+				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
+				return;
+			} finally {
+				_jcoSyncCallFailure = callerFailure;
+			}
+		};
 		let abiMethodSessionResume;
 		Session.prototype.resume = function resume() {
 			const callerFailure = _jcoSyncCallFailure;
@@ -7431,6 +7455,30 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				}
 				if (typeof retCopy === "object" && retCopy.tag === "err") throw new ComponentError(retCopy.val);
 				return retCopy.val;
+			} finally {
+				_jcoSyncCallFailure = callerFailure;
+			}
+		};
+		let abiMethodSessionOmitTiming;
+		Session.prototype.omitTiming = function omitTiming() {
+			const callerFailure = _jcoSyncCallFailure;
+			_jcoSyncCallFailure = null;
+			try {
+				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
+				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle1 = this[symbolRscHandle];
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				try {
+					abiMethodSessionOmitTiming(handle0);
+				} catch (err) {
+					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
+					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
+					throw err;
+				}
+				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
+				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
+				return;
 			} finally {
 				_jcoSyncCallFailure = callerFailure;
 			}
@@ -7664,11 +7712,11 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 			const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable6, handle);
 			if (handleEntry.own) exports0["12"](handleEntry.rep);
 		}
-		function trampoline2(handle) {
+		const trampoline2 = (rep) => rscTableCreateOwn(HANDLE_INDEX_SPACES, handleTable7, rep);
+		function trampoline3(handle) {
 			const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle);
 			if (handleEntry.own) exports0["11"](handleEntry.rep);
 		}
-		const trampoline3 = (rep) => rscTableCreateOwn(HANDLE_INDEX_SPACES, handleTable7, rep);
 		function trampoline4(handle) {
 			const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable1, handle);
 			if (handleEntry.own) {
@@ -7759,8 +7807,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 			__proto__: null,
 			["[export]local:bindgen/abi"]: {
 				__proto__: null,
-				["[resource-drop]session"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline2), true), { _jcoMaySuspend: false }),
-				["[resource-new]session"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline3), true), { _jcoMaySuspend: false })
+				["[resource-drop]session"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline3), true), { _jcoMaySuspend: false }),
+				["[resource-new]session"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline2), true), { _jcoMaySuspend: false })
 			},
 			["[export]local:bindgen/trace"]: {
 				__proto__: null,
@@ -7974,9 +8022,11 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		abiMethodSessionNextSource = exports1["local:bindgen/abi#[method]session.next-source"];
 		abiStaticSessionReplayPrefix = exports1["local:bindgen/abi#[static]session.replay-prefix"];
 		abiMethodSessionReplaying = exports1["local:bindgen/abi#[method]session.replaying"];
+		abiMethodSessionIgnoreImportArgs = exports1["local:bindgen/abi#[method]session.ignore-import-args"];
 		abiMethodSessionResume = exports1["local:bindgen/abi#[method]session.resume"];
 		abiMethodSessionGuestProgress = exports1["local:bindgen/abi#[method]session.guest-progress"];
 		abiMethodSessionSourceOf = exports1["local:bindgen/abi#[method]session.source-of"];
+		abiMethodSessionOmitTiming = exports1["local:bindgen/abi#[method]session.omit-timing"];
 		abiMethodSessionSnapshot = exports1["local:bindgen/abi#[method]session.snapshot"];
 		abiMethodSessionFinish = exports1["local:bindgen/abi#[method]session.finish"];
 		abiPrepare = exports1["local:bindgen/abi#prepare"];

@@ -135,10 +135,36 @@ test('interleaved sessions keep separate labels and preserve the accepted prefix
   assert.deepEqual(begin(second), { task, id, answer: '2' });
   assert.throws(() => first.ret(id, '3', undefined), /but the run has/);
   assert.throws(() => first.finish(), /but the run has/);
-  assert.deepEqual(inspect(first.snapshot()).observations.map(r => r.display), inspect(prefix).observations.map(r => r.display));
+  assert.equal(first.snapshot(), prefix);
   second.ret(id, '2', undefined);
   second.exportRet(task, '2', []);
-  second.finish(); // The cursor checks the events, ignoring fresh timestamps.
+  assert.equal(second.finish(), text);
+});
+
+test('replay preserves optional timing fields at full u64 precision', t => {
+  const text = [
+    '{"side":{"Guest":"#task-1"},"Export":{"method":"m.run","args":[]},"at":9007199254740993}',
+    '{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"m.get","args":["1"]}}',
+    '{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":"2"},"at":9007199254741021,"overhead":0,"called_at":9007199254740997,"returned_at":9007199254741011}',
+    '{"side":{"Host":"#task-1"},"ExportRet":{"ret":"2"}}',
+  ].join('\n') + '\n';
+  const replay = own(t, Session.replay([], false, text));
+  const { task, id } = begin(replay);
+  replay.ret(id, '2', { calledAt: 1n, returnedAt: 2n });
+  replay.exportRet(task, '2', []);
+  assert.equal(replay.finish(), text);
+});
+
+test('timing follows independent host events and stays intact when a mock takes over', t => {
+  const first = '{"side":{"Host":"#stream-1"},"HostDrop":null,"at":10}\n';
+  const second = '{"side":{"Host":"#stream-2"},"HostDrop":null,"at":20}\n';
+  const session = own(t, Session.replayPrefix([], false, first + second));
+  session.hostDrop('#stream-2');
+  session.hostDrop('#stream-1');
+  assert.equal(session.snapshot(), second + first);
+  session.hostDrop('#stream-3');
+  session.omitTiming();
+  assert.equal(session.finish(), second + first + '{"side":{"Host":"#stream-3"},"HostDrop":null}\n');
 });
 
 test('a session cannot finish with an open task or an unconsumed trace', t => {

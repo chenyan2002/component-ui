@@ -172,7 +172,7 @@ test('Export captures defaults and a pending import in a resumable recording', a
   await expect(importPrompt(page)).toBeVisible();
   const [name, text] = await download(page, 'trace-export');
   expect(name).toBe('resource.jsonl');
-  const events = observations(text);
+  const events = observations(text, false);
   expect(events.filter(event => event.Ret).map(event => event.Ret.ret)).toEqual(['#y-1', '10', null, '20', '#y-2']);
   expect(events.at(-1).Call.args).toEqual(['#borrow-y-2']);
   await page.locator('#tab-JSONL').click();
@@ -186,7 +186,7 @@ test('Export captures defaults and a pending import in a resumable recording', a
   await call(funcCard(page, 'test-imports'));
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
   const [, again] = await download(page, 'trace-export');
-  const next = observations(again);
+  const next = observations(again, false);
   expect(next.at(-1).answer).toBe('?');
   expect(next.slice(0, -1)).toEqual(events.slice(0, next.length - 1));
 });

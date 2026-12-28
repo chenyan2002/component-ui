@@ -77,11 +77,15 @@ interface abi {
         /// Check exactly this prefix, then keep recording on the same instance.
         replay-prefix: static func(sites: list<hook-site>, use-pairs: bool, text: string) -> result<session, string>;
         replaying: func() -> bool;
+        /// Keep actual import arguments and guest drop labels when updating a recording.
+        ignore-import-args: func();
         /// Verify a complete recording and release the cursor for further calls.
         resume: func() -> result<_, string>;
         /// Accepted observations on the single guest chain, excluding independent host completions.
         guest-progress: func() -> result<u32, string>;
         source-of: func(instance: u32, handle: u32) -> result<string, string>;
+        /// Discard timing for live observations, preserving any replayed prefix.
+        omit-timing: func();
         snapshot: func() -> string;
         finish: func() -> result<string, string>;
     }

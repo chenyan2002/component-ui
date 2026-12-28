@@ -118,12 +118,19 @@ run before releasing the cursor. `finish()` also closes the session.
 
 ## Recording
 
-Each session uses a monotonic clock. The writer sets `at` and `overhead` in
+Live recording uses a monotonic clock. The writer sets `at` and `overhead` in
 nanoseconds on every observation. The latter counts work since the previous
 stamp, including serialization of that line. Use `AbiStore.work` for synchronous
 WAVE conversion and resource bookkeeping. End the span before invoking guest
 or host code. Pass the host interval to `ret`. The proxy runtime carries it
 to the observation that delivers a pending result.
+
+During replay the writer copies all four optional timing fields from the
+matching event on the cursor's chain. The clock stays paused until the cursor
+is released. A continuation starts from the final input timestamp, or stays
+untimed if the last event has no timestamp. The browser calls
+`session.omitTiming()` on the first UI mock. This removes timing from the
+live portion of the recording and preserves the replayed prefix.
 
 The [import observer](../../src/import-observer.ts) forwards calls and guest
 drops. The [host copy observer](../../src/host-copies.ts) uses jco's pair

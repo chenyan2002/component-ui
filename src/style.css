@@ -135,8 +135,9 @@ pre {
 }
 .console-split {
   grid-auto-columns: minmax(0, 1fr);
-  --min: min(40%, 8rem);
-  --max: calc(100% - min(40%, 5.5rem));
+  --divider-width: 4px;
+  --min: min(40%, 5.5rem);
+  --max: calc(100% - min(40%, 8rem));
 }
 .console-split::part(divider) { background: transparent; }
 .console-split[disabled] {
@@ -479,10 +480,11 @@ trace-pane {
 }
 .json-editor {
   flex: 1;
+  min-width: 0;
   resize: none;
   min-height: 0;
   padding: var(--wa-space-s) var(--wa-space-m);
-  font: var(--wa-font-size-s)/1.6 var(--wa-font-family-code);
+  font: inherit;
   color: inherit;
   background: var(--paper);
   border: none;
@@ -522,6 +524,12 @@ trace-pane {
   color: var(--wa-color-text-quiet);
   font-family: var(--wa-font-family-body);
 }
+.console-log [aria-current="true"] {
+  background: var(--accent);
+  outline: 1px solid var(--guest);
+  border-radius: var(--wa-border-radius-s);
+}
+.log-output[aria-current="true"] pre { background: transparent; }
 .log-entry {
   padding: var(--wa-space-s) var(--wa-space-m);
   border-bottom: var(--wa-border-width-s) solid var(--wa-color-surface-border);
@@ -590,6 +598,13 @@ button.log-prompt:hover, button.log-prompt:focus-visible {
   white-space: pre-wrap;
   min-width: 0;
 }
+.log-side {
+  white-space: nowrap;
+  color: var(--guest);
+  font: var(--wa-font-size-xs) var(--wa-font-family-code);
+}
+.log-side.host { color: var(--host); }
+.log-output .log-side { padding-top: var(--wa-space-xs); }
 .log-subtask {
   color: var(--wa-color-text-quiet);
   font-size: var(--wa-font-size-xs);
