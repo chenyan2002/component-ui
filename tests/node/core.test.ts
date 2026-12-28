@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { parse } from '@bytecodealliance/jco';
 import { Driver } from '../../src/driver';
+import { initDraft, parseArgs } from '../../src/draft';
 import { formatValue } from '../../src/wave';
 import { AnswerSource } from '../../src/answering';
 import { abi, trace as inspector } from '../../src/bindgen';
@@ -93,11 +94,11 @@ test('an import without an implementation waits for its answer', async t => {
   assert.deepEqual(records(s.log), [
     {
       kind: 'export', callKind: 'func', iface: 'docs:calculator/calculate@0.1.0', func: 'eval-expression', args: ['add', '1', '2'],
-      callee: 'docs:calculator/calculate@0.1.0.eval-expression', label: 'docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)',
+      traceId: '#task-1', callee: 'docs:calculator/calculate@0.1.0.eval-expression', label: 'docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)',
     },
     {
       kind: 'import', callKind: 'func', iface: 'docs:adder/add@0.1.0', func: 'add', args: ['1', '2'],
-      callee: 'docs:adder/add@0.1.0.add', label: 'docs:adder/add@0.1.0.add(1, 2)',
+      traceId: '#subtask-1', callee: 'docs:adder/add@0.1.0.add', label: 'docs:adder/add@0.1.0.add(1, 2)',
     },
   ]);
 });
@@ -126,12 +127,12 @@ test('calls on resources are recorded with their resource and instance', async (
   assert.deepEqual(records(s.log), [
     {
       kind: 'export', callKind: 'constructor', iface: 'exports', resource: 'x', func: 'constructor', args: ['5'],
-      callee: 'new exports/x', label: 'new exports/x(5)',
+      traceId: '#task-1', callee: 'new exports/x', label: 'new exports/x(5)',
     },
     // A method's instance is its first argument.
     {
       kind: 'export', callKind: 'method', iface: 'exports', resource: 'x', func: 'get-a', self: '#borrow-x-1', args: ['#borrow-x-1'],
-      callee: 'exports/x.get-a', label: 'exports/x.get-a(#borrow-x-1)',
+      traceId: '#task-2', callee: 'exports/x.get-a', label: 'exports/x.get-a(#borrow-x-1)',
     },
     {
       kind: 'export', callKind: 'drop', iface: 'exports', resource: 'x', func: 'drop', self: '#x-1', args: [],
@@ -234,6 +235,10 @@ test('a mock write can block before a guest read, complete partially or lose its
   const driver = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {}, true);
   t.after(() => driver.abi.dispose());
   const { mocks, session } = driver.abi;
+  const types = [WIT.Stream(WIT.U8), WIT.U32];
+  assert.equal(parseArgs(types, types.map(initDraft), driver.registry), undefined);
+  assert.equal(driver.abi.pairs.size, 0);
+  const seen = new Set<string>();
   for (const size of [1, 0]) {
     const stream = mocks.create(WIT.Stream(WIT.U8)).writer;
     const future = mocks.create(WIT.Future(WIT.U32)).writer;
@@ -242,6 +247,11 @@ test('a mock write can block before a guest read, complete partially or lose its
     const write = stream.write(Uint8Array.of(7, 8, 9));
     await blocked(driver, stream.label, 'writable');
     await blocked(driver, future.label, 'readable');
+    const [set] = driver.abi.sets.rows();
+    assert.equal(set.waiting, 1);
+    assert.deepEqual(set.members, [{ label: future.label, operation: 'read', ready: false }]);
+    assert.ok(!seen.has(set.label));
+    seen.add(set.label);
     assert.equal(session.snapshot().split('\n').filter(line =>
       line.includes(stream.label) && line.includes('HostDone')).length, 0);
     await assert.rejects(future.drop(), /without first writing/);
@@ -250,6 +260,7 @@ test('a mock write can block before a guest read, complete partially or lose its
     assert.deepEqual(await write, { count: size, result: size ? 'completed' : 'dropped' });
     await Promise.all([stream.drop(), future.drop()]);
     assert.equal(await run, undefined);
+    assert.equal(driver.abi.sets.size, 0);
     assert.deepEqual(session.pairBindings(), []);
   }
   const trace = session.finish().trim().split('\n').map(line => JSON.parse(line));
@@ -313,6 +324,26 @@ test('mock streams queue host operations and drain a returned reader', { timeout
   assert.deepEqual(session.pairBindings(), []);
 });
 
+test('passing a lifted stream back transfers the same pair without host copies', { timeout: 5000 }, async t => {
+  const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
+    answers: { answer: () => undefined },
+  });
+  t.after(() => driver.abi.dispose());
+  const { mocks, session, pairs } = driver.abi;
+  await driver.run('test:p3s/api.produce(4)', '#stream-1');
+  assert.deepEqual(mocks.choices(WIT.Stream(WIT.U8)), ['#stream-1']);
+  assert.deepEqual(mocks.choices(WIT.Stream(WIT.U32)), []);
+  assert.deepEqual(mocks.choices(WIT.Future(WIT.U8)), []);
+  await assert.rejects(driver.run('test:p3s/api.count(#stream-2)'), /Expected a live/);
+  assert.equal(await driver.run('test:p3s/api.count(#stream-1)', '10'), undefined);
+  await driver.ctx.exports._util.whenIdle();
+  assert.equal(pairs.size, 1);
+  assert.ok(pairs.rows()[0].history.includes('Reader passed to guest'));
+  assert.deepEqual(mocks.choices(WIT.Stream(WIT.U8)), []);
+  assert.deepEqual(session.pairBindings(), []);
+  assert.doesNotMatch(session.finish(), /Host(Read|Write|Done)/);
+});
+
 test('the host can read a stream while the import receiving it still awaits an answer', { timeout: 5000 }, async t => {
   const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
     answers: { answer: () => undefined },
@@ -341,6 +372,24 @@ test('disposing the store rejects queued mock operations', async () => {
   driver.abi.dispose();
   await assert.rejects(write, /closed/);
   await assert.rejects(drop, /closed/);
+});
+
+test('timeline shows pair transfers in WAVE values without changing trace dependencies', () => {
+  const side = { Guest: '#task-1' };
+  const rows = [
+    { side, Export: { method: 'run', args: ['some(#stream-1)', '"#future-99"'] } },
+    { side, Call: { subtask: '#subtask-1', method: 'host.get', args: ['#stream-1'] } },
+    { side, Callback: { source: '#subtask-1', event: { Subtask: { ret: 'ok((#fields-1, #trailers))' } } } },
+    { side: { Host: '#task-1' }, ExportRet: { ret: '(#future-2, #stream-1)' } },
+    { side: { Host: '#trailers' }, HostDrop: null },
+  ];
+  const { observations } = inspector.inspect(rows.map(row => JSON.stringify(row)).join('\n'));
+  const { lanes, points } = timeline(observations);
+  assert.deepEqual(lanes.map(lane => [lane.label, lane.marks.map(p => p.number)]), [
+    ['#task-1', [1, 2, 3, 4]], ['#stream-1', [1, 2, 4]], ['#trailers', [3, 5]], ['#future-2', [4]],
+  ]);
+  assert.deepEqual(points.map(p => p.predecessors), observations.map(o => o.predecessors));
+  assert.ok(points.every(p => !p.with.length));
 });
 
 test('host streams and futures keep their labels when lowered into the guest', async t => {
@@ -461,7 +510,8 @@ test('stream lifts and a top-level future result keep their labels through host 
   await driver.run('test:p3s/api.resolve(4)', '40');
   const history = driver.abi.pairs.rows().find(pair => pair.label === '#stream-2')!.history;
   assert.deepEqual(history.slice(3), [
-    'Host read 4 items', 'Host dropped reader', 'Guest wrote 4 items (reader closed)', 'Guest dropped writer',
+    { description: 'Host read 4 items', value: '[1, 2, 3, 4]' },
+    'Host dropped reader', 'Guest wrote 4 items (reader closed)', 'Guest dropped writer',
   ]);
   const rows = driver.abi.session.finish().trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(rows.find(row => row.Call)?.Call.args, ['#stream-1']);

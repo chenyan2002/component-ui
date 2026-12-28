@@ -165,6 +165,8 @@ test('pair IDs stay local and stream and future labels survive a handoff to the 
   const task = session.openExport();
   session.startExport(task, 'm.make', []);
   session.openPair(id, true, undefined);
+  // Inspecting a waitable without a binding must leave the session usable.
+  assert.throws(() => session.sourceOf(2, 5), /no live pair/);
   const label = session.sourceOf(2, 4);
   assert.equal(label, '#stream-1');
   assert.deepEqual(session.pairBindings(), [[label, { readable: 'guest', writable: 'guest' }]]);

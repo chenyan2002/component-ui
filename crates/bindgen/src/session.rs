@@ -559,19 +559,20 @@ impl GuestSession for Session {
     }
 
     fn source_of(&self, instance: u32, handle: u32) -> Result<String, String> {
-        self.hook(|rt| {
-            let slot = Location::GuestHandle(Slot::new(instance, handle));
-            if let Some(label) = rt.ctx().label_of(Kind::Subtask, slot) {
-                return Ok(format!("#{label}"));
-            }
-            let Some(pairs) = &rt.mode_mut().trace_mut().pairs else {
-                return Ok(format!("@{instance}:{handle}"));
-            };
-            pairs
-                .label(instance, handle)
-                .map(str::to_owned)
-                .ok_or_else(|| Error(format!("no live pair for @{instance}:{handle}")))
-        })
+        // A waitable may outlive its subtask label. Inspecting it must neither
+        // charge the recorder's clock nor latch a failure through hook().
+        let rt = &mut self.0.borrow_mut().rt;
+        let slot = Location::GuestHandle(Slot::new(instance, handle));
+        if let Some(label) = rt.ctx().label_of(Kind::Subtask, slot) {
+            return Ok(format!("#{label}"));
+        }
+        let Some(pairs) = &rt.mode_mut().trace_mut().pairs else {
+            return Ok(format!("@{instance}:{handle}"));
+        };
+        pairs
+            .label(instance, handle)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("no live pair for @{instance}:{handle}"))
     }
 
     fn next_source(&self) -> Result<Option<String>, String> {

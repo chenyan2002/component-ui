@@ -8,6 +8,8 @@ import { FormContext, renderField, typeName } from './form';
 import { collapsedFrames } from './frames';
 import { ImportPrompt } from './log';
 import { TraceEdit } from './trace-edit';
+import { consoleObservations } from './console-observations';
+import type { Point } from './trace-model';
 
 // The choices of how imports are answered, as the CLI's `--defaults` levels.
 const LEVELS: Array<{ level: DefaultsLevel; label: string; description: TemplateResult }> = [
@@ -166,6 +168,10 @@ export class ConsolePanel extends LitElement {
     this.dispatchEvent(new Event('log-change', { bubbles: true }));
   });
   @property({ attribute: false }) accessor trace: ConsoleTrace | undefined = undefined;
+  @property({ attribute: false }) accessor points: Point[] = [];
+  @property({ attribute: false }) accessor traceIssue = '';
+  @property({ attribute: false }) accessor external = false;
+  private observations = consoleObservations([], []);
   // The entry whose trace menu is open.
   @state() accessor menuFor: CallEntry | ImportEntry | undefined = undefined;
   @state() private accessor timingFor: CallEntry | undefined = undefined;
@@ -260,7 +266,7 @@ export class ConsolePanel extends LitElement {
 
   protected firstUpdated() {
     this.resizes.observe(this.content);
-    // The first recorded event opens Activity and shortens the visible log.
+    // The first recorded event opens Timeline and shortens the visible log.
     this.resizes.observe(this.list);
   }
 
@@ -300,27 +306,57 @@ export class ConsolePanel extends LitElement {
   }
 
   protected render() {
+    const { entries } = this.log;
+    this.observations = consoleObservations(this.external ? [] : entries, this.points);
     return html`
       ${this.renderSettings()}
       <div class="console" @scroll=${() => this.onScroll()}>
         <div class="console-log">
-          ${this.log.entries.length === 0
-            ? html`<div class="console-empty">Call a function to see results here.</div>`
-            : this.log.entries.map((entry) => this.renderEntry(entry))}
+          ${this.traceIssue ? html`<div class="log-note">${this.traceIssue}</div>`
+            : this.external && !this.points.length ? html`<div class="console-empty">No recorded events.</div>` : nothing}
+          <div ?hidden=${this.external}>
+            ${entries.length === 0 && !this.points.length
+              ? html`<div class="console-empty">Call a function to see results here.</div>`
+              : entries.map((entry) => this.renderEntry(entry))}
+          </div>
+          ${this.renderObservations(this.observations.rest)}
         </div>
       </div>
     `;
+  }
+
+  private prompt(arrow: '›' | '↳', point?: Point) {
+    if (!point) return html`<span class="log-prompt">${arrow}</span>`;
+    return html`<button class="log-prompt" data-event=${point.tag}
+      title=${point.display} aria-label="Show JSONL line ${point.sourceLine}"
+      @click=${() => this.dispatchEvent(new CustomEvent('show-observation', { detail: point }))}>${arrow}</button>`;
+  }
+
+  private renderObservations(points?: Point[]) {
+    return points?.map(point => {
+      const delivered = point.spans.some(span => span.kind === 'call' && span.end === point);
+      return html`<div class="log-observation">
+        ${this.prompt(point.tag === 'Export' ? '›' : '↳', point)}
+        <code class=${delivered ? 'log-import-output' : ''}>${point.display}</code>
+      </div>`;
+    });
   }
 
   // An import the UI called directly, e.g. a host resource's static, is the call it is under, so
   // only its prompt and detail show there.
   private renderImport(entry: ImportEntry, same = false, exportNs?: number) {
     const duration = importDuration(entry);
-    return html`<div class="log-import ${entry.status}">
+    const lines = this.observations.lines.get(entry);
+    const subtask = lines?.start.tag === 'Call' && !lines.result ? lines.start : undefined;
+    return html`${this.renderObservations(lines?.before)}<div class="log-import ${entry.status}"
+      data-subtask=${entry.record.traceId ?? nothing} tabindex="-1">
       ${same ? nothing : html`<div class="log-call">
-        <span class="log-prompt">↳</span>
+        ${this.prompt('↳', lines?.start)}
         <code>${entry.record.label}</code>
-        ${!entry.output ? nothing : html`<span class="log-import-output">= <code>${entry.output}</code></span>`}
+        ${subtask ? html`<span class="log-subtask">${subtask.callId}</span>` : nothing}
+        ${!entry.output || subtask?.spans[0]?.end ? nothing
+          : html`<span class="log-import-output" data-event=${lines?.result?.tag ?? nothing}>= <code>${entry.output}</code></span>`}
+        ${lines?.result && !entry.output ? html`<span class="muted" data-event=${lines.result.tag}>= ()</span>` : nothing}
         ${renderDefault(entry)}
         ${this.renderMenu(entry)}
         ${duration === undefined ? nothing : renderRecordedDuration(duration, exportNs)}
@@ -415,9 +451,10 @@ export class ConsolePanel extends LitElement {
     const elapsed = entry.elapsed === undefined ? undefined : `${entry.elapsed} ms`;
     const meta = entry.record?.kind === 'export' ? elapsed
       : elapsed === undefined ? entry.time : `${entry.time} · ${elapsed}`;
-    return html`<div class="log-entry ${entry.status}">
+    const lines = this.observations.lines.get(entry);
+    return html`${this.renderObservations(lines?.before)}<div class="log-entry ${entry.status}">
       <div class="log-call">
-        <span class="log-prompt">›</span>
+        ${this.prompt('›', lines?.start)}
         <code>${entry.label}</code>
         ${this.renderMenu(entry)}
         ${waiting ? html`<span class="log-meta waiting">waiting for an import</span>`
@@ -437,9 +474,10 @@ export class ConsolePanel extends LitElement {
       ${imports.length > 0
         ? html`<div class="log-imports">${imports.map((i) => this.renderImport(i, isCall(i), exportNs))}</div>`
         : nothing}
+      ${this.renderObservations(lines?.beforeResult)}
       ${!entry.output
-        ? nothing
-        : html`<div class="log-output">
+        ? lines?.result ? this.renderObservations([lines.result]) : nothing
+        : html`<div class="log-output" data-event=${lines?.result?.tag ?? nothing}>
             <pre>${entry.output}${renderDefault(entry.imports.find(isCall))}</pre>
             <wa-copy-button class="log-copy" .value=${entry.output}></wa-copy-button>
           </div>`}

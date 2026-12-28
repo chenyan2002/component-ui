@@ -374,6 +374,7 @@ test('stream and future pairs show both holders without pulling data', async ({ 
     await expect(pair.locator('.instance-holders')).toHaveText(['held by guest', 'held by host']);
   }
   const ends = pairs.first().locator('wa-tag');
+  await expect(pairs.locator('.host-toggle')).toHaveCount(0);
   await expect(pairs.first().locator('.pair-history li')).toHaveText([
     'Pair created by guest', 'Reader passed to host', 'Guest write blocked',
   ]);
@@ -398,6 +399,14 @@ test('stream and future pairs show both holders without pulling data', async ({ 
   expect(await pane.locator('trace-activity').evaluate(el => el.clientHeight))
     .toBeCloseTo(workspaceHeight * 0.13, -1);
   await expect(pane.locator('.activity-tools')).toContainText('4 lanes');
+  await page.getByRole('button', { name: '1 waitable set' }).click();
+  const sets = page.getByRole('table', { name: 'Waitable sets' });
+  await expect(sets.locator('.set-toggle')).toBeInViewport();
+  await expect(sets).toContainText('Waiting');
+  await expect(sets).toContainText('#stream-1 write');
+  await expect(sets).toContainText('#future-1 write');
+  await sets.locator('.set-toggle').click();
+  await expect(page.locator('.lane-label.set-member')).toHaveCount(2);
   const view = pane.locator('.activity-scroll');
   await pane.getByRole('button', { name: 'Zoom in' }).click();
   await expect.poll(() => view.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
@@ -420,6 +429,9 @@ test('two async imports can be pending before the guest resumes', async ({ page 
   expect(events[3].WaitableSetPoll).toBeNull();
   expect(events[4].WaitableSetWait.source).toBe('#subtask-2');
   expect(events[5].WaitableSetWait.source).toBe('#subtask-1');
+  await expect(page.locator('.console-log .log-observation code')).toContainText([
+    'waitable-set.poll -> none', 'waitable-set.wait -> #subtask-2', 'waitable-set.wait -> #subtask-1',
+  ]);
   expect(events[7].ExportRet.ret).toBe('10201010');
   expect(text.match(/"called_at":/g)).toHaveLength(2);
   const pane = page.locator('trace-pane');
@@ -432,4 +444,169 @@ test('two async imports can be pending before the guest resumes', async ({ page 
   await expect(pane.locator('.activity-detail')).toContainText('Go to L6');
   await pane.getByRole('button', { name: 'Go to L6' }).click();
   await expect(pane.locator('.activity-detail')).toContainText('Return to observation');
+});
+
+test('host writes a stream and future while an export waits', async ({ page }) => {
+  await uploadFixture(page, 'async/copies.wat');
+  await page.locator('.activity-toggle').click();
+  const take = funcCard(page, 'take');
+  await expect(picker(take)).toHaveJSProperty('value', '+mock');
+  await call(take);
+  const stream = page.locator('.pair-row[data-id="#stream-1"]');
+  const future = page.locator('.pair-row[data-id="#future-1"]');
+  const streamForm = page.locator('.host-actions[data-id="#stream-1"]');
+  const futureForm = page.locator('.host-actions[data-id="#future-1"]');
+  const sets = page.getByRole('table', { name: 'Waitable sets' });
+  await expect(sets).toContainText('#future-1 read');
+  await expect(sets).toContainText('Waiting');
+  await sets.locator('.set-toggle').click();
+  await expect(sets).toContainText('No event');
+  await sets.locator('.set-members button').click();
+  await expect(future).toBeFocused();
+  await stream.locator('.host-toggle').click();
+  await streamForm.locator('textarea').fill('abc');
+  await streamForm.locator('wa-button', { hasText: 'Write' }).click();
+  await expect(stream).toContainText('Host write blocked');
+  const consoleLog = page.locator('.console-log');
+  await expect(consoleLog).toContainText('future.read #future-1');
+  await expect(consoleLog).toContainText('host #stream-1: write b"abc"');
+  await future.locator('.host-toggle').click();
+  await futureForm.locator('wa-button', { hasText: 'Write' }).click();
+  await expect(futureForm.locator('.field-error')).toContainText('Expected an integer');
+  await futureForm.locator('input').fill('1');
+  await futureForm.locator('wa-button', { hasText: 'Write' }).click();
+  await expectCall(page, 'test:mock/api.take(#stream-1, #future-1)', 'ok', '97');
+  await expect(sets).toHaveCount(0);
+  await expect(streamForm).toContainText('Wrote 1 of 3 items');
+  await stream.locator('.pair-history button').click();
+  await expect(stream.locator('.pair-history code')).toHaveText('b"a"');
+  await streamForm.locator('wa-button', { hasText: 'Drop' }).click();
+  await futureForm.locator('wa-button', { hasText: 'Drop' }).click();
+  await expect(page.locator('.pair-row.dead')).toHaveCount(2);
+  await expect(consoleLog).toContainText('host #future-1: write [1]');
+  await expect(consoleLog).toContainText('stream.read #stream-1');
+  await expect(consoleLog).toContainText('host #stream-1: done 1');
+  await expect(consoleLog).toContainText('host #future-1: drop');
+  await consoleLog.locator('[data-event="HostWrite"]').first().click();
+  await expect(page.locator('.json-lines .chosen')).toContainText('"HostWrite"');
+});
+
+test('a reader returned by a guest can be passed to another export', async ({ page }) => {
+  await uploadFixture(page, 'async/copies.wat');
+  const make = funcCard(page, 'make');
+  await arg(make, 0).locator('input').fill('1');
+  await call(make);
+  await expectCall(page, 'test:mock/api.make(1)', 'ok', '#future-1');
+  const take = funcCard(page, 'take');
+  await choose(picker(take, 1), 'future-1');
+  await call(take);
+  const stream = page.locator('.pair-row[data-id="#stream-1"]');
+  await stream.locator('.host-toggle').click();
+  const controls = page.locator('.host-actions[data-id="#stream-1"]');
+  await controls.locator('textarea').fill('x');
+  await controls.locator('wa-button', { hasText: 'Write' }).click();
+  await expectCall(page, 'test:mock/api.take(#stream-1, #future-1)', 'ok', '120');
+  await expect(page.locator('.pair-row')).toHaveCount(2);
+  await expect(page.locator('.pair-row.dead')).toContainText('#future-1');
+});
+
+test('mock HTTP response readers can be driven during an import prompt', async ({ page }) => {
+  await loadExample(page, 'wasi_http_p3.wasm');
+  await call(funcCard(page, 'handle'));
+  const request = 'wasi:http/types/request@0.3.2';
+  await answerImport(page, request + '.get-method(#borrow-request-1)', prompt => choose(picker(prompt), 'get'));
+  await answerImport(page, request + '.get-path-with-query(#borrow-request-1)');
+  await expect(picker(importPrompt(page), 1)).toHaveJSProperty('value', '+mock');
+  const body = page.locator('.pair-row[data-id="#stream-1"]');
+  await body.locator('.host-toggle').click();
+  const bodyForm = page.locator('.host-actions[data-id="#stream-1"]');
+  await bodyForm.locator('input').fill('1024');
+  await bodyForm.locator('wa-button', { hasText: 'Drain' }).click();
+  await expect(body).toContainText('Host read blocked');
+  const trailers = page.locator('.pair-row[data-id="#future-1"]');
+  await trailers.locator('.host-toggle').click();
+  const trailerForm = page.locator('.host-actions[data-id="#future-1"]');
+  await trailerForm.locator('wa-button', { hasText: 'Read' }).click();
+  await trailers.locator('.pair-history button').click();
+  await expect(trailers.locator('.pair-history code')).toContainText('ok');
+  await expect(importPrompt(page)).toBeVisible();
+  await importPrompt(page).locator('wa-button', { hasText: 'Return' }).click();
+  await expectCall(page, 'wasi:http/handler@0.3.2.handle(#request-1)', 'ok', 'ok(#response-1)');
+  const returned = page.locator('.activity-row').filter({ has: page.getByText('#future-2', { exact: true }) });
+  const marks = returned.locator('.lane-mark');
+  await expect(marks).toHaveText(['↔']);
+  await expect(marks.first()).toHaveAttribute('title', /\(#response-1, #future-2\)/);
+  await expect(body.locator('.pair-history code')).toContainText('routes: GET /');
+  await expect(bodyForm.locator('.host-value')).toContainText('routes: GET /');
+  await bodyForm.locator('wa-button', { hasText: 'Drop' }).click();
+  await trailerForm.locator('wa-button', { hasText: 'Drop' }).click();
+  await page.locator('.pair-row[data-id="#future-2"] .host-toggle').click();
+  await page.locator('.host-actions[data-id="#future-2"] wa-button', { hasText: 'Drop' }).click();
+  await expect(page.locator('.pair-row.dead')).toHaveCount(3);
+  const consoleLog = page.locator('.console-log');
+  await expect(consoleLog).toContainText('host #future-2: drop');
+  await expect(marks).toHaveText(['↔', '◆']);
+  await marks.first().click();
+  await expect(page.locator('.activity-detail')).toContainText('(#response-1, #future-2)');
+  await expect(consoleLog).toContainText('stream.write #stream-1');
+  await expect(consoleLog).toContainText('future.write #future-1');
+  await expect(consoleLog).toContainText('host #stream-1: read 1024');
+  await expect(consoleLog).toContainText('host #future-1: read 1');
+  const [, jsonl] = await download(page, 'trace-export');
+  const events = observations(jsonl);
+  await expect(consoleLog.locator('.log-entry > .log-call .log-prompt')).toHaveText('›');
+  await expect(consoleLog.locator('.log-import .log-prompt[data-event="Call"]')).toHaveText(Array(5).fill('↳'));
+  await expect(consoleLog.locator('[data-event]')).toHaveCount(events.length);
+  expect(await consoleLog.locator('[data-event]').evaluateAll(lines => lines.map(line => line.getAttribute('data-event'))))
+    .toEqual(events.map(event => Object.keys(event).find(key => /^[A-Z]/.test(key))));
+});
+
+test('concurrent import results accept mock pairs and typed resource payloads', async ({ page }) => {
+  await uploadFixture(page, 'async/inputs.wat');
+  const card = funcCard(page, 'inputs');
+  await arg(card, 0).locator('input').fill('1');
+  await call(card);
+  await expect(importPrompt(page)).toHaveCount(2);
+  const sets = page.getByRole('table', { name: 'Waitable sets' });
+  await expect(sets).toContainText('Waiting');
+  await sets.locator('.set-toggle').click();
+  const members = sets.locator('.set-members button');
+  await expect(members).toHaveText(['#subtask-2', '#subtask-1']);
+  await expect(page.locator('.lane-mark.set-member')).toHaveCount(2);
+  await members.first().click();
+  await expect(page.locator('.log-import[data-subtask="#subtask-2"]')).toBeFocused();
+  for (const n of [1, 2]) {
+    const prompt = importPrompt(page).first();
+    await expect(picker(prompt, 0)).toHaveJSProperty('value', '+mock');
+    await expect(picker(prompt, 1)).toHaveJSProperty('value', '+mock');
+    await prompt.locator('wa-button', { hasText: 'Return' }).click();
+    await expect(importPrompt(page)).toHaveCount(2 - n);
+    if (n === 1) await expect(members).toHaveText(['#subtask-2']);
+  }
+  await expect(members).toHaveText(['#stream-1 read']);
+  await expect(page.locator('.lane-label.set-member')).toHaveText('#stream-1');
+  await expect(page.locator('.lane-label.set-member')).toBeInViewport();
+  await page.getByRole('button', { name: '1 waitable set' }).click();
+  await expect(sets.locator('.set-toggle')).toBeInViewport();
+  await sets.locator('.set-toggle').click();
+  await expect(page.locator('.set-member')).toHaveCount(0);
+  for (const n of [1, 2]) {
+    for (const kind of ['stream', 'future']) {
+      const label = '#' + kind + '-' + n;
+      const pair = page.locator(`.pair-row[data-id="${label}"]`);
+      const form = page.locator(`.host-actions[data-id="${label}"]`);
+      await pair.locator('.host-toggle').click();
+      if (kind === 'stream') {
+        await form.locator('.add-item').click();
+        await expect(picker(form)).toHaveJSProperty('value', '+mock');
+      }
+      await form.locator('wa-number-input input').fill(String(2 * n - Number(kind === 'stream')));
+      await form.locator('wa-button', { hasText: 'Write' }).click();
+      await expect(form.locator('.host-value')).toContainText(kind === 'stream' ? '#item-' + n : String(2 * n));
+      await form.locator('wa-button', { hasText: 'Drop' }).click();
+    }
+  }
+  await expectCall(page, 'test:p3/api.inputs(1)', 'ok', '1234');
+  await expect(sets).toHaveCount(0);
+  await expect(page.locator('.pair-row.dead')).toHaveCount(4);
 });

@@ -9,6 +9,9 @@ export type CallSide = 'export' | 'host' | 'import';
 // A call as it is logged: what was called with which arguments, and how the console shows it.
 export interface CallRecord {
   kind: CallSide;
+  // Recorder task or subtask, including the leading #. Only live guest
+  // crossings have one. Identical WIT calls can be in flight together.
+  traceId?: string;
   callKind: WIT.CallKind | 'drop';
   // The interface of the function, or the one defining the resource, with its version, e.g.
   // `wasi:cli/stdout@0.2.3`; empty at the world level.

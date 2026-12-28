@@ -5,7 +5,10 @@ import { repeat } from 'lit/directives/repeat.js';
 import { drop, ExportsContext, watchContext } from './calls';
 import { MOCK } from './import-observer';
 import { callable, Holding, holdersText, undroppable, Instance, ResourceRegistry, Status } from './resources';
-import type { PairEnd } from './stream-pairs';
+import type { PairEnd, PairEvent, StreamPairs } from './stream-pairs';
+import type { WaitableSets, WaitableMember } from './waitable-sets';
+import type { MockEnd } from './mock-ends';
+import { HostActions } from './host-actions';
 
 const STATUS_VARIANTS: Record<Status, string> = { bound: 'success', lent: 'brand', held: 'success', moved: 'warning', dropped: 'neutral' };
 
@@ -42,7 +45,7 @@ function countsText(registry: ResourceRegistry, livePairs: number, endedPairs: n
   return parts.filter(([n]) => n > 0).map(([n, name]) => `${n} ${name}`).join(' · ');
 }
 
-function renderEnd({ holder, status }: PairEnd, operation: 'read' | 'write') {
+function renderEnd({ holder, status }: PairEnd, operation: 'read' | 'write', actions?: HostActions, peerDropped = false) {
   const description = {
     idle: `No ${operation} is in progress`,
     blocked: operation === 'write' ? 'Waiting for a read' : 'Waiting for a write',
@@ -54,6 +57,7 @@ function renderEnd({ holder, status }: PairEnd, operation: 'read' | 'write') {
   };
   const variant = status === 'ready' ? 'success' : status === 'blocked' || status === 'pending' ? 'brand' : 'neutral';
   return html`<wa-tag size="s" variant=${variant} title=${description[status]}>${status}</wa-tag>
+    ${actions?.toggle(peerDropped)}
     <div class="instance-holders">${status === 'dropped' ? 'dropped by' : 'held by'} ${holder}</div>`;
 }
 
@@ -63,6 +67,8 @@ function renderEnd({ holder, status }: PairEnd, operation: 'read' | 'write') {
 export class ResourceTable extends LitElement {
   @property({ attribute: false }) accessor ctx!: ExportsContext;
   @state() private accessor expandedPair: string | undefined;
+  @state() private accessor expandedSet: string | undefined;
+  private readonly editors = new WeakMap<MockEnd, HostActions>();
   // Clears the search of the exports, which may hide the card of a method, once it re-rendered.
   @property({ attribute: false }) accessor clearSearch: () => Promise<unknown> = async () => {};
 
@@ -76,25 +82,33 @@ export class ResourceTable extends LitElement {
     super.connectedCallback();
     watchContext(this.ctx, this.onContextChange, true);
     this.ctx.abi.pairs.addEventListener('change', this.onContextChange);
+    this.ctx.abi.sets.addEventListener('change', this.onContextChange);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     watchContext(this.ctx, this.onContextChange, false);
     this.ctx.abi.pairs.removeEventListener('change', this.onContextChange);
+    this.ctx.abi.sets.removeEventListener('change', this.onContextChange);
   }
 
   protected render() {
     const { registry, abi } = this.ctx;
     const rows = registry.rows();
     const pairs = abi.pairs.rows();
+    const sets = abi.sets.rows();
     const endedPairs = pairs.filter(pair => pair.ended).length;
+    const counts = countsText(registry, pairs.length - endedPairs, endedPairs);
     const ended = endedPairs > 0 || rows.some(instance => instance.state !== 'live');
     return html`
       <div class="panel-header">
         <span class="panel-title">
           <wa-icon name="cube"></wa-icon> Resources
-          <span class="muted">${countsText(registry, pairs.length - endedPairs, endedPairs)}</span>
+          ${counts ? html`<span class="muted">${counts}${sets.length ? ' ·' : ''}</span>` : nothing}
+          ${sets.length ? html`<button class="set-link" @click=${() => {
+            this.querySelector('.waitable-sets')?.scrollIntoView({ block: 'start' });
+            this.querySelector<HTMLElement>('.set-toggle')?.focus({ preventScroll: true });
+          }}>${sets.length} waitable ${sets.length === 1 ? 'set' : 'sets'}</button>` : nothing}
         </span>
         <wa-button size="s" appearance="plain" ?disabled=${!ended} @click=${() => {
           if (pairs.some(pair => pair.ended && pair.label === this.expandedPair)) this.expandedPair = undefined;
@@ -111,17 +125,13 @@ export class ResourceTable extends LitElement {
               <tr><th>Pair</th><th>Writer</th><th>Reader</th><th>History</th></tr>
             </thead>
             <tbody>
-              ${repeat(pairs, pair => pair.label, pair => html`
-                <tr class=${classMap({ 'pair-row': true, dead: pair.ended })} data-id=${pair.label}>
-                  <td>
-                    <code class="instance-id">${pair.label}</code>
-                    <div class="instance-type"><code>${pair.type}</code></div>
-                  </td>
-                  <td>${renderEnd(pair.writable, 'write')}</td>
-                  <td>${renderEnd(pair.readable, 'read')}</td>
-                  <td class="pair-history">${this.renderPairHistory(pair.label, pair.history)}</td>
-                </tr>`)}
+              ${repeat(pairs, pair => pair.label, pair => this.renderPair(pair))}
             </tbody>
+          </table>`}
+        ${sets.length === 0 ? nothing : html`
+          <table class="resource-table waitable-sets" aria-label="Waitable sets">
+            <thead><tr><th>Waitable set</th><th>Members</th><th>State</th></tr></thead>
+            <tbody>${repeat(sets, set => set.label, set => this.renderSet(set))}</tbody>
           </table>`}
         ${rows.length === 0 ? nothing
           : html`<table class="resource-table">
@@ -136,7 +146,81 @@ export class ResourceTable extends LitElement {
     `;
   }
 
-  private renderPairHistory(label: string, history: readonly string[]) {
+  private showMember(member: WaitableMember) {
+    if (member.operation === 'subtask') {
+      this.dispatchEvent(new CustomEvent('show-subtask', { detail: member.label }));
+      return;
+    }
+    const row = this.querySelector<HTMLElement>(`.pair-row[data-id="${CSS.escape(member.label)}"]`);
+    row?.scrollIntoView({ block: 'center' });
+    row?.focus({ preventScroll: true });
+  }
+
+  private renderSet(set: ReturnType<WaitableSets['rows']>[number]) {
+    const { label, waiting, ready, members } = set;
+    const expanded = label === this.expandedSet;
+    const text = (member: WaitableMember) => member.label +
+      (member.operation === 'read' || member.operation === 'write' ? ' ' + member.operation : '');
+    return html`<tr data-id=${label}>
+      <td><button class="set-toggle" aria-expanded=${expanded} @click=${() => {
+        this.expandedSet = expanded ? undefined : label;
+        this.dispatchEvent(new CustomEvent('select-set', { detail: this.expandedSet }));
+      }}><wa-icon name=${expanded ? 'chevron-down' : 'chevron-right'}></wa-icon><code>${label}</code></button></td>
+      <td class="set-members">
+        ${!members.length ? html`<span class="muted">Empty</span>`
+          : !expanded ? html`<code>${members.slice(0, 2).map(text).join(' · ')}</code>
+              ${members.length > 2 ? '+' + (members.length - 2) + ' more' : nothing}`
+          : members.map(member => html`<div>
+              ${member.operation && member.label.startsWith('#')
+                ? html`<button class="instance-id" @click=${() => this.showMember(member)}
+                    title=${member.operation === 'subtask' ? 'Show import in Console' : 'Show pair in Resources'}>
+                    <code>${text(member)}</code></button>`
+                : html`<code>${text(member)}</code>`}
+              <span class=${member.ready ? 'member-ready' : 'muted'}>${member.ready ? 'Ready' : 'No event'}</span>
+            </div>`)}
+      </td>
+      <td>
+        ${waiting ? html`<wa-tag size="s" variant="brand">${waiting > 1 ? waiting + ' waiting' : 'Waiting'}</wa-tag>` : nothing}
+        ${ready ? html`<wa-tag size="s" variant="success">${ready} ready</wa-tag>` : nothing}
+        ${!waiting && !ready ? html`<wa-tag size="s" variant="neutral">Idle</wa-tag>` : nothing}
+      </td>
+    </tr>`;
+  }
+
+  private editor(end?: MockEnd) {
+    if (!end) return;
+    let editor = this.editors.get(end);
+    if (!editor) {
+      editor = new HostActions(end, this.ctx, () => {
+        this.requestUpdate();
+        return this.updateComplete;
+      });
+      this.editors.set(end, editor);
+    }
+    return editor;
+  }
+
+  private renderPair(pair: ReturnType<StreamPairs['rows']>[number]) {
+    const { label, readable, writable } = pair;
+    const { mocks } = this.ctx.abi;
+    const writer = this.editor(mocks.get(label, 'writable'));
+    const reader = this.editor(mocks.get(label, 'readable'));
+    const closed = readable.status === 'dropped';
+    return html`
+      <tr class=${classMap({ 'pair-row': true, dead: pair.ended })} data-id=${label} tabindex="-1">
+        <td>
+          <code class="instance-id">${label}</code>
+          <div class="instance-type"><code>${pair.type}</code></div>
+        </td>
+        <td>${renderEnd(writable, 'write', writer, closed)}</td>
+        <td>${renderEnd(readable, 'read', reader)}</td>
+        <td class="pair-history">${this.renderPairHistory(label, pair.history)}</td>
+      </tr>
+      ${writer?.render(closed)}
+      ${reader?.render(false)}`;
+  }
+
+  private renderPairHistory(label: string, history: readonly PairEvent[]) {
     const expanded = this.expandedPair === label;
     const compact = history.length > 3;
     const events = compact && !expanded ? history.slice(-2) : history;
@@ -150,7 +234,8 @@ export class ResourceTable extends LitElement {
         }}>
         ${expanded ? 'Show less' : `${history.length - 2} earlier events`}
       </button>` : nothing}
-      <ol>${events.map(event => html`<li>${event}</li>`)}</ol>`;
+      <ol>${events.map(event => html`<li>${typeof event === 'string' ? event
+        : html`${event.description}<code>${event.value}</code>`}</li>`)}</ol>`;
   }
 
   // Rows are keyed by version, so a changed row is re-created and plays its highlight.

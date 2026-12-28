@@ -94,6 +94,9 @@ export class ImportObserver {
   private readonly classes = new Map<WIT.ResourceClass, Function>();
   // Set while the UI calls the host directly, which isn't the guest using its imports.
   private direct = 0;
+  // The log entry is created synchronously inside the observed import,
+  // whether it prompts, runs JS or returns a promise.
+  currentSubtask?: string;
   // Set while the host's own code runs for component-ui, e.g. reading the HTTP response a
   // handler set to show it, which isn't a call at all.
   private internal = 0;
@@ -316,10 +319,14 @@ export class ImportObserver {
       throw err;
     };
     let result;
+    const previous = this.currentSubtask;
+    this.currentSubtask = id && '#' + id;
     try {
       result = invoke();
     } catch (err) {
       return failure(err);
+    } finally {
+      this.currentSubtask = previous;
     }
     // A synchronous result must stay synchronous for the first guest poll.
     return isThenable(result) ? result.then(success, failure) : success(result);

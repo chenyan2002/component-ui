@@ -1,4 +1,5 @@
 import * as WIT from './wit';
+import type { MockEnds } from './mock-ends';
 import { qualified } from './call-record';
 import { abi, gamma } from './bindgen';
 import type { Session } from './obj/interfaces/local-bindgen-abi';
@@ -72,7 +73,7 @@ export class ResourceRegistry extends EventTarget {
   // Called for each new instance, guest- or host-implemented.
   public onInstance?: (instance: Instance) => void;
 
-  public mockReader?: (type: WIT.StreamClass | WIT.FutureClass, label: string) => object | undefined;
+  public mockEnds?: MockEnds;
   public asyncHandleId?: (type: WIT.AsyncHandle, value: object | number) => string;
   // Each borrow is tied to the export task that received it.
   private readonly lends = new Map<string, { call: string; instances: Set<Instance> }>();

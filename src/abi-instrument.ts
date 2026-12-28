@@ -1,8 +1,9 @@
 import { bindgenForGuest } from './bindgen';
 import type { HookSite, Session } from './obj/interfaces/local-bindgen-abi';
 import { PairIds, provider } from './abi-provider';
+import { WaitableSets } from './waitable-sets';
 import { StreamPairs } from './stream-pairs';
-import { MockEnds } from './mock-ends';
+import { forwardedReader, MockEnds } from './mock-ends';
 import { HostCopies } from './host-copies';
 import { ResourceRegistry } from './resources';
 import type { InterfaceClass, AsyncHandle } from './wit';
@@ -26,6 +27,7 @@ export class AbiStore {
   }
 
   readonly pairs: StreamPairs;
+  readonly sets: WaitableSets;
   readonly mocks = new MockEnds(this);
   private readonly copies = new HostCopies(this);
   // A live viewer can schedule a snapshot after this turn. Unset in the
@@ -42,13 +44,14 @@ export class AbiStore {
     readonly session: Session, readonly registry: ResourceRegistry, private readonly ids: PairIds | undefined, guide: boolean,
   ) {
     this.pairs = new StreamPairs(session);
-    this.modules = provider(session, ids, guide, this.copies);
+    this.sets = new WaitableSets(session, guide);
+    this.modules = provider(session, ids, this.sets, this.copies);
     this.hooks = {
       before: (...args: Parameters<Session['before']>) => { session.before(...args); this.onTrace?.(); },
       after: (...args: Parameters<Session['after']>) => { session.after(...args); this.onTrace?.(); },
       event: (...args: Parameters<Session['event']>) => { session.event(...args); this.onTrace?.(); },
     };
-    registry.mockReader = (type, label) => this.mocks.reader(type, label);
+    if (ids) registry.mockEnds = this.mocks;
     registry.asyncHandleId = (type, value) => this.asyncHandleId(type, value);
   }
 
@@ -60,11 +63,12 @@ export class AbiStore {
       return name;
     }
     if (!this.ids || typeof value !== 'object') throw new Error(`Cannot label ${type.name}`);
-    let label = this.ids.labels.get(value);
+    let label = this.ids.labels.get(value) ?? forwardedReader(value)?.label;
     if (!label) {
       label = this.session.hostLabel(type.kind === 'stream', undefined);
-      this.ids.labels.set(value, label);
+      if (type.kind !== 'error-context') this.mocks.register(label, type, value);
     }
+    this.ids.labels.set(value, label);
     if (type.kind !== 'error-context') this.copies.payload(label, type);
     return label.slice(1);
   }
@@ -75,7 +79,8 @@ export class AbiStore {
     this.onTrace = undefined;
     this.mocks.dispose();
     this.pairs.dispose();
-    this.registry.mockReader = undefined;
+    this.sets.dispose();
+    this.registry.mockEnds = undefined;
     this.registry.asyncHandleId = undefined;
     try {
       this.stopGuest?.();

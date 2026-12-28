@@ -14,8 +14,8 @@ import * as lower from '@bytecodealliance/jco-cm-runtime/intrinsics/lower';
 import * as resource from '@bytecodealliance/jco-cm-runtime/intrinsics/resource';
 import * as stream from '@bytecodealliance/jco-cm-runtime/intrinsics/stream';
 import * as string from '@bytecodealliance/jco-cm-runtime/intrinsics/string';
-import * as waitable from '@bytecodealliance/jco-cm-runtime/intrinsics/waitable';
-import { MockFuture } from './mock-ends';
+import type { WaitableSets } from './waitable-sets';
+import { forwardedReader, MockFuture } from './mock-ends';
 import { FutureResult, type HostCopies } from './host-copies';
 import type { Session } from './obj/interfaces/local-bindgen-abi';
 
@@ -56,52 +56,14 @@ export class PairIds {
   };
 }
 
-// Reading an event consumes it. Only read the recorded source, and only
-// after checking readiness and membership in this particular waitable set.
-function guidedSet(session: Session): typeof waitable.initializeWaitableSetClass {
-  return events => class extends waitable.initializeWaitableSetClass(events) {
-    constructor(index: number) {
-      super(index);
-      const members = new Set<runtime.ComponentWaitable>();
-      const add = this.addWaitable.bind(this);
-      const remove = this.removeWaitable.bind(this);
-      Object.assign(this, {
-        addWaitable(member: runtime.ComponentWaitable) {
-          add(member);
-          members.add(member);
-        },
-        removeWaitable(member: runtime.ComponentWaitable) {
-          members.delete(member);
-          return remove(member);
-        },
-        getPendingEvent() {
-          const expected = session.nextSource();
-          const ready = [];
-          for (const member of members) {
-            if (!member.hasPendingEvent()) continue;
-            const handle = member.idx();
-            if (handle === null) throw new Error('Ready waitable has no handle');
-            ready.push({ member, source: session.sourceOf(index, handle) });
-          }
-          const matches = ready.filter(candidate => candidate.source === expected);
-          if (matches.length !== 1) {
-            throw new Error(`Expected ${expected}, ready ${ready.map(c => c.source).join(', ')}`);
-          }
-          return matches[0].member.getPendingEvent();
-        },
-      });
-    }
-  };
-}
-
-export function provider(session: Session, ids: PairIds | undefined, guide: boolean, copies: HostCopies) {
+export function provider(session: Session, ids: PairIds | undefined, sets: WaitableSets, copies: HostCopies) {
   const modules = {
     runtime, 'intrinsics/async-task': task, 'intrinsics/component': component,
     'intrinsics/conversion': conversion, 'intrinsics/core': core, 'intrinsics/error-context': errorContext,
     'intrinsics/future': future, 'intrinsics/host': host, 'intrinsics/js-helper': helpers,
     'intrinsics/lift': lift, 'intrinsics/lower': lower, 'intrinsics/resource': resource,
     'intrinsics/stream': stream, 'intrinsics/string': string,
-    'intrinsics/waitable': guide ? { ...waitable, initializeWaitableSetClass: guidedSet(session) } : waitable,
+    'intrinsics/waitable': sets.module,
   };
   if (!ids) return modules;
   const pairs = ids;
@@ -143,60 +105,88 @@ export function provider(session: Session, ids: PairIds | undefined, guide: bool
   // Host values are lowered synchronously, possibly long after the import
   // returned. Bind the new pair to the value's label in that dynamic extent.
   let label: string | undefined;
-  function lowering(fn: runtime.TaskLowerFn): runtime.TaskLowerFn {
+  function withLabel<T>(source: unknown, fn: () => T) {
+    const previous = label;
+    label = pairs.labels.get(source as object);
+    try { return fn(); } finally { label = previous; }
+  }
+
+  function lowering(fn: runtime.TaskLowerFn, numeric: runtime.StrictNumericContext, instance: number): runtime.TaskLowerFn {
     return args => {
-      const previous = label;
       const value = args.vals[0];
-      label = pairs.labels.get(value as object);
-      try {
-        if (value instanceof FutureResult) args.vals[0] = Promise.resolve(value.value);
-        return fn(args);
-      } finally {
-        label = previous;
+      const from = forwardedReader(value);
+      if (from) {
+        const index = from.returnToGuest(pairs.tables.get(instance));
+        if (args.storagePtr != null) {
+          args.vals[0] = index;
+          lower.lowerFlatU32(numeric, args);
+        }
+        return index;
       }
+      if (value instanceof FutureResult) args.vals[0] = Promise.resolve(value.value);
+      return withLabel(value, () => fn(args));
     };
   }
 
-  // In direct trampolines jco creates a pair first, then supplies the
-  // host value to the injection helper. Match those steps by writer,
-  // so the host label is never mistaken for a new guest pair.
-  const deferred = new WeakMap<object, (label: string | undefined) => void>();
-  let direct = false;
-  function createDirect<T>(create: () => T) {
-    const previous = direct;
-    direct = true;
-    try { return create(); } finally { direct = previous; }
+  // jco 1.44 direct trampolines ask for a pair before supplying the JS
+  // source to gen*HostInjectFn. Defer allocation until we know whether
+  // this is a fresh source or a reader going back to its original guest.
+  // The trampoline installs the callbacks, then asks for the reader index.
+  function directPair<T extends runtime.StreamCreated | runtime.FutureCreated>(
+    state: runtime.ComponentAsyncState, create: () => T,
+  ) {
+    let pair: T | undefined;
+    let returned: number | undefined;
+    return {
+      writeEnd: (source: unknown) => {
+        const from = forwardedReader(source);
+        if (from) {
+          returned = from.returnToGuest(state.handles);
+          return;
+        }
+        pair = withLabel(source, create);
+        return pair;
+      },
+      readEnd: {
+        waitableIdx: () => returned ?? pair!.readEnd.waitableIdx(),
+        setHostInjectFn(fn: runtime.StreamHostInjectFn & runtime.FutureHostInjectFn) {
+          pair?.readEnd.setHostInjectFn(fn);
+        },
+        setHostDropFn(fn: () => void) {
+          if (pair && 'setHostDropFn' in pair.readEnd) pair.readEnd.setHostDropFn(fn);
+        },
+      },
+    };
   }
-  function register(writer: object, open: (label: string | undefined) => void) {
-    if (direct) deferred.set(writer, open);
-    else open(label);
-  }
-  function inject(writer: object, source: unknown) {
-    const open = deferred.get(writer);
-    if (!open) return;
-    deferred.delete(writer);
-    open(pairs.labels.get(source as object));
-  }
-  const createStream: typeof stream.createStream = (...args) => createDirect(() => stream.createStream(...args));
-  const createFuture: typeof future.createFuture = (...args) => createDirect(() => future.createFuture(...args));
+
+  const createStream = (...args: Parameters<typeof stream.createStream>) =>
+    directPair(args[1], () => stream.createStream(...args));
+  const createFuture = (...args: Parameters<typeof future.createFuture>) =>
+    directPair(args[1], () => future.createFuture(...args));
+  const sources = new WeakMap<runtime.StreamReadFn, unknown>();
   const genReadFnFromLowerableStream: typeof stream.genReadFnFromLowerableStream = (context, source) => {
     const read = stream.genReadFnFromLowerableStream(context, source);
-    const name = pairs.labels.get(source as object);
-    if (name) pairs.labels.set(read, name);
+    sources.set(read, source);
     return read;
   };
-  const genStreamHostInjectFn: typeof stream.genStreamHostInjectFn = (context, options) => {
-    inject(options.hostWriteEnd, options.readFn);
-    return stream.genStreamHostInjectFn(context, options);
-  };
+  function genStreamHostInjectFn(context: runtime.StreamHostInjectContext, options: {
+    readFn: runtime.StreamReadFn; hostWriteEnd: ReturnType<typeof createStream>['writeEnd'];
+  }) {
+    const { readFn } = options;
+    const pair = options.hostWriteEnd(sources.get(readFn));
+    if (pair) return stream.genStreamHostInjectFn(context, { readFn, hostWriteEnd: pair.writeEnd, readEnd: pair.readEnd });
+  }
   const isFutureLowerableObject: typeof future.isFutureLowerableObject = value =>
     value instanceof MockFuture || future.isFutureLowerableObject(value);
-  const genFutureHostInjectFn: typeof future.genFutureHostInjectFn = (context, options) => {
+  function genFutureHostInjectFn(context: runtime.FutureHostInjectContext, options:
+    Omit<runtime.FutureHostInjectOptions, 'hostWriteEnd'> & { hostWriteEnd: ReturnType<typeof createFuture>['writeEnd'] },
+  ) {
     const { promise } = options;
-    inject(options.hostWriteEnd, promise);
-    return future.genFutureHostInjectFn(context, promise instanceof FutureResult
-      ? { ...options, promise: Promise.resolve(promise.value) } : options);
-  };
+    const pair = options.hostWriteEnd(promise);
+    if (pair) return future.genFutureHostInjectFn(context, {
+      ...options, hostWriteEnd: pair.writeEnd, promise: promise instanceof FutureResult ? Promise.resolve(promise.value) : promise,
+    });
+  }
 
   const initializeComponentAsyncStateClass: typeof component.initializeComponentAsyncStateClass =
     context => class extends component.initializeComponentAsyncStateClass(context) {
@@ -209,24 +199,22 @@ export function provider(session: Session, ids: PairIds | undefined, guide: bool
     context => class extends stream.initializeInternalStreamClass(context) {
       constructor(options: runtime.InternalStreamOptions) {
         super(options);
-        register(this.writeEnd(), label => {
-          const name = session.openPair(pairs.register(this), true, label);
-          copies.stream(name, this, label !== undefined);
-        });
+        const name = session.openPair(pairs.register(this), true, label);
+        copies.stream(name, this, label !== undefined);
       }
     };
   const initializeInternalFutureClass: typeof future.initializeInternalFutureClass =
     context => class extends future.initializeInternalFutureClass(context) {
       constructor(options: runtime.InternalFutureOptions) {
         super(options);
-        register(this.writeEnd(), label => {
-          const name = session.openPair(pairs.register(this), false, label);
-          copies.future(name, this, label !== undefined);
-        });
+        const name = session.openPair(pairs.register(this), false, label);
+        copies.future(name, this, label !== undefined);
       }
     };
-  const lowerFlatStream: typeof lower.lowerFlatStream = (...args) => lowering(lower.lowerFlatStream(...args));
-  const lowerFlatFuture: typeof lower.lowerFlatFuture = (...args) => lowering(lower.lowerFlatFuture(...args));
+  const lowerFlatStream: typeof lower.lowerFlatStream = (context, meta) =>
+    lowering(lower.lowerFlatStream(context, meta), context.numeric, meta.componentIdx);
+  const lowerFlatFuture: typeof lower.lowerFlatFuture = (context, meta) =>
+    lowering(lower.lowerFlatFuture(context, meta), context.numeric, meta.componentIdx);
   return {
     ...modules,
     'intrinsics/component': { ...component, initializeComponentAsyncStateClass },

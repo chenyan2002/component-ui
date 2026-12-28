@@ -49,8 +49,8 @@ export class HostCopies {
         for (const [resource, obj] of owned) {
           if (!registry.idOf(obj)) registry.hold(resource, obj, label);
         }
-        this.pending.set(label, values.slice());
       }
+      if (owned.length || this.abi.mocks.get(label, 'writable')) this.pending.set(label, values.slice());
       session.hostWrite(label, formatValue(registry, list, values));
     });
   }
@@ -60,19 +60,25 @@ export class HostCopies {
     this.abi.work(() => {
       const { registry, session } = this.abi;
       const list = this.list(label);
+      const mock = this.abi.mocks.get(label, values ? 'readable' : 'writable');
+      const offered = this.pending.get(label);
+      const transferred = values ?? offered?.slice(0, count);
       if (values) {
         registry.returned(ownedHandles(list, values), label);
-      } else {
-        const offered = this.pending.get(label);
-        if (offered) {
-          registry.acquired(ownedHandles(list, offered.slice(0, count)), label);
-          this.pending.delete(label);
-        }
+      } else if (transferred) {
+        registry.acquired(ownedHandles(list, transferred), label);
+        this.pending.delete(label);
       }
-      session.hostDone(label, count, values && formatValue(registry, list, values), result);
-      this.abi.pairs.hostDone(label, values !== undefined, count, result);
-      const mock = this.abi.mocks.get(label, values ? 'readable' : 'writable');
-      mock?.completed(values ? { count, result, items: Array.from(values) } : { count, result });
+      const labels = mock && values ? this.abi.mockLabels() : registry;
+      const items = values && formatValue(labels, list, values);
+      session.hostDone(label, count, items, result);
+      let preview: string | undefined;
+      if (mock && transferred && count) {
+        preview = mock.type.kind === 'future' ? formatValue(registry, mock.type._ty, transferred[0])
+          : items ?? formatValue(registry, list, transferred);
+      }
+      this.abi.pairs.hostDone(label, values !== undefined, count, result, preview);
+      mock?.completed(values ? { count, result, items: Array.from(values) } : { count, result }, preview);
     });
   }
 

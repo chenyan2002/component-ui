@@ -17,16 +17,18 @@ const axisHeight = 24;
 export class TraceActivity extends LitElement {
   @property({ attribute: false }) accessor store: AbiStore | undefined = undefined;
   @property({ attribute: false }) accessor file: string | undefined = undefined;
-  @property() accessor mode: 'graph' | 'json' | 'off' = 'graph';
+  @property() accessor mode: 'graph' | 'json' | 'console' | 'off' = 'graph';
   @state() accessor pitch = 52;
   @state() accessor timing = false;
   @state() accessor follow = true;
   @state() accessor selected = 0;
+  @state() accessor selectedSet: string | undefined;
   @query('.activity-scroll') accessor viewport!: HTMLElement | null;
 
   private text?: string;
-  private issue = '';
+  issue = '';
   private model = timeline([]);
+  get points() { return this.model.points; }
   private pairs = new Map<string, ReturnType<AbiStore['pairs']['rows']>[number]>();
   private frame = 0;
   private lastScroll = 0;
@@ -52,6 +54,7 @@ export class TraceActivity extends LitElement {
     if (this.observing) {
       this.observing.onTrace = undefined;
       this.observing.pairs.removeEventListener('change', this.refresh);
+      this.observing.sets.removeEventListener('change', this.refresh);
     }
     cancelAnimationFrame(this.frame);
     this.frame = 0;
@@ -59,6 +62,7 @@ export class TraceActivity extends LitElement {
     if (store) {
       store.onTrace = this.refresh;
       store.pairs.addEventListener('change', this.refresh);
+      store.sets.addEventListener('change', this.refresh);
     }
   }
 
@@ -74,6 +78,7 @@ export class TraceActivity extends LitElement {
   };
 
   protected willUpdate(changed: PropertyValues<this>) {
+    if (changed.has('store')) this.selectedSet = undefined;
     const live = this.isConnected && this.mode !== 'off' && this.file === undefined ? this.store : undefined;
     const switched = live !== this.observing;
     this.subscribe(live);
@@ -116,7 +121,7 @@ export class TraceActivity extends LitElement {
 
   protected updated(changed: PropertyValues<this>) {
     this.dispatchEvent(new CustomEvent('activity-change', { detail: this.model.points.length > 0 }));
-    if (this.follow || changed.has('selected') || changed.has('pitch') || changed.has('file') || changed.has('mode')) {
+    if (this.follow || changed.has('selected') || changed.has('selectedSet') || changed.has('pitch') || changed.has('file') || changed.has('mode')) {
       this.position();
     }
   }
@@ -130,7 +135,9 @@ export class TraceActivity extends LitElement {
     else if (x < view.scrollLeft + labelWidth + 14 || x > view.scrollLeft + view.clientWidth - 14) {
       view.scrollLeft = x - (view.clientWidth + labelWidth) / 2;
     }
-    const row = view.querySelector<HTMLElement>('.lane-mark.chosen:not(.shared)')?.parentElement;
+    // At the default height there may be room for just one lane under the axis.
+    const member = this.follow ? view.querySelector<HTMLElement>('.set-member') : undefined;
+    const row = (member ?? view.querySelector<HTMLElement>('.lane-mark.chosen:not(.shared)'))?.parentElement;
     if (!row) return;
     const y = row.offsetTop - axisHeight;
     if (y < view.scrollTop) view.scrollTop = y;
@@ -147,7 +154,7 @@ export class TraceActivity extends LitElement {
     this.lastScroll = offset;
   }
 
-  private select(point: Point) {
+  public select(point: Point) {
     this.follow = false;
     this.selected = point.number;
   }
@@ -193,11 +200,11 @@ export class TraceActivity extends LitElement {
     </div>`;
   }
 
-  private renderLane(lane: Lane, rows: Map<string, number>, width: number) {
+  private renderLane(lane: Lane, rows: Map<string, number>, width: number, members: Set<string>) {
     const current = this.current;
     const y = rows.get(lane.label)!;
     return html`<div class="activity-row" style="width:${width}px;height:${laneHeight(lane)}px">
-      <div class="lane-label" title=${lane.label}>${lane.label}</div>
+      <div class="lane-label ${members.has(lane.label) ? 'set-member' : ''}" title=${lane.label}>${lane.label}</div>
       ${lane.spans.map(span => {
         const x = this.x(span.start);
         const length = (span.end ? this.x(span.end) : width - 10) - x;
@@ -210,16 +217,18 @@ export class TraceActivity extends LitElement {
       ${repeat(lane.marks, p => p.number, p => {
         const own = p.side.val === lane.label;
         const linked = current?.predecessors.includes(p.number) || current?.successors.includes(p.number);
-        const shared = own && p.with.length ? [y, ...p.with.map(label => rows.get(label)!)] : [];
+        const shared = own && p.shared.length ? [y, ...p.shared.map(label => rows.get(label)!)] : [];
+        const transfer = !own && !p.with.includes(lane.label);
+        const inSet = own && p.tag === 'Call' && !!p.callId && members.has(p.callId) && !p.spans[0]?.end;
         const x = this.x(p);
-        const title = `L${p.sourceLine} · ${p.display}`;
+        const title = `L${p.sourceLine} · ${transfer ? 'Transferred ' + lane.label + ' · ' : ''}${p.display}`;
         return html`
           ${shared.length ? html`<div class="lane-join"
             style="left:${x}px;top:${Math.min(...shared) - y + laneCenter}px;height:${Math.max(...shared) - Math.min(...shared)}px"></div>` : nothing}
-          <button class="lane-mark ${own ? p.side.tag : 'shared'} ${p === current ? 'chosen' : linked ? 'linked' : ''}"
+          <button class="lane-mark ${own ? p.side.tag : 'shared'} ${p === current ? 'chosen' : linked ? 'linked' : ''} ${inSet ? 'set-member' : ''}"
             style="left:${x}px" data-line=${p.sourceLine} title=${title} aria-label=${title}
             tabindex=${own && p === current ? 0 : -1} @click=${() => this.select(p)}>
-            ${!own ? '◇' : p.side.tag === 'host' ? '◆' : p.tag === 'Export' ? '▶' : p.tag === 'Call' ? '○' : '●'}
+            ${transfer ? '↔' : !own ? '◇' : p.side.tag === 'host' ? '◆' : p.tag === 'Export' ? '▶' : p.tag === 'Call' ? '○' : '●'}
           </button>`;
       })}
     </div>`;
@@ -227,6 +236,8 @@ export class TraceActivity extends LitElement {
 
   private renderGraph() {
     const { points, lanes, pending } = this.model;
+    const selected = this.selectedSet && this.observing?.sets.rows().find(set => set.label === this.selectedSet);
+    const members = new Set(selected ? selected.members.map(member => member.label) : []);
     const width = labelWidth + points.length * this.pitch + (pending ? 117 : 6);
     const rows = new Map<string, number>();
     let y = 0;
@@ -245,7 +256,7 @@ export class TraceActivity extends LitElement {
             : html`<span title=${p.tag} style="width:${this.pitch - 4}px">${p.caption}</span>`}${p.sourceLine}
         </div>`)}
       </div>
-      ${lanes.map(lane => this.renderLane(lane, rows, width))}
+      ${lanes.map(lane => this.renderLane(lane, rows, width, members))}
     </div>`;
   }
 
@@ -273,12 +284,12 @@ export class TraceActivity extends LitElement {
     const last = points[points.length - 1];
     return html`
       <div class="activity-tools">
-        <span class="panel-title">Activity</span>
+        <span class="panel-title">Timeline</span>
         ${this.issue ? html`<span class="activity-warning" title=${this.issue}>Skipped lines</span>` : nothing}
         <span>${points.length} ${points.length === 1 ? 'event' : 'events'}${!this.timing || last.elapsed === undefined ? '' : ' · ' + duration(last.elapsed)}</span>
-        ${lanes.length > 1 ? html`<span title="Scroll vertically or drag the top edge of Activity to see more lanes">· ${lanes.length} lanes</span>` : nothing}
+        ${lanes.length > 1 ? html`<span title="Scroll vertically or drag the top edge of the Timeline to see more lanes">· ${lanes.length} lanes</span>` : nothing}
         ${this.current ? this.renderDetail(this.current) : nothing}
-        <span class="activity-key"><b>●</b> Guest &nbsp; <b>◆</b> Host</span>
+        <span class="activity-key"><b>●</b> Guest &nbsp; <b>◆</b> Host &nbsp; ↔ Transfer</span>
         ${points[0].at === undefined ? nothing : html`<button aria-pressed=${this.timing}
           title="Show elapsed times, including time spent answering prompts"
           @click=${() => this.timing = !this.timing}>Timing</button>`}

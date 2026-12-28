@@ -1,11 +1,26 @@
 import type * as runtime from '@bytecodealliance/jco-cm-runtime/runtime';
 import type { AbiStore } from './abi-instrument';
 import type { CopyResult, EndKind } from './obj/interfaces/local-bindgen-abi';
-import type { StreamClass, FutureClass } from './wit';
+import { ResultClass, TupleClass, type StreamClass, type FutureClass, type Type as WitType } from './wit';
 
 type Type = StreamClass | FutureClass;
 type Reader = runtime.StreamReadableEnd | runtime.FutureReadableEnd;
 type Writer = runtime.StreamWritableEnd | runtime.FutureWritableEnd;
+
+// Bindgen shares primitive and named types, but builds anonymous containers
+// at each use site. Keep resource identity even when two handles look alike.
+function sameType(a: WitType, b: WitType): boolean {
+  if (a === b) return true;
+  if (a.constructor !== b.constructor) return false;
+  if ('_ty' in a && '_ty' in b) return sameType(a._ty as WitType, b._ty as WitType);
+  if (a instanceof TupleClass && b instanceof TupleClass) {
+    return a._components.length === b._components.length && a._components.every((t, i) => sameType(t, b._components[i]));
+  }
+  if (a instanceof ResultClass && b instanceof ResultClass) {
+    return sameType(a._fields.ok, b._fields.ok) && sameType(a._fields.err, b._fields.err);
+  }
+  return false;
+}
 
 export interface Completion {
   result: CopyResult;
@@ -15,10 +30,17 @@ export interface Completion {
 
 // Non-thenable so a promise answering an import can carry a future without
 // awaiting its payload. Only jco's lowering code sees these placeholders.
-export class MockFuture {}
+export class MockFuture {
+  constructor(readonly from?: MockEnd) {}
+}
 class MockStream {
+  constructor(readonly from?: MockEnd) {}
   [Symbol.asyncIterator]() { return this; }
   next(): never { throw new Error('Mock streams are driven by their writer'); }
+}
+
+export function forwardedReader(value: unknown) {
+  return value instanceof MockStream || value instanceof MockFuture ? value.from : undefined;
 }
 
 interface Job {
@@ -36,10 +58,27 @@ export class MockEnd {
   private finished = false;
   private complete?: (completion: Completion) => void;
   private native?: Reader | Writer;
+  // Keep the latest displayed value visible alongside the open controls,
+  // even if later guest events push it out of the compact history.
+  lastValue?: string;
 
-  constructor(readonly label: string, readonly type: Type, readonly end: EndKind) {}
+  constructor(readonly label: string, readonly type: Type, readonly end: EndKind, private readonly changed: () => void) {}
 
   get pending() { return this.jobs.length; }
+  get done() { return this.finished; }
+  get closing() { return this.closed || !!this.jobs[this.jobs.length - 1]?.drop; }
+
+  // Forward an idle reader without resolving a future or creating a relay.
+  returnToGuest(handles: runtime.RepTable | undefined) {
+    if (this.end !== 'readable' || !this.native || this.pending || this.finished) {
+      throw new Error(`${this.label} reader is no longer available`);
+    }
+    const reader = this.native;
+    const index = reader.waitableIdx();
+    if (index == null || handles?.get(index) !== reader) throw new Error(`${this.label} belongs to another component instance`);
+    reader.clearHostHeld();
+    return index;
+  }
 
   bind(native: Reader | Writer) {
     if (this.native || this.closed) throw new Error(`${this.label} already bound`);
@@ -49,7 +88,8 @@ export class MockEnd {
     queueMicrotask(() => this.start());
   }
 
-  completed(completion: Completion) {
+  completed(completion: Completion, preview?: string) {
+    if (preview !== undefined) this.lastValue = preview;
     this.complete?.(completion);
   }
 
@@ -74,7 +114,7 @@ export class MockEnd {
   }
 
   private enqueue<T>(run: (native: Reader | Writer) => Promise<T>, drop = false): Promise<T> {
-    if (this.closed || this.jobs[this.jobs.length - 1]?.drop) {
+    if (this.closing) {
       return Promise.reject(new Error(`${this.label} is closed`));
     }
     return new Promise<T>((resolve, reject) => {
@@ -87,9 +127,11 @@ export class MockEnd {
             reject(error);
           } finally {
             this.jobs.shift();
+            this.changed();
           }
         },
       });
+      this.changed();
       void this.start();
     });
   }
@@ -156,27 +198,49 @@ export class MockEnd {
   }
 }
 
-export class MockEnds {
+export class MockEnds extends EventTarget {
   private readonly unbound = new Map<string, object>();
   private readonly readable = new Map<string, MockEnd>();
   private readonly writable = new Map<string, MockEnd>();
 
-  constructor(private readonly abi: AbiStore) {}
+  constructor(private readonly abi: AbiStore) { super(); }
+
+  private readonly changed = () => this.dispatchEvent(new Event('change'));
+
+  // Parsing can still fail in another field. Allocate a label and writer
+  // only when the validated value is named for a call, return or write.
+  placeholder(type: Type, from?: MockEnd) {
+    return type.kind === 'future' ? new MockFuture(from) : new MockStream(from);
+  }
+
+  register(label: string, type: Type, value: object) {
+    if (!(value instanceof MockStream || value instanceof MockFuture)) return;
+    this.writable.set(label, new MockEnd(label, type, 'writable', this.changed));
+    this.unbound.set(label, value);
+    this.changed();
+  }
 
   create(type: Type) {
-    const value = type.kind === 'future' ? new MockFuture() : new MockStream();
+    const value = this.placeholder(type);
     const name = this.abi.registry.asyncHandleId?.(type, value);
     if (!name) throw new Error('Cannot create a mock outside a running instance');
-    const label = '#' + name;
-    const writer = new MockEnd(label, type, 'writable');
-    this.writable.set(label, writer);
-    this.unbound.set(label, value);
-    return { value, writer };
+    return { value, writer: this.writable.get('#' + name)! };
+  }
+
+  choices(type: Type) {
+    // Unbound labels are reserved for values already offered to jco.
+    return [...this.readable.values()].filter(end => this.available(type, end)).map(end => end.label);
+  }
+
+  private available(type: Type, end: MockEnd) {
+    return !end.pending && !end.done && sameType(type, end.type);
   }
 
   reader(type: Type, label: string) {
-    const end = this.writable.get(label);
-    return end?.type.kind === type.kind && end.type._ty === type._ty ? this.unbound.get(label) : undefined;
+    const end = this.readable.get(label);
+    if (end && this.available(type, end)) return this.placeholder(type, end);
+    const writer = this.writable.get(label);
+    if (writer && sameType(type, writer.type)) return this.unbound.get(label);
   }
 
   bind(label: string, writer: Writer) {
@@ -184,6 +248,7 @@ export class MockEnds {
     if (!end) return false;
     this.unbound.delete(label);
     end.bind(writer);
+    this.changed();
     return true;
   }
 
@@ -192,14 +257,15 @@ export class MockEnds {
   accept(label: string, type: Type) {
     const reader = this.abi.pairs.reader(label);
     if (!reader || this.readable.has(label)) return;
-    const end = new MockEnd(label, type, 'readable');
+    const end = new MockEnd(label, type, 'readable', this.changed);
     end.bind(reader);
     this.readable.set(label, end);
+    this.changed();
   }
 
   release(label: string, kind: EndKind) {
     this[kind].get(label)?.stop();
-    this[kind].delete(label);
+    if (this[kind].delete(label)) this.changed();
   }
 
   dispose() {

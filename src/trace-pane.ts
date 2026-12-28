@@ -8,10 +8,11 @@ import type { ConsolePanel, ConsoleTrace } from './console';
 import './console';
 import type { AbiStore } from './abi-instrument';
 import type { TraceActivity } from './trace-activity';
+import type { Point } from './trace-model';
 import './trace-activity';
 import { TraceLine } from './trace-edit';
 
-// Activity and JSONL share a recording. Opening a file leaves the live session
+// Timeline and JSONL share a recording. Opening a file leaves the live session
 // and any edits in Answers intact. Only Answers can start a new instance.
 // The app owns the runs, on these events:
 // - `run`, whose `detail` is the lines, numbered as the pane's, e.g. `trace:3`;
@@ -39,7 +40,7 @@ function download(name: string, text: string, type: string) {
 
 @customElement('trace-pane')
 export class TracePane extends LitElement {
-  // Answers follow the console. Activity follows the ABI recorder.
+  // Answers follow the console. Timeline follows the ABI recorder.
   @property({ attribute: false }) accessor source: () => TraceLine[] = () => [];
   @property({ attribute: false }) accessor store: AbiStore | undefined = undefined;
   @property({ type: Boolean }) accessor wasiShim = true;
@@ -56,6 +57,16 @@ export class TracePane extends LitElement {
   public refresh() {
     this.activity?.refresh();
     if (this.view === 'Answers') this.requestUpdate();
+  }
+
+  public async showSubtask(label: string) {
+    this.file = undefined;
+    this.view = 'Console';
+    await this.updateComplete;
+    await this.consolePanel.updateComplete;
+    const entry = this.consolePanel.querySelector<HTMLElement>(`[data-subtask="${CSS.escape(label)}"]`);
+    entry?.scrollIntoView({ block: 'center' });
+    entry?.focus({ preventScroll: true });
   }
 
   public reset() {
@@ -260,7 +271,7 @@ export class TracePane extends LitElement {
         <span class="panel-actions">
           ${inConsole ? html`
             <wa-switch size="s" class="activity-toggle" .checked=${live(this.showActivity)}
-              @change=${(e: Event) => this.showActivity = (e.target as HTMLInputElement).checked}>Activity</wa-switch>
+              @change=${(e: Event) => this.showActivity = (e.target as HTMLInputElement).checked}>Timeline</wa-switch>
           ` : nothing}
           ${answers ? html`
             <wa-button size="s" appearance="plain" class="trace-save" title="Save the trace as an answers file, which the CLI replays"
@@ -309,13 +320,19 @@ export class TracePane extends LitElement {
       <div id="console-content" role="tabpanel" aria-labelledby="tab-${this.view}">
         <wa-split-panel class="console-split" orientation="vertical" position="70"
           ?hidden=${!inConsole} ?disabled=${!expanded}>
-          <console-panel slot="start" .wasiShim=${this.wasiShim} .trace=${this.trace}
-            @import-prompt=${() => this.view = 'Console'}
+          <console-panel slot="start" .wasiShim=${this.wasiShim} .trace=${this.trace} .external=${this.file !== undefined}
+            @import-prompt=${() => { this.file = undefined; this.view = 'Console'; }}
+            @show-observation=${(e: CustomEvent<Point>) => {
+              this.activity.select(e.detail);
+              this.view = 'JSONL';
+            }}
             @show-line=${(e: CustomEvent<number>) => this.showLine(e.detail)}></console-panel>
           <trace-activity slot="end" ?hidden=${!expanded} .store=${this.store} .file=${this.file?.text}
-            .mode=${json ? 'json' : inConsole && this.showActivity ? 'graph' : 'off'}
+            .mode=${json ? 'json' : inConsole ? this.showActivity ? 'graph' : 'console' : 'off'}
             @activity-change=${(e: CustomEvent<boolean>) => {
               this.hasActivity = e.detail;
+              this.consolePanel.points = this.activity.points;
+              this.consolePanel.traceIssue = this.activity.issue;
               if (json) this.requestUpdate();
             }}></trace-activity>
         </wa-split-panel>

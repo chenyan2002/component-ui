@@ -1,4 +1,5 @@
 import type { Observation } from './obj/interfaces/local-bindgen-trace';
+import { labelsOf } from './wave';
 
 export function duration(ns: bigint): string {
   if (ns < 1000n) return ns + ' ns';
@@ -24,6 +25,10 @@ export interface Span {
 
 export interface Point extends Observation {
   tag: string;
+  // Additional lanes for this column, including pairs passed in WAVE values.
+  shared: string[];
+  // The task, subtask or resource of a corresponding WIT log entry.
+  callId?: string;
   caption: string;
   elapsed?: bigint;
   spans: Span[];
@@ -80,24 +85,46 @@ export function timeline(observations: Observation[]) {
     }
   }
 
-  for (const observation of observations) {
+  // A trace may rename the pairs. Learn their labels from the whole recording
+  // so an operation (even a final drop) identifies a handle in an earlier value.
+  const pairs = new Set<string>();
+  const events = observations.map(observation => {
     // Only read event shape and string identities from JSON. All clocks are
     // u64s supplied directly by Rust, including timestamps past 2^53.
     const raw = JSON.parse(observation.raw);
     const tag = Object.keys(raw).find(key => /^[A-Z]/.test(key))!;
-    const body = raw[tag];
+    for (const label of observation.with) pairs.add(label);
+    if (observation.side.tag === 'host' && tag !== 'ExportRet') pairs.add(observation.side.val);
+    return { observation, tag, body: raw[tag] };
+  });
+  for (const { observation, tag, body } of events) {
+    // Passing an end is visible on its lane without adding a DAG dependency
+    // or changing the candidate ends used to match blocked operations.
+    const shared = new Set(observation.with);
+    const values = body?.args ?? [body?.ret ?? body?.event?.Subtask?.ret ?? body?.result?.Returned?.ret ?? body?.items];
+    for (const value of values) {
+      if (typeof value !== 'string' || !value.includes('#')) continue;
+      for (const id of labelsOf(value)) {
+        const label = '#' + id;
+        // Fresh labels are recognizable even before the first operation.
+        if (pairs.has(label) || /^(stream|future)-\d+$/.test(id)) shared.add(label);
+      }
+    }
+    const name = observation.side.val;
+    shared.delete(name);
     const elapsed = first !== undefined && observation.at !== undefined && observation.at >= first
       ? observation.at - first : undefined;
     const caption = tag === 'CallbackCode' ? body : eventLabels[tag] ?? tag;
-    const point: Point = { ...observation, tag, caption, elapsed, spans: [], successors: [] };
+    const point: Point = { ...observation, tag, shared: [...shared], caption, elapsed, spans: [], successors: [] };
     for (const n of point.predecessors) points[n - 1]?.successors.push(point.number);
     points.push(point);
-    const name = point.side.val;
-    for (const label of new Set([name, ...point.with])) lane(label).marks.push(point);
+    lane(name).marks.push(point);
+    for (const label of shared) lane(label).marks.push(point);
     switch (tag) {
-      case 'Export': start(point, 'export', name); break;
+      case 'Export': point.callId = name; start(point, 'export', name); break;
       case 'ExportRet': finish(point, 'export', name); break;
-      case 'Call': start(point, 'call', body.subtask); break;
+      case 'Call': point.callId = body.subtask; start(point, 'call', body.subtask); break;
+      case 'GuestDrop': case 'HostDrop': point.callId = body ?? undefined; break;
       case 'Ret': finish(point, 'call', body.subtask); break;
       case 'SubtaskCancel':
         if (body.result !== 'Blocked') finish(point, 'call', body.subtask);

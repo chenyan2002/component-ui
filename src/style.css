@@ -239,6 +239,7 @@ pre {
 .section-summary code,
 .signature,
 .log-call code,
+.log-observation code,
 .resource-table code {
   background: none;
   padding: 0;
@@ -630,8 +631,38 @@ trace-pane {
   overflow-wrap: anywhere;
 }
 .log-prompt {
+  all: unset;
   color: var(--wa-color-brand-on-quiet);
   font-weight: var(--wa-font-weight-bold);
+}
+button.log-prompt {
+  cursor: pointer;
+}
+button.log-prompt:hover, button.log-prompt:focus-visible {
+  text-decoration: underline;
+}
+.log-observation {
+  display: flex;
+  align-items: baseline;
+  gap: var(--wa-space-xs);
+  color: var(--wa-color-text-quiet);
+  overflow-wrap: anywhere;
+}
+.log-observation code {
+  white-space: pre-wrap;
+  min-width: 0;
+}
+.log-subtask {
+  color: var(--wa-color-text-quiet);
+  font-size: var(--wa-font-size-xs);
+}
+.console-log > .log-observation {
+  padding: var(--wa-space-3xs) var(--wa-space-m);
+  border-left: 3px solid transparent;
+}
+.log-entry > .log-observation {
+  padding-left: var(--wa-space-m);
+  margin-top: var(--wa-space-2xs);
 }
 .log-meta {
   flex-shrink: 0;
@@ -923,10 +954,55 @@ trace-pane {
 .resource-table .dead > td:not(.row-actions, .pair-history) {
   opacity: 0.6;
 }
-.pair-table td:first-child {
+.pair-row td:first-child {
   width: 34%;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.waitable-sets td.set-members {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.set-members > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--wa-space-s);
+}
+.set-members button.instance-id {
+  height: auto;
+}
+.set-members > div + div {
+  margin-top: var(--wa-space-2xs);
+}
+.set-members span {
+  font-size: var(--wa-font-size-xs);
+  white-space: nowrap;
+}
+.member-ready {
+  color: var(--wa-color-success-on-quiet);
+}
+.set-toggle, .set-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wa-space-2xs);
+  font: inherit;
+  height: auto;
+  padding: 0;
+  border: none;
+  color: var(--wa-color-brand-on-quiet);
+  background: none;
+  cursor: pointer;
+}
+.set-link:hover, .set-toggle:hover {
+  text-decoration: underline;
+}
+resource-table .panel-title {
+  flex-wrap: wrap;
+}
+.pair-row:focus, .log-import:focus {
+  outline: 2px solid var(--wa-color-brand-border-loud);
+  outline-offset: -2px;
 }
 .pair-table td.pair-history {
   width: 30%;
@@ -947,7 +1023,24 @@ trace-pane {
 .pair-history li:not(:last-child), .dead .pair-history li {
   color: var(--wa-color-text-quiet);
 }
-.pair-history button {
+.pair-history code,
+.host-value code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--wa-color-text-normal);
+  max-height: 6rem;
+  overflow: auto;
+}
+.pair-history:has(button[aria-expanded="false"]) code {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  max-width: 0;
+  min-width: 100%;
+}
+.pair-history button,
+.host-toggle {
   background: none;
   border: none;
   padding: 0;
@@ -955,8 +1048,40 @@ trace-pane {
   color: var(--wa-color-brand-on-quiet);
   cursor: pointer;
 }
-.pair-history button:hover {
+.host-toggle {
+  font-size: var(--wa-font-size-xs);
+  margin-left: var(--wa-space-2xs);
+}
+.pair-history button:hover,
+.host-toggle:hover {
   text-decoration: underline;
+}
+.host-actions td {
+  max-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--wa-color-surface-lowered);
+}
+.host-form {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--wa-space-xs);
+}
+.host-form > .field:not(.short),
+.host-value {
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+.host-form > .field.short {
+  max-width: 100%;
+}
+.host-form > wa-number-input {
+  width: 8rem;
+}
+.host-form .muted {
+  align-self: center;
+  font-size: var(--wa-font-size-xs);
 }
 @keyframes row-highlight {
   from {

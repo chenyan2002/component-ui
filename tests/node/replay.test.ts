@@ -252,6 +252,7 @@ test('poll, wait and callback each take the recorded stream when both are ready'
     const trace = fixture(method + '.trace');
     const driver = await start(t, component, { trace, pairs: false, guide: true });
     await driver.run(`test:ready/api.${method}(1)`, '12');
+    assert.equal(driver.abi.sets.size, 0);
     driver.abi.session.finish();
     assert.doesNotMatch(JSON.stringify(driver.log.entries), /proxy:abi/);
   }));
@@ -262,13 +263,26 @@ test('an unavailable recorded source fails before consuming another ready event'
   const driver = await start(t, await guest('pick'), { trace, pairs: false, guide: true });
   await driver.run('test:ready/api.wait(1)');
   assert.match(driver.lastFailure()?.output ?? '', /Expected @0:99, ready/);
+  const [set] = driver.abi.sets.rows();
+  assert.equal(set.ready, 2);
+  assert.deepEqual(set.members.map(m => m.label).sort(), ['@0:1', '@0:3']);
+  // Reading the table again leaves both events available.
+  assert.deepEqual(driver.abi.sets.rows(), [set]);
   assert.doesNotMatch(driver.abi.session.snapshot(), /WaitableSetWait/);
 });
 
 test('a suspended wait delivers host replies in recorded order even if they resolve in reverse', async t => {
   const check = { trace: fixture('race.trace'), pairs: true, guide: true };
   const driver = await start(t, await guest('race'), check, { 'test:p3/host': fixture('host.js') });
+  const snapshots: string[][] = [];
+  driver.abi.sets.addEventListener('change', () => {
+    for (const set of driver.abi.sets.rows()) {
+      if (set.waiting) snapshots.push(set.members.map(m => m.label));
+    }
+  });
   await driver.run('test:p3/api.race(101)', '10101020');
+  assert.deepEqual(snapshots[0], ['#subtask-2', '#subtask-1']);
+  assert.equal(driver.abi.sets.size, 0);
   driver.abi.session.finish();
 });
 

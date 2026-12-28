@@ -44,7 +44,7 @@ export class CallActivity extends EventTarget {
 
 // (Un)subscribes `listener` to changes of the context's instances and running calls.
 export function watchContext(ctx: ExportsContext | undefined, listener: () => void, on: boolean) {
-  for (const target of [ctx?.registry, ctx?.activity]) {
+  for (const target of [ctx?.registry, ctx?.activity, ctx?.abi.mocks]) {
     if (on) {
       target?.addEventListener('change', listener);
     } else {
@@ -188,6 +188,7 @@ async function run(
       return check.trapped();
     }
     const task = ctx.abi.startExport(id, record.callee, record.args);
+    record.traceId = '#' + id;
     return await settle(ctx, target, func, invoke, entry, check,
       owned => labels => ctx.abi.work(() => registry.returned(owned, record.label, labels)), task);
   } finally {

@@ -133,7 +133,7 @@ export class ComponentApp extends LitElement {
       return html`<header class="app-header">${this.renderBrand()}</header>${this.renderUnsupported()}`;
     }
     const driver = this.session?.driver;
-    const hasResources = !!driver && (driver.abi.pairs.size > 0 || driver.registry.rows().length > 0);
+    const hasResources = !!driver && (driver.abi.pairs.size > 0 || driver.abi.sets.size > 0 || driver.registry.rows().length > 0);
     return html`
       <header class="app-header">
         ${this.renderBrand()}
@@ -225,7 +225,11 @@ export class ComponentApp extends LitElement {
         </section>
         <aside slot="end" class="pane resource-pane" ?hidden=${!resources}>
           ${resources
-            ? html`<resource-table .ctx=${s.driver!.ctx} .clearSearch=${() => this.clearSearch()}></resource-table>`
+            ? html`<resource-table .ctx=${s.driver!.ctx} .clearSearch=${() => this.clearSearch()}
+                @select-set=${(e: CustomEvent<string | undefined>) => {
+                  if (this.tracePane) this.tracePane.activity.selectedSet = e.detail;
+                }}
+                @show-subtask=${(e: CustomEvent<string>) => this.tracePane?.showSubtask(e.detail)}></resource-table>`
             : nothing}
         </aside>
       </wa-split-panel>
@@ -593,12 +597,14 @@ export class ComponentApp extends LitElement {
         return;
       }
       driver.registry.addEventListener('change', () => this.requestUpdate());
-      let hasPairs = driver.abi.pairs.size > 0;
-      driver.abi.pairs.addEventListener('change', () => {
-        const visible = driver.abi.pairs.size > 0;
-        if (visible !== hasPairs) this.requestUpdate();
-        hasPairs = visible;
-      });
+      driver.abi.mocks.addEventListener('change', () => panel.requestUpdate());
+      for (const table of [driver.abi.pairs, driver.abi.sets]) {
+        let visible = table.size > 0;
+        table.addEventListener('change', () => {
+          if (visible !== (table.size > 0)) this.requestUpdate();
+          visible = table.size > 0;
+        });
+      }
       s.driver = driver;
       s.status = 'ready';
       this.interfacesOpen = true;

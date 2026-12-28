@@ -9,11 +9,13 @@ export interface PairEnd {
   status: 'idle' | 'blocked' | 'pending' | 'ready' | 'done' | 'cancelled' | 'dropped';
 }
 
+export type PairEvent = string | { description: string; value: string };
+
 interface Entry {
   label: string;
   type: string;
   creator: 'guest' | 'host';
-  history: string[];
+  history: PairEvent[];
   // Ignore repeated lifts/lowers to the same side when recording handoffs.
   lastReader: Place;
   pair?: Pair;
@@ -82,7 +84,7 @@ export class StreamPairs extends EventTarget {
         return { holder, status: kind === 'readable' ? status(read, write) : status(write, read) };
       };
       return {
-        label, type, creator, history: history as readonly string[],
+        label, type, creator, history: history as readonly PairEvent[],
         readable: describe('readable'), writable: describe('writable'), ended: !ends,
       };
     });
@@ -155,8 +157,9 @@ export class StreamPairs extends EventTarget {
     this.changed();
   }
 
-  hostDone(label: string, read: boolean, count: number, result: CopyResult) {
-    this.entries.get(label)?.history.push(copyDescription('Host', read, count, result));
+  hostDone(label: string, read: boolean, count: number, result: CopyResult, value?: string) {
+    const description = copyDescription('Host', read, count, result);
+    this.entries.get(label)?.history.push(value === undefined ? description : { description, value });
     this.changed();
   }
 

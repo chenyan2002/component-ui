@@ -370,7 +370,9 @@ class Parse extends IDL.Visitor<Draft, any> {
     if (t.kind === 'error-context') return this.visitType(t, d);
     return this.leaf(d, () => {
       const label = (d as TextDraft).text.replace(/^#/, '');
-      const value = this.registry.mockReader?.(t, '#' + label);
+      const ends = this.registry.mockEnds;
+      if (ends && (!label || label === NEW_MOCK)) return ends.placeholder(t);
+      const value = ends?.reader(t, '#' + label);
       if (!value) throw new Error(`Expected a live ${t.name} reader`);
       this.use(label, false);
       return value;

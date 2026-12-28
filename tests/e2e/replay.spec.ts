@@ -412,7 +412,7 @@ test('the console doesn\'t edit the trace while the pane has edits not run', asy
   await expect(changeAnswer).toBeVisible();
 });
 
-test('activity follows a live import and keeps the selected observation across views', async ({ page }) => {
+test('timeline follows a live import and keeps the selected observation across views', async ({ page }) => {
   await loadExample(page, 'resource.wasm');
   const pane = page.locator('trace-pane');
   const activity = pane.locator('trace-activity');
@@ -421,6 +421,7 @@ test('activity follows a live import and keeps the selected observation across v
   await call(funcCard(page, 'test-imports'));
   await expect(importPrompt(page)).toBeVisible();
   await expect(activity).toBeVisible();
+  await expect(activity.locator('.panel-title')).toHaveText('Timeline');
   const initial = (await activity.boundingBox())!;
   const consoleBox = (await page.locator('console-panel').boundingBox())!;
   expect(initial.x).toBeCloseTo(consoleBox.x);
@@ -437,6 +438,7 @@ test('activity follows a live import and keeps the selected observation across v
   const follow = activity.getByRole('button', { name: 'Follow' });
   await expect(follow).toHaveAttribute('aria-pressed', 'false');
   const toggle = pane.locator('.activity-toggle');
+  await expect(toggle).toHaveText('Timeline');
   await expect(toggle).toHaveJSProperty('checked', true);
   await toggle.click();
   await expect(activity).toBeHidden();
@@ -479,6 +481,9 @@ test('open a JSONL document independently of the live run', async ({ page }) => 
   await pane.locator('input[type=file]').setInputFiles({ name: 'test.jsonl', mimeType: 'application/jsonl', buffer });
   await expect(pane.locator('.trace-problem')).toContainText('L2');
   await openConsole(page);
+  await expect(pane.locator('.console-log .log-prompt')).toHaveText(['›', '↳', '↳']);
+  await expect(pane.locator('.console-log .log-note')).toContainText('Skipped 1 invalid line. L2');
+  await expect(pane.locator('.console-log')).toContainText('host #stream-1: write [42]');
   await expect(pane.locator('.lane-join')).toHaveCount(1);
   await expect(pane.locator('.lane-span.read')).toHaveText('Read blocked');
   await pane.locator('.lane-mark.shared').click();
