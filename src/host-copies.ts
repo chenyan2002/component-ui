@@ -18,6 +18,16 @@ export class FutureResult {
 export class HostCopies {
   private readonly lists = new Map<string, WIT.Type>();
   private readonly pending = new Map<string, unknown[]>();
+  private readonly readCompletions = new WeakMap<object, () => void>();
+
+  afterRead(reader: unknown) {
+    if (!(reader instanceof Object)) return;
+    const finish = this.readCompletions.get(reader);
+    if (finish) {
+      this.readCompletions.delete(reader);
+      finish();
+    }
+  }
 
   // Flat lifts bypass jco's markHostHeld. Track both lift paths here.
   lifted(label: string) {
@@ -202,7 +212,11 @@ export class HostCopies {
           ...args,
           onCopyFn: (release, code = 0) => {
             args.onCopyFn(release, code);
-            complete(code);
+            // A blocked writer wakes inside the matching read. A host read
+            // already has a HostRead line, but a guest Read is recorded by
+            // its after hook. Publish HostDone just after that observation.
+            if (reading) complete(code);
+            else this.readCompletions.set(reader, () => complete(code));
           },
           onCopyDoneFn: (code, rejected) => {
             args.onCopyDoneFn(code, rejected);

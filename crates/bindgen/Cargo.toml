@@ -34,10 +34,10 @@ cpp_demangle = "0.5.1"
 # WAVE. Without the default `wit` feature, which would pull in an older wit-parser.
 wasm-wave = { git = "https://github.com/chenyan2002/wasm-tools.git", branch = "extend-wave-2", version = "0.263.0", default-features = false }
 
-# Use the same checkout for the rewriter, runtime, label rules and trace types.
-abi-instrument = { path = "../../../proxy-component/crates/abi-instrument" }
-abi-proxy = { path = "../../../proxy-component/crates/abi-proxy" }
-gamma = { path = "../../../proxy-component/crates/gamma" }
-trace = { path = "../../../proxy-component/crates/trace" }
+# Pin the rewriter, runtime, label rules and trace types together.
+abi-instrument = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "fb25498f20079465e7176fb2f6984d279c23a4d9" }
+abi-proxy = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "fb25498f20079465e7176fb2f6984d279c23a4d9" }
+gamma = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "fb25498f20079465e7176fb2f6984d279c23a4d9" }
+trace = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "fb25498f20079465e7176fb2f6984d279c23a4d9" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

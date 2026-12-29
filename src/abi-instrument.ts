@@ -25,7 +25,7 @@ export class AbiStore extends EventTarget {
     const { abi: { Session } } = await bindgenForGuest(ids?.lookup);
     const session = !check ? Session.recordRun(sites, true)
       : check.prefix ? Session.replayPrefix(sites, !!ids, check.trace) : Session.replay(sites, !!ids, check.trace);
-    return new AbiStore(session, new ResourceRegistry(imports, session), ids, check?.guide ?? false);
+    return new AbiStore(session, new ResourceRegistry(imports, session), ids, check?.guide ?? false, sites);
   }
 
   readonly pairs: StreamPairs;
@@ -41,7 +41,8 @@ export class AbiStore extends EventTarget {
   private readonly errors = new Map<number, string>();
 
   private constructor(
-    readonly session: Session, readonly registry: ResourceRegistry, private readonly ids: PairIds | undefined, guide: TraceCheck['guide'],
+    readonly session: Session, readonly registry: ResourceRegistry, private readonly ids: PairIds | undefined,
+    guide: TraceCheck['guide'], sites: HookSite[],
   ) {
     super();
     this.pairs = new StreamPairs(session);
@@ -49,7 +50,13 @@ export class AbiStore extends EventTarget {
     this.modules = provider(session, ids, this.sets, this.copies);
     this.hooks = {
       before: (...args: Parameters<Session['before']>) => { session.before(...args); this.notify(); },
-      after: (...args: Parameters<Session['after']>) => { session.after(...args); this.notify(); },
+      after: (...args: Parameters<Session['after']>) => {
+        session.after(...args);
+        const [index, , handle] = args;
+        const site = sites[index];
+        if (site.op === 'stream.read') this.copies.afterRead(ids?.tables.get(site.instance)?.get(handle));
+        this.notify();
+      },
       event: (...args: Parameters<Session['event']>) => { session.event(...args); this.notify(); },
     };
     if (ids) registry.mockEnds = this.mocks;

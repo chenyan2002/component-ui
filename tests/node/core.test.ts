@@ -284,6 +284,12 @@ test('a mock write can block before a guest read, complete partially or lose its
   const edited = moved.map(row => JSON.stringify(row)).join('\n');
   assert.equal((await replayTrace(nodePlatform, driver.component, edited)).trim(), edited);
   const trace = recording.trim().split('\n').map(line => JSON.parse(line));
+  // A synchronous guest read makes the blocked host write ready. Its
+  // completion must follow the read that transferred the first byte.
+  const read = trace.findIndex(row => row.Read?.end === '#stream-1');
+  assert.equal(trace[read]?.Read.result.Copied.count, 1);
+  assert.equal(trace[read + 1]?.side.Host, '#stream-1');
+  assert.equal(trace[read + 1]?.HostDone?.count, 1);
   assert.deepEqual(trace.filter(row => row.side.Host?.startsWith('#stream') && row.HostDone)
     .map(row => row.HostDone), [
       { count: 1, items: null, result: 'Completed' },

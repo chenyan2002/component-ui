@@ -10,7 +10,7 @@ its own memory and live jco pair lookup.
 ## Shared definitions
 
 [Cargo.toml](Cargo.toml) uses the rewriter, runtime, label rules and trace
-reader from the sibling `../proxy-component` checkout on `p3-v2` with typed host drops.
+reader from [proxy-component `fb25498`](https://github.com/chenyan2002/proxy-component/tree/fb25498f20079465e7176fb2f6984d279c23a4d9).
 Run `npm run build:bindgen` at the repository root to sync [wit/deps](wit/deps)
 from Cargo's checkout, then build and transpile the component into [src/obj](../../src/obj).
 The tests check that both WIT files match the checkout.
