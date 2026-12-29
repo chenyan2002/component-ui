@@ -13,6 +13,84 @@ import { observations } from '../recording';
 
 const fixture = (name: string) => readFileSync(`tests/fixtures/async/${name}`, 'utf8');
 
+async function relaxedReplay(t: TestContext, component: LoadedComponent, rows: unknown[]) {
+  const text = rows.map(row => JSON.stringify(row)).join('\n');
+  const replay = new TraceReplay(text, { relaxed: true });
+  const driver = await replay.create(nodePlatform, component, new CallLog());
+  t.after(() => driver.abi.dispose());
+  await replay.run(driver);
+  return observations(driver.abi.session.snapshot(), false);
+}
+
+test('relaxed replay still reports guest traps', async t => {
+  const component = await loadComponent(nodePlatform, await parse(`(component
+    (core module $m (func (export "boom") unreachable))
+    (core instance $i (instantiate $m))
+    (func (export "boom") (canon lift (core func $i "boom"))))`));
+  await assert.rejects(relaxedReplay(t, component, [
+    { side: { Guest: '#task-1' }, Export: { method: 'boom', args: [] } },
+    { side: { Host: '#task-1' }, ExportRet: { ret: null } },
+  ]), /unreachable|trap/i);
+});
+
+test('relaxed replay records the actual order of an independent HTTP completion', async t => {
+  const component = await loadComponent(nodePlatform, readFileSync('public/wasi_http_p3.wasm'));
+  const original = observations(fixture('http.trace'));
+  const moved = original.slice();
+  moved.splice(19, 0, ...moved.splice(21, 2));
+  assert.deepEqual(await relaxedReplay(t, component, moved), original);
+});
+
+test('relaxed replay can use a recorded write needed before the expected export return', async t => {
+  const actual = await relaxedReplay(t, await guest('copies'), [
+    { side: { Guest: '#task-1' }, Export: { method: 'test:mock/api.take', args: ['#stream-1', '#future-1'] } },
+    { side: { Guest: '#task-1' }, WaitableSetPoll: null },
+    { side: { Guest: '#task-1' }, with: ['#future-1'], Read: { end: '#future-1', len: null, result: 'Blocked' } },
+    { side: { Host: '#task-1' }, ExportRet: { ret: '1' } },
+    { side: { Host: '#future-1' }, HostWrite: { items: '[0]' } },
+    { side: { Host: '#future-1' }, HostDone: { count: 1, result: 'Completed' } },
+  ]);
+  assert.equal(actual.filter(row => row.HostWrite).length, 1);
+  assert.equal(actual.at(-1).ExportRet.ret, '0');
+});
+
+test('relaxed replay reuses each asynchronous answer once after a different guest observation', async t => {
+  const component = await guest('race');
+  const original = observations(fixture('race.trace'));
+  const moved = original.slice();
+  moved.splice(1, 0, { side: { Guest: '#task-1' }, WaitableSetPoll: null });
+  const actual = await relaxedReplay(t, component, moved);
+  const delivered = actual.filter(row => row.WaitableSetWait).map(row => row.WaitableSetWait);
+  assert.deepEqual(Object.fromEntries(delivered.map(d => [d.source, d.event.Subtask.ret])),
+    { '#subtask-1': '1010', '#subtask-2': '1020' });
+  assert.equal(actual.at(-1).ExportRet.ret, delivered.map(d => d.event.Subtask.ret).join(''));
+});
+
+test('relaxed replay finds a recorded answer by method after an unobserved call', async t => {
+  const component = await loadComponent(nodePlatform, readFileSync('public/wasi_http_p3.wasm'));
+  const original = observations(fixture('http.trace'));
+  const moved = original.slice();
+  moved.splice(1, 0,
+    { side: { Guest: '#task-1' }, Call: { subtask: '#other', method: 'unrelated', args: [] } },
+    { side: { Guest: '#task-1' }, Ret: { subtask: '#other', ret: '7' } });
+  const actual = await relaxedReplay(t, component, moved);
+  assert.deepEqual(actual.filter(row => row.Ret), original.filter(row => row.Ret));
+  assert.ok(actual.some(row => row.ExportRet?.ret === 'ok(#response-1)'));
+});
+
+test('relaxed replay does not take another receiver’s answer for the same method', async t => {
+  const base = 'tests/fixtures/proxy-run/';
+  const component = await loadComponent(nodePlatform, readFileSync(base + 'guest.wasm'));
+  const rows = observations(readFileSync(base + 'lend.trace', 'utf8').replaceAll(', label: none', ''), false).slice(0, 9);
+  const { side, Call } = rows[6];
+  // The first get matches the method and subtask but belongs to a different counter.
+  rows.splice(6, 0, { side, Call: { ...Call, args: ['#borrow-other'] } },
+    { side, Ret: { subtask: Call.subtask, ret: '99' } });
+  rows[8].Call.subtask = rows[9].Ret.subtask = '#subtask-4';
+  const actual = await relaxedReplay(t, component, rows);
+  assert.equal(actual.at(-1).ExportRet.ret, '[7, 0, 0, 0]');
+});
+
 test('JSONL replays browser HTTP reads during a constructor and drops after the export', async () => {
   const component = await loadComponent(nodePlatform, readFileSync('public/wasi_http_p3.wasm'));
   const text = fixture('http.trace');
@@ -23,6 +101,17 @@ test('JSONL replays browser HTTP reads during a constructor and drops after the 
   await assert.rejects(replayTrace(nodePlatform, component, ''), /empty trace/);
   const partial = text.replace(/^.*"HostDone".*\n/m, '');
   await assert.rejects(replayTrace(nodePlatform, component, partial), /L11: Missing HostDone for #future-1/);
+});
+
+test('replay rejects a late stream completion even when the guest result matches', async () => {
+  const component = await loadComponent(nodePlatform, readFileSync('public/wasi_http_p3.wasm'));
+  const rows = observations(fixture('http.trace'));
+  // Move the completion and drop ahead of CallbackCode::Exit. The guest
+  // still exits before jco delivers the host read's completion.
+  rows.splice(19, 0, ...rows.splice(21, 2));
+  const moved = rows.map(row => JSON.stringify(row)).join('\n');
+  await assert.rejects(replayTrace(nodePlatform, component, moved),
+    /^Error: L20: schedule mismatch, expected host #stream-1: done .*observed #task-1: -> CallbackCode::Exit/);
 });
 
 test('JSONL answers pending calls by subtask in the recorded delivery order', async () => {
@@ -74,6 +163,17 @@ test('an unavailable recorded source fails before consuming another ready event'
   // Reading the table again leaves both events available.
   assert.deepEqual(driver.abi.sets.rows(), [set]);
   assert.doesNotMatch(driver.abi.session.snapshot(), /WaitableSetWait/);
+});
+
+test('relaxed replay lets jco pick when the recorded waitable is unavailable', async t => {
+  const trace = fixture('wait.trace').replace('"source":"@0:1"', '"source":"@0:99"');
+  const driver = await start(t, await guest('pick'), { trace, pairs: false, guide: 'prefer' });
+  driver.abi.session.relaxReplay();
+  await driver.run('test:ready/api.wait(1)');
+  assert.equal(driver.lastFailure(), undefined);
+  const actual = observations(driver.abi.session.snapshot(), false);
+  assert.match(actual.find(row => row.WaitableSetWait).WaitableSetWait.source, /^@0:[13]$/);
+  assert.ok(actual.at(-1).ExportRet);
 });
 
 test('a suspended wait delivers host replies in recorded order even if they resolve in reverse', async t => {

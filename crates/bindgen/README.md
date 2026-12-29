@@ -79,9 +79,25 @@ try {
 
 The example assumes a numeric argument and return. Pass WAVE strings at WIT
 boundaries. For replay, use `Session.replay(sites, true, text)` and a fresh
-guest. Each session owns its labels, calls, pair bindings and cursor. The
-first failed hook stops the session. `snapshot()` retains the accepted JSONL
-prefix. `finish()` also checks for unfinished calls and export tasks.
+guest. Each session owns its labels, calls, pair bindings and cursor.
+By default, `replay` and `replayPrefix` enforce JSONL order across independent chains.
+The session checks the next scheduled side before the cursor validates the
+event and its dependencies. The scheduler uses `remaining()` to start due
+host reads, writes and drops synchronously between guest observations.
+The first failed hook stops the session. `snapshot()` retains the accepted JSONL
+prefix. `divergentEvent()` returns the actual event rejected by replay, if
+any. The UI appends it to the displayed trace. `finish()` also checks for
+unfinished calls and export tasks.
+
+Call `relaxReplay()` before running the guest to allow independent chains
+to advance in a different order and record changed import arguments, guest
+drop labels and export results. If an event no longer matches the cursor,
+the session switches to live recording with its existing bindings.
+`releaseSchedule()` lets the scheduler make the same switch when it cannot
+make progress. In relaxed mode `nextOnObject(label)` continues tracking the
+one-based observation number on each host object's chain, including `with`
+events. A changed operation ends reuse on that chain. The host supplies any
+remaining answers and missing inputs.
 
 - Wrap a guest resource destructor in `startResourceDrop(handle)` and
   `endResourceDrop()` so the runtime can attribute its imports to the drop.

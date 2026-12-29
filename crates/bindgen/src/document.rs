@@ -70,11 +70,22 @@ fn decode(raw: &str) -> Result<Line, String> {
 }
 
 pub fn strict(text: &str) -> Result<Vec<Line>, String> {
+    strict_with_sources(text, |_, _| {})
+}
+
+pub fn strict_with_sources(
+    text: &str,
+    mut visit: impl FnMut(usize, &Line),
+) -> Result<Vec<Line>, String> {
     let lines: Vec<_> = text
         .lines()
         .enumerate()
         .filter(|(_, raw)| !raw.trim().is_empty())
-        .map(|(i, raw)| decode(raw).map_err(|message| format!("line {}: {message}", i + 1)))
+        .map(|(i, raw)| {
+            decode(raw)
+                .inspect(|line| visit(i + 1, line))
+                .map_err(|message| format!("line {}: {message}", i + 1))
+        })
         .collect::<Result<_, _>>()?;
     if lines.is_empty() {
         return Err("empty trace".into());

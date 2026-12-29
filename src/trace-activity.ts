@@ -27,6 +27,7 @@ function moveWarning(range: MoveRange, slot?: number) {
 export class TraceActivity extends LitElement {
   @property({ attribute: false }) accessor store: AbiStore | undefined = undefined;
   @property({ attribute: false }) accessor file: string | undefined = undefined;
+  @property({ attribute: false }) accessor followOnOpen = false;
   @property() accessor mode: 'graph' | 'json' | 'console' | 'off' = 'graph';
   @state() accessor pitch = 52;
   @state() accessor timing = false;
@@ -103,7 +104,7 @@ export class TraceActivity extends LitElement {
     const switched = live !== this.observing;
     this.subscribe(live);
     if ((changed.has('store') && this.file === undefined) || changed.has('file')) {
-      this.follow = this.file === undefined;
+      this.follow = this.file === undefined || this.followOnOpen;
       this.selected = 0;
       this.text = undefined;
       this.model = timeline([]);

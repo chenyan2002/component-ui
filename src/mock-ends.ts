@@ -64,6 +64,7 @@ export class MockEnd {
 
   constructor(readonly label: string, readonly type: Type, readonly end: EndKind, private readonly changed: () => void) {}
 
+  get bound() { return this.native !== undefined; }
   get pending() { return this.jobs.length; }
   get done() { return this.finished; }
   get closing() { return this.closed || !!this.jobs[this.jobs.length - 1]?.drop; }
@@ -157,7 +158,7 @@ export class MockEnd {
       return Promise.reject(new Error('Expected a list of stream items'));
     }
     const items = this.type.kind === 'future' ? [value] : Array.from(value as ArrayLike<unknown>);
-    return this.enqueue(async native => {
+    return this.enqueue(native => {
       const writer = native as Writer;
       if ('writeMany' in writer && writer.isPeerDropped()) throw new Error(`${this.label} reader was dropped`);
       return this.copy(() => 'hostWrite' in writer

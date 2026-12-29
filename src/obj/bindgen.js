@@ -6971,8 +6971,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				_jcoSyncCallFailure = callerFailure;
 			}
 		};
-		let abiMethodSessionNextHost;
-		Session.prototype.nextHost = function nextHost(arg1) {
+		let abiMethodSessionNextOnObject;
+		Session.prototype.nextOnObject = function nextOnObject(arg1) {
 			const callerFailure = _jcoSyncCallFailure;
 			_jcoSyncCallFailure = null;
 			try {
@@ -6986,58 +6986,25 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				var len2 = encodeRes.len;
 				let ret;
 				try {
-					ret = abiMethodSessionNextHost(handle0, ptr2, len2);
+					ret = abiMethodSessionNextOnObject(handle0, ptr2, len2);
 				} catch (err) {
 					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
 					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
 					throw err;
 				}
-				let variant6;
+				let variant3;
 				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
-					case 0: {
-						let variant4;
-						switch (dataView(_jcoDataViewCacheContext, memory0).getUint8((ret >>> 0) + 4, true)) {
-							case 0:
-								variant4 = void 0;
-								break;
-							case 1:
-								var ptr3 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
-								var len3 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 12, true) >>> 0;
-								var buffer3 = memory0.buffer;
-								if (ptr3 + len3 * 1 > buffer3.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
-								variant4 = _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer3, ptr3, len3));
-								break;
-							default: throw new TypeError("invalid variant discriminant for option");
-						}
-						variant6 = {
-							tag: "ok",
-							val: variant4
-						};
+					case 0:
+						variant3 = void 0;
 						break;
-					}
 					case 1:
-						var ptr5 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
-						var len5 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
-						var buffer5 = memory0.buffer;
-						if (ptr5 + len5 * 1 > buffer5.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
-						variant6 = {
-							tag: "err",
-							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer5, ptr5, len5))
-						};
+						variant3 = dataView(_jcoDataViewCacheContext, memory0).getInt32((ret >>> 0) + 4, true) >>> 0;
 						break;
-					default: throw new TypeError("invalid variant discriminant for expected");
+					default: throw new TypeError("invalid variant discriminant for option");
 				}
-				const retCopy = variant6;
 				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
 				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
-				try {
-					postReturn10(ret);
-				} catch (err) {
-					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
-					throw err;
-				}
-				if (typeof retCopy === "object" && retCopy.tag === "err") throw new ComponentError(retCopy.val);
-				return retCopy.val;
+				return variant3;
 			} finally {
 				_jcoSyncCallFailure = callerFailure;
 			}
@@ -7272,8 +7239,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				_jcoSyncCallFailure = callerFailure;
 			}
 		};
-		let abiMethodSessionIgnoreImportArgs;
-		Session.prototype.ignoreImportArgs = function ignoreImportArgs() {
+		let abiMethodSessionRelaxReplay;
+		Session.prototype.relaxReplay = function relaxReplay() {
 			const callerFailure = _jcoSyncCallFailure;
 			_jcoSyncCallFailure = null;
 			try {
@@ -7283,7 +7250,31 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				try {
-					abiMethodSessionIgnoreImportArgs(handle0);
+					abiMethodSessionRelaxReplay(handle0);
+				} catch (err) {
+					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
+					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
+					throw err;
+				}
+				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
+				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
+				return;
+			} finally {
+				_jcoSyncCallFailure = callerFailure;
+			}
+		};
+		let abiMethodSessionReleaseSchedule;
+		Session.prototype.releaseSchedule = function releaseSchedule() {
+			const callerFailure = _jcoSyncCallFailure;
+			_jcoSyncCallFailure = null;
+			try {
+				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
+				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle1 = this[symbolRscHandle];
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				try {
+					abiMethodSessionReleaseSchedule(handle0);
 				} catch (err) {
 					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
 					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
@@ -7345,6 +7336,32 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				}
 				if (typeof retCopy === "object" && retCopy.tag === "err") throw new ComponentError(retCopy.val);
 				return retCopy.val;
+			} finally {
+				_jcoSyncCallFailure = callerFailure;
+			}
+		};
+		let abiMethodSessionRemaining;
+		Session.prototype.remaining = function remaining() {
+			const callerFailure = _jcoSyncCallFailure;
+			_jcoSyncCallFailure = null;
+			try {
+				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
+				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle1 = this[symbolRscHandle];
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				let ret;
+				try {
+					ret = abiMethodSessionRemaining(handle0);
+				} catch (err) {
+					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
+					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
+					throw err;
+				}
+				const taskResult2 = ret >>> 0;
+				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
+				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
+				return taskResult2;
 			} finally {
 				_jcoSyncCallFailure = callerFailure;
 			}
@@ -7511,6 +7528,52 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				const retCopy = result2;
 				try {
 					postReturn11(ret);
+				} catch (err) {
+					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
+					throw err;
+				}
+				return retCopy;
+			} finally {
+				_jcoSyncCallFailure = callerFailure;
+			}
+		};
+		let abiMethodSessionDivergentEvent;
+		Session.prototype.divergentEvent = function divergentEvent() {
+			const callerFailure = _jcoSyncCallFailure;
+			_jcoSyncCallFailure = null;
+			try {
+				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
+				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle1 = this[symbolRscHandle];
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				let ret;
+				try {
+					ret = abiMethodSessionDivergentEvent(handle0);
+				} catch (err) {
+					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
+					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
+					throw err;
+				}
+				let variant3;
+				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
+					case 0:
+						variant3 = void 0;
+						break;
+					case 1:
+						var ptr2 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
+						var len2 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
+						var buffer2 = memory0.buffer;
+						if (ptr2 + len2 * 1 > buffer2.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+						variant3 = _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer2, ptr2, len2));
+						break;
+					default: throw new TypeError("invalid variant discriminant for option");
+				}
+				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
+				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
+				const retCopy = variant3;
+				try {
+					postReturn1(ret);
 				} catch (err) {
 					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
 					throw err;
@@ -7961,9 +8024,9 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		if (hasJspi) try {
 			guardCannotLeave(_jcoThreadLookupContext, 0, WebAssembly.promising(exports1["cabi_post_local:bindgen/abi#[method]session.pair-bindings"]), false);
 		} catch (err) {}
-		postReturn10 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.next-host"], false);
+		postReturn10 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.next-source"], false);
 		if (hasJspi) try {
-			guardCannotLeave(_jcoThreadLookupContext, 0, WebAssembly.promising(exports1["cabi_post_local:bindgen/abi#[method]session.next-host"]), false);
+			guardCannotLeave(_jcoThreadLookupContext, 0, WebAssembly.promising(exports1["cabi_post_local:bindgen/abi#[method]session.next-source"]), false);
 		} catch (err) {}
 		postReturn11 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.snapshot"], false);
 		if (hasJspi) try {
@@ -8018,16 +8081,19 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		abiMethodSessionStartResourceDrop = exports1["local:bindgen/abi#[method]session.start-resource-drop"];
 		abiMethodSessionEndResourceDrop = exports1["local:bindgen/abi#[method]session.end-resource-drop"];
 		abiMethodSessionHostDrop = exports1["local:bindgen/abi#[method]session.host-drop"];
-		abiMethodSessionNextHost = exports1["local:bindgen/abi#[method]session.next-host"];
+		abiMethodSessionNextOnObject = exports1["local:bindgen/abi#[method]session.next-on-object"];
 		abiMethodSessionNextSource = exports1["local:bindgen/abi#[method]session.next-source"];
 		abiStaticSessionReplayPrefix = exports1["local:bindgen/abi#[static]session.replay-prefix"];
 		abiMethodSessionReplaying = exports1["local:bindgen/abi#[method]session.replaying"];
-		abiMethodSessionIgnoreImportArgs = exports1["local:bindgen/abi#[method]session.ignore-import-args"];
+		abiMethodSessionRelaxReplay = exports1["local:bindgen/abi#[method]session.relax-replay"];
+		abiMethodSessionReleaseSchedule = exports1["local:bindgen/abi#[method]session.release-schedule"];
 		abiMethodSessionResume = exports1["local:bindgen/abi#[method]session.resume"];
+		abiMethodSessionRemaining = exports1["local:bindgen/abi#[method]session.remaining"];
 		abiMethodSessionGuestProgress = exports1["local:bindgen/abi#[method]session.guest-progress"];
 		abiMethodSessionSourceOf = exports1["local:bindgen/abi#[method]session.source-of"];
 		abiMethodSessionOmitTiming = exports1["local:bindgen/abi#[method]session.omit-timing"];
 		abiMethodSessionSnapshot = exports1["local:bindgen/abi#[method]session.snapshot"];
+		abiMethodSessionDivergentEvent = exports1["local:bindgen/abi#[method]session.divergent-event"];
 		abiMethodSessionFinish = exports1["local:bindgen/abi#[method]session.finish"];
 		abiPrepare = exports1["local:bindgen/abi#prepare"];
 		const abi = {

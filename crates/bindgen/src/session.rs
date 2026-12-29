@@ -9,6 +9,7 @@ use gamma::{
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::mem::{Discriminant, discriminant};
 use std::time::Instant;
 use trace::{CopyResult, Cursor, Event, HostDone, HostRead, HostWrite, Line, Side, WaitableEvent};
 
@@ -96,20 +97,41 @@ impl Clock {
     }
 }
 
+// Keep the per-object part of the DAG after releasing the global cursor.
+// A guest observation can join several chains through its 'with' field.
+fn objects(line: &Line) -> impl Iterator<Item = &String> {
+    let owner = match &line.side {
+        Side::Host(name) => Some(name),
+        Side::Guest(_) => None,
+    };
+    owner.into_iter().chain(&line.with)
+}
+
 struct Observations {
     clock: Clock,
     pairs: Option<Pairs>,
     expected: Option<Cursor>,
-    ignore_import_args: bool,
+    relaxed: bool,
     guest_progress: u32,
-    prefix_left: Option<usize>,
+    schedule: VecDeque<(usize, Option<Side>)>,
+    objects: HashMap<String, VecDeque<(u32, Discriminant<Event>)>>,
+    prefix: bool,
     answers: HashMap<String, VecDeque<Option<String>>>,
     jsonl: String,
     live_start: usize,
     mismatch: Option<String>,
+    divergent_event: Option<String>,
 }
 
 impl Observations {
+    // The recorded order can no longer drive this run. Keep Γ and all
+    // outstanding operations, and record new observations without a clock.
+    fn release_schedule(&mut self) {
+        self.clock.offset = None;
+        self.resume();
+        self.prefix = false;
+    }
+
     fn resume(&mut self) {
         if self.expected.take().is_some() {
             self.live_start = self.jsonl.len();
@@ -130,34 +152,77 @@ impl Writer for Observations {
             return;
         }
         if let Some(cursor) = &mut self.expected {
+            // The cursor orders each chain. Checking the scheduled side
+            // also fixes the order between independent chains.
+            if !self.relaxed
+                && let Some((n, Some(side))) = self.schedule.front()
+                && *side != line.side
+            {
+                let expected = cursor.next_of(side).expect("unconsumed scheduled side");
+                self.divergent_event = Some(trace::json(&line));
+                self.mismatch = Some(format!(
+                    "L{n}: schedule mismatch, expected {expected}, observed {line}"
+                ));
+                return;
+            }
             let mut check = None;
-            // Independent host chains can advance out of file order. Read
-            // the matching side's timing before push consumes the event.
             if let Some(input) = cursor.next_of(&line.side) {
                 line.at = input.at;
                 line.overhead = input.overhead;
                 line.called_at = input.called_at;
                 line.returned_at = input.returned_at;
-                // Compare against the recorded arguments only for the same
-                // import or destructor. Write the guest's actual line below.
-                if self.ignore_import_args {
+                // A changed WIT value need not disrupt scheduling or timing.
+                // Consume the matching operation and write its actual value.
+                if self.relaxed {
                     match (&line.event, &input.event) {
                         (Event::Call(a), Event::Call(b))
                             if a.method == b.method && a.subtask == b.subtask =>
                         {
                             check = Some(input.clone());
                         }
-                        (Event::GuestDrop(_), Event::GuestDrop(_)) => check = Some(input.clone()),
+                        (Event::GuestDrop(_), Event::GuestDrop(_))
+                        | (Event::ExportRet(_), Event::ExportRet(_)) => check = Some(input.clone()),
                         _ => {}
                     }
                 }
             }
             if let Err(error) = cursor.push(check.as_ref().unwrap_or(&line)) {
-                self.mismatch = Some(error);
-                return;
+                if !self.relaxed {
+                    self.divergent_event = Some(trace::json(&line));
+                    self.mismatch = Some(match self.schedule.front() {
+                        Some((n, _)) => format!("L{n}: {error}"),
+                        None => error,
+                    });
+                    return;
+                }
+                self.release_schedule();
+                self.clock.stamp(&mut line);
+            } else {
+                // Independent chains can advance ahead of the scheduler.
+                // Leave a hole so remaining() still locates the first due action.
+                let (_, side) = self
+                    .schedule
+                    .iter_mut()
+                    .find(|(_, side)| side.as_ref() == Some(&line.side))
+                    .expect("cursor consumed an unscheduled side");
+                *side = None;
+                while matches!(self.schedule.front(), Some((_, None))) {
+                    self.schedule.pop_front();
+                }
             }
         } else {
             self.clock.stamp(&mut line);
+        }
+        if self.relaxed {
+            for label in objects(&line) {
+                if let Some(chain) = self.objects.get_mut(label)
+                    && let Some((_, expected)) = chain.pop_front()
+                    && expected != discriminant(&line.event)
+                {
+                    // Never search past a missing operation for a later match.
+                    chain.clear();
+                }
+            }
         }
         if matches!(line.side, Side::Guest(_)) {
             self.guest_progress += 1;
@@ -166,12 +231,9 @@ impl Writer for Observations {
         self.jsonl.push('\n');
         // A synchronous guest can run past the last input before JS gets
         // control again. Release the cursor in the accepting hook itself.
-        if let Some(left) = &mut self.prefix_left {
-            *left -= 1;
-            if *left == 0 {
-                self.resume();
-                self.prefix_left = None;
-            }
+        if self.prefix && self.schedule.is_empty() {
+            self.resume();
+            self.prefix = false;
         }
     }
 }
@@ -189,7 +251,7 @@ impl Session {
     fn create(
         sites: Vec<HookSite>,
         use_pairs: bool,
-        lines: Option<Vec<Line>>,
+        text: Option<&str>,
         prefix: bool,
     ) -> Result<abi::Session, String> {
         let sites = sites
@@ -214,10 +276,24 @@ impl Session {
         // A reply can be immediately returned or delivered later. Only peek
         // at values here. The caller decides when to supply each one.
         let mut answers: HashMap<_, VecDeque<_>> = HashMap::new();
-        let prefix_left = lines.as_ref().filter(|_| prefix).map(Vec::len);
+        let mut schedule = VecDeque::new();
+        let lines = text
+            .map(|text| {
+                document::strict_with_sources(text, |n, line| {
+                    schedule.push_back((n, Some(line.side.clone())));
+                })
+            })
+            .transpose()?;
         let clock = Clock::new(lines.as_deref());
+        let mut chains = HashMap::new();
         let expected = lines.map(|lines| {
-            for line in &lines {
+            for (i, line) in lines.iter().enumerate() {
+                for label in objects(line) {
+                    chains
+                        .entry(label.clone())
+                        .or_insert_with(VecDeque::new)
+                        .push_back((i as u32 + 1, discriminant(&line.event)));
+                }
                 match &line.event {
                     Event::Ret(ret) => answers
                         .entry(ret.subtask.clone())
@@ -240,14 +316,17 @@ impl Session {
         let writer = Observations {
             clock,
             guest_progress: 0,
-            prefix_left,
+            schedule,
+            objects: chains,
+            prefix,
             pairs: use_pairs.then(Pairs::default),
             expected,
-            ignore_import_args: false,
+            relaxed: false,
             answers,
             jsonl: String::new(),
             live_start: 0,
             mismatch: None,
+            divergent_event: None,
         };
         let rt = Runtime::new(sites, LocalGamma(Gamma::new()), Record::new(writer));
         Ok(abi::Session::new(Self(RefCell::new(State {
@@ -294,7 +373,7 @@ impl GuestSession for Session {
     }
 
     fn replay(sites: Vec<HookSite>, use_pairs: bool, text: String) -> Result<abi::Session, String> {
-        Self::create(sites, use_pairs, Some(document::strict(&text)?), false)
+        Self::create(sites, use_pairs, Some(&text), false)
     }
 
     fn replay_prefix(
@@ -302,16 +381,20 @@ impl GuestSession for Session {
         use_pairs: bool,
         text: String,
     ) -> Result<abi::Session, String> {
-        Self::create(sites, use_pairs, Some(document::strict(&text)?), true)
+        Self::create(sites, use_pairs, Some(&text), true)
     }
 
-    fn ignore_import_args(&self) {
+    fn relax_replay(&self) {
+        self.0.borrow_mut().rt.mode_mut().trace_mut().relaxed = true;
+    }
+
+    fn release_schedule(&self) {
         self.0
             .borrow_mut()
             .rt
             .mode_mut()
             .trace_mut()
-            .ignore_import_args = true;
+            .release_schedule();
     }
 
     fn replaying(&self) -> bool {
@@ -536,16 +619,10 @@ impl GuestSession for Session {
         })
     }
 
-    fn next_host(&self, label: String) -> Result<Option<String>, String> {
-        self.hook(|rt| {
-            Ok(rt
-                .mode_mut()
-                .trace_mut()
-                .expected
-                .as_ref()
-                .and_then(|cursor| cursor.next_of(&Side::Host(label)))
-                .map(trace::json))
-        })
+    fn next_on_object(&self, label: String) -> Option<u32> {
+        let mut state = self.0.borrow_mut();
+        let writer = state.rt.mode_mut().trace_mut();
+        writer.objects.get(&label)?.front().map(|(n, _)| *n)
     }
 
     fn host_read(&self, label: String, capacity: u32) -> Result<(), String> {
@@ -716,6 +793,24 @@ impl GuestSession for Session {
 
     fn snapshot(&self) -> String {
         self.0.borrow_mut().rt.mode_mut().trace_mut().jsonl.clone()
+    }
+
+    fn divergent_event(&self) -> Option<String> {
+        self.0
+            .borrow_mut()
+            .rt
+            .mode_mut()
+            .trace_mut()
+            .divergent_event
+            .clone()
+    }
+
+    fn remaining(&self) -> u32 {
+        let mut state = self.0.borrow_mut();
+        if state.failure.is_some() {
+            return 0;
+        }
+        state.rt.mode_mut().trace_mut().schedule.len() as u32
     }
 
     fn guest_progress(&self) -> Result<u32, String> {

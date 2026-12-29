@@ -142,6 +142,13 @@ test('resume a pending import, then verify the new recording without the origina
   assert.ok(pending.out.includes(path + ':2'));
   assert.match(pending.out, /expects u32/);
   assert.equal(cli('replay', CALC, path).code, 1);
+  const missing = cli('replay', CALC, path, '--relaxed');
+  assert.equal(missing.code, 2, missing.err);
+  assert.match(missing.out, /No answer for docs:adder/);
+  const branch = join(dir, 'relaxed.jsonl');
+  const answered = cli('replay', CALC, path, '--relaxed', '--answer', 'docs:adder/add@0.1.0.add(1, 2) = 19', '--trace', branch);
+  assert.equal(answered.code, 0, answered.err);
+  assert.equal(observations(readFileSync(branch, 'utf8'), false).at(-1).ExportRet.ret, '19');
   assert.equal(readFileSync(path, 'utf8'), original);
   assert.equal(cli('call', CALC, '--resume', path).code, 2);
   const invalid = original.replace('"answer":"?"', '"answer":"oops"');
@@ -231,6 +238,10 @@ test('--trace records resource methods, results and drops and checks them on rep
   const mismatch = cli('replay', RESOURCE, changed);
   assert.equal(mismatch.code, 1);
   assert.match(mismatch.err, /ExportRet/);
+  const relaxed = cli('replay', RESOURCE, changed, '--relaxed');
+  assert.equal(relaxed.code, 0, relaxed.err);
+  assert.match(relaxed.out, /Replayed \d+ observations/);
+  assert.doesNotMatch(relaxed.out, /Verified/);
   for (const legacy of ['--answers', '--save']) assert.equal(cli('call', RESOURCE, legacy, trace).code, 1);
 });
 

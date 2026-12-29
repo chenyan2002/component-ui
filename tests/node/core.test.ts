@@ -22,6 +22,7 @@ import { JSPI_SUPPORTED, LoadedComponent, loadComponent, withWasiShim } from '..
 import { nodePlatform } from '../../src/platform-node';
 import { describeInstance, ResourceRegistry } from '../../src/resources';
 import * as WIT from '../../src/wit';
+import { observations } from '../recording';
 
 // The core runs headless in Node: no DOM, the same WASI as the browser, and imports that wait
 // for an answer. Built and run by `npm run test:node`.
@@ -267,6 +268,15 @@ test('a mock write can block before a guest read, complete partially or lose its
   }
   const recording = session.finish();
   await replayTrace(nodePlatform, driver.component, recording);
+  // The first wait delivers the future. Start the stream write in that
+  // same turn, just before the guest reads the stream synchronously.
+  const moved = observations(recording);
+  const [write] = moved.splice(2, 1);
+  assert.equal(write.side.Host, '#stream-1');
+  assert.equal(moved[4].WaitableSetWait.source, '#future-1');
+  moved.splice(5, 0, write);
+  const edited = moved.map(row => JSON.stringify(row)).join('\n');
+  assert.equal((await replayTrace(nodePlatform, driver.component, edited)).trim(), edited);
   const trace = recording.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(trace.filter(row => row.side.Host?.startsWith('#stream') && row.HostDone)
     .map(row => row.HostDone), [
@@ -286,6 +296,15 @@ test('mock futures work in both directions and an import can return one before i
   await writer.drop();
   assert.equal(await run, undefined);
   assert.deepEqual(driver.abi.session.pairBindings(), []);
+
+  // Offer the value immediately after the import returns the future.
+  // The guest now reads it synchronously, without a wait. Future reads
+  // carry only a result code in the ABI, so the packed count is zero.
+  const [entry, call, ret, read, write, done, drop, wait, exit, result] = observations(driver.abi.session.finish());
+  assert.equal(wait.WaitableSetWait.source, '#future-1');
+  read.Read.result = { Copied: { count: 0, result: 'Completed' } };
+  const early = [entry, call, ret, write, done, read, exit, result, drop].map(row => JSON.stringify(row)).join('\n');
+  assert.equal((await replayTrace(nodePlatform, driver.component, early)).trim(), early);
 
   const bytes = await parse(await readFile('tests/fixtures/async/copies.wat', 'utf8'));
   const other = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {}, true);
@@ -528,7 +547,7 @@ test('host ranges distinguish a known reader drop from a stable execution slot',
     const moved = live.move(slot)!.map(p => p.raw).join('\n');
     const replay = replayTrace(nodePlatform, component, moved);
     if (slot < 16) await assert.rejects(replay, /cannot drop future write end without first writing/);
-    else await replay;
+    else assert.equal((await replay).trim(), moved);
   }
 });
 
@@ -537,8 +556,8 @@ test('host ranges flag the HTTP scheduling gaps and account for previous edits',
   const { points } = timeline(inspector.inspect(text).observations);
   const schedule = new TraceSchedule(points, new Map([['#future-2', 12]]));
   const read = schedule.range(points[9])!;
-  // After L15 happens to work, but after L16 jco can run the guest write
-  // before the host starts the read. Neither slot is established by the DAG.
+  // Both positions need replay to check the guest write. In the latter
+  // the host must start the read before the next guest instruction.
   assert.equal(read.placement(14), 'conditional');
   assert.equal(read.placement(15), 'conditional');
   assert.equal(read.placement(16), 'blocked');
@@ -550,8 +569,12 @@ test('host ranges flag the HTTP scheduling gaps and account for previous edits',
   assert.equal(drop.placement(23), 'conditional');
   assert.equal(schedule.range(points[9], { order })!.placement(read.start), 'stable');
 
-  // Check every green move (including Shift moves) against actual execution.
   const component = await loadComponent(nodePlatform, await readFile('public/wasi_http_p3.wasm'));
+  for (const slot of [14, 15]) {
+    const moved = read.move(slot)!.map(p => p.raw).join('\n');
+    assert.equal((await replayTrace(nodePlatform, component, moved)).trim(), moved);
+  }
+  // Check every green move (including Shift moves) against actual execution.
   const seen = new Set<string>();
   for (const p of points) for (const single of [false, true]) {
     const range = schedule.range(p, { single });

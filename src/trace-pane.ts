@@ -91,7 +91,7 @@ export class TracePane extends LitElement {
   @state() accessor edited: string | undefined = undefined;
   @state() private accessor reordered: string | undefined = undefined;
   @state() accessor replayStatus = '';
-  @state() accessor replayError = '';
+  @state() private accessor replayError: { message: string; input?: string } | undefined;
   @query('input[type=file]') accessor fileInput!: HTMLInputElement;
 
   private get recording() {
@@ -106,13 +106,29 @@ export class TracePane extends LitElement {
   public revert() {
     this.reordered = undefined;
     this.edited = undefined;
-    this.replayError = '';
+    this.replayError = undefined;
   }
 
-  public open(text: string, name: string) {
+  public open(text: string, name: string, view: typeof tabs[number] = 'JSONL') {
     this.revert();
     this.file = { text, name };
-    this.view = 'JSONL';
+    this.view = view;
+  }
+
+  public showReplayFailure(input: string, message: string, view: typeof tabs[number] = 'Console') {
+    if (!this.store?.active) {
+      // Validation failed before there was a run. Keep the input editable.
+      this.open(input, 'Replay failed', view);
+      this.replayError = { message };
+      return;
+    }
+    // Freeze the same observations that were appearing live. The rejected
+    // event belongs in the display but cannot be part of an accepted prefix.
+    const session = this.store.session;
+    const prefix = session.snapshot();
+    const event = session.divergentEvent();
+    this.open(event ? prefix + event + '\n' : prefix, 'Replay failed', view);
+    this.replayError = { message, input };
   }
 
   private async onFile() {
@@ -145,7 +161,8 @@ export class TracePane extends LitElement {
       const line = this.activity.current?.sourceLine ?? 1;
       const offset = input.value.split('\n', line - 1).reduce((n, row) => n + row.length + 1, 0);
       const select = hole && (changed.has('file') || this.activity.follow || changed.has('edited'));
-      const start = select ? hole.index + hole[0].length - 2 : offset;
+      const start = changed.has('file') && this.replayError?.input !== undefined ? input.value.length
+        : select ? hole.index + hole[0].length - 2 : offset;
       input.setSelectionRange(start, start + (select ? 1 : 0));
       if (select) input.focus({ preventScroll: true });
       const row = input.value.slice(0, start).split('\n').length;
@@ -186,12 +203,13 @@ export class TracePane extends LitElement {
           @input=${(e: Event) => {
             this.reordered = undefined;
             this.edited = (e.target as HTMLTextAreaElement).value;
-            this.replayError = '';
+            this.replayError = undefined;
           }}></textarea>
       </div>`;
   }
 
   protected render() {
+    const replayInput = this.replayError?.input;
     const edited = this.edited !== undefined || this.reordered !== undefined;
     const preferContinue = edited && !this.reordered;
     const blocked = this.disabled || !this.activity?.points.length || !!this.activity?.issue;
@@ -211,7 +229,9 @@ export class TracePane extends LitElement {
         </div>
         ${this.file ? html`<div class="trace-file">
           <span>${this.file.name}</span>
-          <button @click=${() => { this.file = undefined; this.revert(); }}>Back to live</button>
+          ${replayInput !== undefined
+            ? html`<button @click=${() => this.open(replayInput, 'Replay input', this.view)}>Show input</button>`
+            : html`<button @click=${() => { this.file = undefined; this.revert(); }}>Back to live</button>`}
         </div>` : nothing}
         ${this.reordered ? html`<span class="trace-edited" role="status"
           title="Replay and export use the new order. Only the original order has recorded timing.">Edited order</span>` : nothing}
@@ -239,7 +259,7 @@ export class TracePane extends LitElement {
                 Revert
               </wa-button>` : nothing}
             <wa-button size="s" class="trace-run" variant=${preferContinue ? 'neutral' : 'brand'} ?disabled=${blocked}
-              title="Verify the complete recording on a fresh instance" @click=${() => this.run(false)}>Replay</wa-button>
+              title="Run this recording on a fresh instance using the console replay settings" @click=${() => this.run(false)}>Replay</wa-button>
             <wa-button size="s" class="trace-continue" variant=${preferContinue ? 'brand' : 'neutral'} ?disabled=${blocked}
               title="Resume this recording with supplied answers, then continue with live mocks"
               @click=${() => this.run(true)}>Continue</wa-button>
@@ -275,10 +295,11 @@ export class TracePane extends LitElement {
             }}
             @ask-again=${(e: CustomEvent<number>) => this.run(true, e.detail - 1)}></console-panel>
           <trace-activity slot="end" ?hidden=${!expanded} .store=${this.store} .file=${this.reordered ?? this.edited ?? this.file?.text}
+            .followOnOpen=${replayInput !== undefined}
             @reorder=${(e: CustomEvent<string | undefined>) => {
               this.reordered = e.detail && !this.file && this.edited === undefined
                 ? withHoles(e.detail, this.consolePanel.log) : e.detail || undefined;
-              this.replayError = '';
+              this.replayError = undefined;
             }}
             .mode=${json ? 'json' : inConsole && this.showActivity ? 'graph' : 'console'}
             @activity-change=${(e: CustomEvent<boolean>) => {
@@ -292,7 +313,7 @@ export class TracePane extends LitElement {
             }}></trace-activity>
         </wa-split-panel>
         ${json ? this.renderJson() : nothing}
-        ${this.replayError ? html`<div class="trace-problem" role="alert">${this.replayError}</div>` : nothing}
+        ${this.replayError ? html`<div class="trace-problem" role="alert">${this.replayError.message}</div>` : nothing}
       </div>
     `;
   }

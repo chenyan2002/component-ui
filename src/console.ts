@@ -141,7 +141,7 @@ export class ConsolePanel extends LitElement {
   // as the CLI's `--defaults` does during live calls. The app answers by it (see
   // `defaultsSource`), and the console prompts the user for the rest.
   @state() accessor defaults: DefaultsLevel = storedDefaults();
-  @state() accessor ignoreArgs = localStorage.getItem(IGNORE_ARGS_KEY) !== 'false';
+  @state() accessor relaxedReplay = localStorage.getItem(IGNORE_ARGS_KEY) !== 'false';
   @state() accessor settingsOpen = false;
   public readonly log = new CallLog((added) => {
     if (added) {
@@ -230,12 +230,12 @@ export class ConsolePanel extends LitElement {
           ${label}<div class="muted console-defaults-description">${description}</div>
         </wa-radio>`)}
       </wa-radio-group>
-      <wa-switch class="console-ignore-args" .checked=${live(this.ignoreArgs)} @change=${(e: Event) => {
-        this.ignoreArgs = (e.target as HTMLInputElement).checked;
-        localStorage.setItem(IGNORE_ARGS_KEY, String(this.ignoreArgs));
+      <wa-switch class="console-ignore-args" .checked=${live(this.relaxedReplay)} @change=${(e: Event) => {
+        this.relaxedReplay = (e.target as HTMLInputElement).checked;
+        localStorage.setItem(IGNORE_ARGS_KEY, String(this.relaxedReplay));
       }}>
-        Ignore import arguments in a replay
-        <div slot="hint" class="console-defaults-description">Replay and Continue update import arguments and dropped handle names from the guest. Import names and results must still match.</div>
+        Allow changes during replay
+        <div slot="hint" class="console-defaults-description">Allow different import arguments, event order and results. Reuse answers in order for each object. Use live mocks when the next operation differs.</div>
       </wa-switch>
       <wa-switch class="console-wasi-shim" .checked=${live(this.wasiShim)} @change=${(e: Event) => {
         this.dispatchEvent(new CustomEvent('wasi-shim', { detail: (e.target as HTMLInputElement).checked, bubbles: true }));

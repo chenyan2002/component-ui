@@ -440,6 +440,10 @@ export class ComponentApp extends LitElement {
   }
 
   private async instantiate(s: Session, code = s.importCode, input?: ReplayInput) {
+    const replayView = this.tracePane?.view;
+    const showReplayFailure = (err: unknown) => {
+      if (input) this.tracePane?.showReplayFailure(input.text, errorText(err), replayView);
+    };
     this.tracePane?.reset();
     s.driver?.abi.dispose();
     s.driver = undefined;
@@ -465,7 +469,7 @@ export class ComponentApp extends LitElement {
         return panel.defaults;
       });
       const replay = s.replay = input ? new TraceReplay(input.text, {
-        live: answers, prefix: input.prefix, interactive: true, onPrompt: omitTiming,
+        live: answers, prefix: input.prefix, relaxed: panel.relaxedReplay, interactive: true, onPrompt: omitTiming,
       }) : undefined;
       const driver = replay ? await replay.create(browserPlatform, s.component, panel.log)
         : await Driver.create(browserPlatform, s.component, panel.log, {
@@ -493,10 +497,7 @@ export class ComponentApp extends LitElement {
       if (!isCurrent()) {
         return;
       }
-      if (input && this.tracePane) {
-        this.tracePane.open(input.text, 'Replay failed');
-        this.tracePane.replayError = errorText(err);
-      }
+      showReplayFailure(err);
       console.error(err);
       s.status = 'failed';
       s.error = err;
@@ -514,7 +515,6 @@ export class ComponentApp extends LitElement {
       const { replay, driver } = s;
       if (replay && driver) {
         try {
-          if (this.consolePanel!.ignoreArgs) driver.abi.session.ignoreImportArgs();
           await driver.ctx.activity.track(() => replay.run(driver));
           if (isCurrent() && this.tracePane) {
             this.tracePane.replayStatus = input?.prefix ? 'Live mocks' : 'Replayed';
@@ -523,10 +523,7 @@ export class ComponentApp extends LitElement {
         } catch (err) {
           if (!isCurrent()) return;
           this.consolePanel?.log.logAction('Replay failed').error(err);
-          if (input && this.tracePane) {
-            this.tracePane.open(input.text, 'Replay failed');
-            this.tracePane.replayError = errorText(err);
-          }
+          showReplayFailure(err);
         }
       }
     }

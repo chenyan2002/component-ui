@@ -62,6 +62,11 @@ npm install && npm run build:cli && npm link
 4. **Verify the recording.** Run `component-ui replay app.wasm run.jsonl`
    on a complete trace. This starts a fresh instance, replays host actions
    and checks observations. A mismatch reports the relevant source line.
+   To update a trace after the guest changes, use
+   `component-ui replay app.wasm run.jsonl --relaxed --trace branch.jsonl`.
+   This reuses answers in order per object. Supply missing import results
+   with `--answer` or use the browser for manual stream and future actions.
+   Verify the new branch with strict replay.
 
 5. **Explore a different result.** Use `--resume run.jsonl --through N` with
    the inclusive, one-based JSONL line immediately before the old result.

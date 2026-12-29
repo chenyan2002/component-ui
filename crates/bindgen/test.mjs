@@ -136,6 +136,8 @@ test('interleaved sessions keep separate labels and preserve the accepted prefix
   assert.throws(() => first.ret(id, '3', undefined), /but the run has/);
   assert.throws(() => first.finish(), /but the run has/);
   assert.equal(first.snapshot(), prefix);
+  assert.equal(JSON.parse(first.divergentEvent()).Ret.ret, '3');
+  assert.equal(second.divergentEvent(), undefined);
   second.ret(id, '2', undefined);
   second.exportRet(task, '2', []);
   assert.equal(second.finish(), text);
@@ -155,10 +157,37 @@ test('replay preserves optional timing fields at full u64 precision', t => {
   assert.equal(replay.finish(), text);
 });
 
-test('timing follows independent host events and stays intact when a mock takes over', t => {
+test('sessions enforce the selected order across independent chains and retain the accepted prefix', t => {
+  const first = '{"side":{"Host":"#stream-1"},"HostDrop":null}\n';
+  const second = '{"side":{"Host":"#stream-2"},"HostDrop":null}\n';
+  const third = '{"side":{"Host":"#stream-3"},"HostDrop":null}\n';
+  for (const start of ['replay', 'replayPrefix']) {
+    const session = own(t, Session[start]([], false, first + '\n' + second + third));
+    session.hostDrop('#stream-1');
+    const mismatch = /L3: schedule mismatch, expected host #stream-2: drop, observed host #stream-3: drop/;
+    assert.throws(() => session.hostDrop('#stream-3'), mismatch);
+    assert.equal(session.snapshot(), first);
+    assert.equal(session.divergentEvent(), third.trim());
+    assert.throws(() => session.finish(), mismatch);
+  }
+});
+
+test('relaxed sessions accept independent host events in either order', t => {
+  const first = '{"side":{"Host":"#stream-1"},"HostDrop":null}\n';
+  const second = '{"side":{"Host":"#stream-2"},"HostDrop":null}\n';
+  const session = own(t, Session.replay([], false, first + second));
+  session.relaxReplay();
+  session.hostDrop('#stream-2');
+  assert.equal(session.remaining(), 2);
+  session.hostDrop('#stream-1');
+  assert.equal(session.remaining(), 0);
+  assert.equal(session.finish(), second + first);
+});
+
+test('timing follows the selected host order and stays intact when a mock takes over', t => {
   const first = '{"side":{"Host":"#stream-1"},"HostDrop":null,"at":10}\n';
   const second = '{"side":{"Host":"#stream-2"},"HostDrop":null,"at":20}\n';
-  const session = own(t, Session.replayPrefix([], false, first + second));
+  const session = own(t, Session.replayPrefix([], false, second + first));
   session.hostDrop('#stream-2');
   session.hostDrop('#stream-1');
   assert.equal(session.snapshot(), second + first);

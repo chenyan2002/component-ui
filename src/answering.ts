@@ -43,7 +43,8 @@ export interface AnswerContext {
 // `type` is what the answer is of, if not the function's result, e.g. a constructor's resource.
 export interface AnswerSource {
   answer(record: CallRecord, func: WIT.FuncClass, context: AnswerContext, type?: WIT.Type): Answer | undefined;
-
+  // A guest resource drop has no answer but can end a sequence of methods.
+  dropped?(label: string): void;
 }
 
 // What the happy path can know of the resources an answer could return.

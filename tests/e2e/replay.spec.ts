@@ -25,6 +25,15 @@ async function openRecording(page: Page, text = calc) {
   await expect(page.locator('.trace-run')).toBeEnabled();
 }
 
+async function strictReplay(page: Page) {
+  const dialog = await consoleSettings(page);
+  const toggle = dialog.locator('.console-ignore-args');
+  await expect(toggle).toHaveJSProperty('checked', true);
+  await toggle.locator('[part="control"]').click();
+  await expect(toggle).toHaveJSProperty('checked', false);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+}
+
 test('replay the browser HTTP recording including both reads and all host drops', async ({ page }) => {
   await loadExample(page, 'wasi_http_p3.wasm');
   const text = readFileSync('tests/fixtures/async/http.trace', 'utf8');
@@ -82,6 +91,31 @@ test('replay the browser HTTP recording including both reads and all host drops'
   await page.locator('.trace-run').click();
   await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
   expect((await download(page, 'trace-export'))[1]).toEqual(edited);
+});
+
+test('relaxed replay leaves an out-of-order future write to the resource table', async ({ page }) => {
+  await uploadFixture(page, 'async/copies.wat');
+  await openRecording(page, [
+    { side: { Guest: '#task-1' }, Export: { method: 'test:mock/api.take', args: ['#stream-1', '#future-1'] } },
+    // The actual guest reads instead of polling. Don't reuse this value or the later drop.
+    { side: { Guest: '#task-1' }, WaitableSetPoll: null },
+    { side: { Host: '#future-1' }, HostWrite: { items: '[1]' } },
+    { side: { Host: '#future-1' }, HostDone: { count: 1, result: 'Completed' } },
+    { side: { Host: '#future-1' }, HostDrop: null },
+    { side: { Host: '#task-1' }, ExportRet: { ret: '1' } },
+  ].map(row => JSON.stringify(row)).join('\n'));
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.console-log')).toContainText('future.read #future-1');
+  await page.locator('.pair-row[data-id="#future-1"] .host-toggle').click();
+  const controls = page.locator('.host-actions[data-id="#future-1"]');
+  await controls.locator('input').fill('0');
+  await controls.locator('wa-button', { hasText: 'Write' }).click();
+  await expectCall(page, 'test:mock/api.take(#stream-1, #future-1)', 'ok', '0');
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  const actual = observations((await download(page, 'trace-export'))[1], false);
+  expect(actual.filter(row => row.HostWrite).map(row => row.HostWrite.items)).toEqual(['[0]']);
+  expect(actual.some(row => 'HostDrop' in row)).toBe(false);
+  expect(actual.at(-1).ExportRet.ret).toBe('0');
 });
 
 test('drag a group of host events, reject blocked drops and undo the schedule', async ({ page }) => {
@@ -142,6 +176,20 @@ test('drag a group of host events, reject blocked drops and undo the schedule', 
   await graph.getByText('Reset order').click();
   await expect(graph.getByText('Undo move')).toHaveCount(0);
   expect((await download(page, 'trace-export'))[1]).toEqual(text);
+
+  // Start the read after the request drop, immediately before the guest write.
+  await mark(10).click();
+  for (let i = 11; i <= 16; i++) {
+    await page.keyboard.press('Alt+ArrowRight');
+    await expect(mark(i)).toBeFocused();
+  }
+  await expect(mark(16)).toHaveAttribute('title', /#stream-1: read/);
+  await expect(mark(17)).toHaveAttribute('title', /stream.write/);
+  const [, moved] = await download(page, 'trace-export');
+  await page.locator('#tab-JSONL').click();
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  expect((await download(page, 'trace-export'))[1]).toEqual(moved);
 });
 
 test('Timeline marks a move across a missed poll as conditional', async ({ page }) => {
@@ -189,6 +237,18 @@ test('edit a JSONL hole, continue and undo with the newly recorded result', asyn
   expect(restored).toEqual(recorded);
 });
 
+test('relaxed replay prompts for a missing answer and keeps the next answer for the next export', async ({ page }) => {
+  await loadExample(page, 'calculator.wasm');
+  const first = calc.split('\n').filter(line => !line.includes('"Ret"'));
+  const second = calc.replaceAll('task-1', 'task-2');
+  await openRecording(page, [...first, second].join('\n'));
+  await page.locator('.trace-run').click();
+  await answerImport(page, 'docs:adder/add@0.1.0.add(1, 2)', prompt => prompt.locator('input').fill('50'));
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  const actual = observations((await download(page, 'trace-export'))[1], false);
+  expect(actual.filter(row => row.ExportRet).map(row => row.ExportRet.ret)).toEqual(['50', '3']);
+});
+
 test('ask again directly from a replayed console entry', async ({ page }) => {
   await loadExample(page, 'calculator.wasm');
   const timed = calc.split('\n').map((line, i) => ({ ...JSON.parse(line), at: 100 + i, overhead: 0 }));
@@ -230,13 +290,18 @@ test('replay updates import arguments and guest drops by default and remembers o
   const [, updated] = await download(page, 'trace-export');
   expect(updated.trim()).toEqual(text.replaceAll('request-1', 'req').trim());
 
-  await openRecording(page, edited.replace('get-method', 'wrong-method'));
+  await openRecording(page, edited.replace('get-path-with-query', 'wrong-method'));
   await page.locator('.trace-run').click();
-  await expect(page.locator('.trace-problem')).toContainText('wrong-method');
+  await answerImport(page, 'wasi:http/types/request@0.3.2.get-path-with-query(#borrow-req)');
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  const resumed = observations((await download(page, 'trace-export'))[1], false);
+  expect(resumed[1].Call.args).toEqual(['#borrow-req']);
+  expect(resumed[3].Call.method).toContain('get-path-with-query');
+  expect(resumed.some(row => row.ExportRet?.ret === 'ok(#response-1)')).toBe(true);
+  expect(resumed.filter(row => 'HostDrop' in row).map(row => row.side.Host).sort())
+    .toEqual(['#future-1', '#future-2', '#stream-1']);
 
-  const dialog = await consoleSettings(page);
-  await dialog.locator('.console-ignore-args [part="control"]').click();
-  await expect(dialog.locator('.console-ignore-args')).toHaveJSProperty('checked', false);
+  await strictReplay(page);
   await page.reload();
   await loadExample(page, 'wasi_http_p3.wasm');
   await openRecording(page, edited);
@@ -244,12 +309,80 @@ test('replay updates import arguments and guest drops by default and remembers o
   await expect(page.locator('.trace-problem')).toContainText('#borrow-request-1');
 });
 
-test('a changed result fails strict replay with the input available for repair', async ({ page }) => {
+test('a changed result shows the observed return and keeps the input available for repair', async ({ page }) => {
   await loadExample(page, 'calculator.wasm');
+  await strictReplay(page);
   await openRecording(page, calc.replace('"ret":"3"', '"ret":"7"'));
   await page.locator('.trace-run').click();
   await expect(page.locator('.trace-problem')).toContainText('ExportRet');
-  await expect(page.locator('.json-editor')).toHaveValue(/"ret":"7"/);
+  await expect(page.locator('#tab-JSONL')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.json-editor')).toHaveValue(/"ExportRet":{"ret":"7"}/);
+  await page.getByRole('button', { name: 'Show input' }).click();
+  await expect(page.locator('.json-editor')).toHaveValue(/"ExportRet":{"ret":"3"}/);
+
+  await openConsole(page);
+  await page.locator('.activity-toggle').click();
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-problem')).toContainText('ExportRet');
+  await expect(page.locator('trace-activity')).toBeHidden();
+  await expect(page.locator('.console-log > .log-observation').last()).toContainText('7');
+  await expect(page.locator('.console-log [aria-current="true"]')).toHaveCount(0);
+});
+
+test('a divergent Timeline replay ends all three views at the observed event', async ({ page }) => {
+  await loadExample(page, 'wasi_http_p3.wasm');
+  await strictReplay(page);
+  await openRecording(page, readFileSync('tests/fixtures/async/http.trace', 'utf8'));
+  await openConsole(page);
+  // Request the read completion before the guest exits.
+  const mark = (line: number) => page.locator(`.lane-mark.host[data-line="${line}"]`);
+  await mark(22).click();
+  for (const line of [21, 20]) {
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(mark(line)).toBeFocused();
+  }
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-problem')).toContainText('L20: schedule mismatch');
+  await expect(page.locator('#tab-Console')).toHaveAttribute('aria-selected', 'true');
+  const rows = page.locator('.console-log > .log-observation');
+  await expect(rows).toHaveCount(20);
+  await expect(rows.last()).toContainText('CallbackCode::Exit');
+  await expect(rows.last()).toBeInViewport();
+  await expect(page.locator('.console-log [aria-current="true"]')).toHaveCount(0);
+  await expect(page.locator('.console-log')).not.toContainText('ok(#response-1)');
+  await expect(page.locator('.lane-mark.guest[data-line="20"]')).toBeInViewport();
+  await expect(page.locator('.lane-mark[data-line="21"]')).toHaveCount(0);
+  await page.locator('#tab-JSONL').click();
+  const text = await page.locator('.json-editor').inputValue();
+  const events = observations(text, false);
+  expect(events).toHaveLength(20);
+  expect(events.at(-1).CallbackCode).toBe('Exit');
+  expect((await download(page, 'trace-export'))[1]).toBe(text);
+  await openConsole(page);
+  await expect(rows).toHaveCount(20);
+  await page.getByRole('button', { name: 'Show input' }).click();
+  await expect(rows).toHaveCount(25);
+  const dialog = await consoleSettings(page);
+  await dialog.locator('.console-ignore-args [part="control"]').click();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  const replayed = observations((await download(page, 'trace-export'))[1], false);
+  expect(replayed).toHaveLength(25);
+  expect(replayed[19].CallbackCode).toBe('Exit');
+});
+
+test('relaxed replay never skips a method on a borrowed object to reuse a later answer', async ({ page }) => {
+  await uploadFixture(page, 'proxy-run/guest.wasm');
+  const source = readFileSync('tests/fixtures/proxy-run/lend.trace', 'utf8').replaceAll(', label: none', '');
+  const [first, second] = [source.split('\n').slice(0, 9), source.split('\n').slice(9)];
+  // The guest calls add before get. The second counter is independent.
+  await openRecording(page, first.join('\n').replace('.add"', '.other"') + '\n' + second.join('\n').replaceAll('#borrow-c', '#borrow-d'));
+  await page.locator('.trace-run').click();
+  await answerImport(page, 'test:host/types/counter@0.1.0.get(#borrow-c)', prompt => prompt.locator('input').fill('42'));
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  const actual = observations((await download(page, 'trace-export'))[1], false);
+  expect(actual.filter(row => row.ExportRet).map(row => row.ExportRet.ret)).toEqual(['[42, 0, 0, 0]', '[8, 0, 0, 0]']);
 });
 
 test('replay a proxy recording and inspect its original timing', async ({ page }) => {

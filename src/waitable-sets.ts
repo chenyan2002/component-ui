@@ -23,7 +23,7 @@ export class WaitableSets extends EventTarget {
   private scheduled = false;
   private disposed = false;
 
-  constructor(private readonly session: Session, private readonly guide: boolean) {
+  constructor(private readonly session: Session, private readonly guide: boolean | 'prefer') {
     super();
   }
 
@@ -92,7 +92,7 @@ export class WaitableSets extends EventTarget {
     if (this.guide) {
       const take = set.getPendingEvent.bind(set);
       Object.assign(set, { getPendingEvent: () => this.session.replaying()
-        ? this.takeRecorded(set.componentIdx(), members) : take() });
+        ? this.takeRecorded(set.componentIdx(), members, take) : take() });
     }
     this.changed();
   }
@@ -115,7 +115,7 @@ export class WaitableSets extends EventTarget {
     });
   }
 
-  private takeRecorded(index: number, members: Set<runtime.ComponentWaitable>) {
+  private takeRecorded(index: number, members: Set<runtime.ComponentWaitable>, take: runtime.WaitableSet['getPendingEvent']) {
     const expected = this.session.nextSource();
     const ready = [];
     for (const member of members) {
@@ -126,6 +126,7 @@ export class WaitableSets extends EventTarget {
     }
     const matches = ready.filter(candidate => candidate.source === expected);
     if (matches.length !== 1) {
+      if (this.guide === 'prefer') return take();
       throw new Error(`Expected ${expected}, ready ${ready.map(c => c.source).join(', ')}`);
     }
     return matches[0].member.getPendingEvent();

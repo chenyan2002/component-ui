@@ -1,13 +1,20 @@
 import { type Answer, type AnswerSource } from './answering';
 import { trace } from './bindgen';
 import { CallLog } from './call-log';
-import { Driver, type Stopped } from './driver';
+import type { CallRecord } from './call-record';
+import { Driver, ResultDiffers, type Stopped } from './driver';
 import { withWasiShim, type LoadedComponent } from './loader';
 import { errorText } from './log';
 import type { Platform } from './platform';
 import { timeline, type Point } from './trace-model';
-import { parseWaveValue } from './wave';
+import { labelsOf, parseWaveValue } from './wave';
 import { Vec } from './wit';
+
+function replayError(point: Point, err: unknown) {
+  const message = errorText(err);
+  // The session may have advanced past the action the scheduler is awaiting.
+  return new Error(/^L\d+[: ]/.test(message) ? message : `L${point.sourceLine} (${point.tag}): ${message}`);
+}
 
 // Replay the recorded host against a fresh instance. The Rust cursor checks
 // observations, including automatic completions, before accepting them.
@@ -29,31 +36,104 @@ export interface ReplayInput {
   prefix: boolean;
 }
 
+function handles(args: string[]): string[] {
+  return args.flatMap(labelsOf).map(id => id.replace(/^borrow-/, ''));
+}
+
+// A resource's methods share one order, even across borrows and moves.
+// Calls without handles have no receiver, so match them by method in FIFO order.
+class RecordedCalls {
+  private readonly methods = new Map<string, Point[]>();
+  private readonly objects = new Map<string, Point[]>();
+  private readonly exports = new Set<string>();
+  private readonly returned = new Set<string>();
+  private readonly renamed = new Map<string, string>();
+
+  add(point: Point, body: any) {
+    if (point.tag === 'Export') for (const id of handles(body.args)) this.exports.add(id);
+    const ret = body?.ret ?? body?.event?.Subtask?.ret ?? body?.result?.Returned?.ret;
+    if (ret) for (const id of handles([ret])) this.returned.add(id);
+    if (point.tag !== 'Call' && point.tag !== 'GuestDrop') return;
+    const ids = handles(point.tag === 'Call' ? body.args : [body]);
+    const queues = ids.length ? this.objects : this.methods;
+    for (const key of new Set(ids.length ? ids : [body.method])) {
+      const queue = queues.get(key) ?? [];
+      queue.push(point);
+      queues.set(key, queue);
+    }
+  }
+
+  drop(label: string) {
+    const id = label.slice(1);
+    const key = this.renamed.get(id) ?? id;
+    const queue = this.objects.get(key);
+    if (queue?.[0]?.tag === 'GuestDrop') queue.shift();
+    else this.objects.set(key, []);
+    this.renamed.delete(id);
+  }
+
+  take(record: CallRecord, aligned?: Point) {
+    const actual = handles(record.args);
+    if (!actual.length) return this.methods.get(record.callee)?.shift();
+    // Editing a label at an export leaves the old spelling in its imports.
+    // Only infer that rename while aligned, never between two known objects.
+    if (aligned?.tag === 'Call') {
+      const old = handles(JSON.parse(aligned.raw).Call.args);
+      if (old.length === actual.length) actual.forEach((id, i) => {
+        if (this.exports.has(id) && !this.exports.has(old[i]) && !this.returned.has(old[i]) && !this.objects.has(id) &&
+            !this.renamed.has(id) && this.objects.get(old[i])?.[0] === aligned) {
+          this.renamed.set(id, old[i]);
+        }
+      });
+    }
+    const ids = actual.map(id => this.renamed.get(id) ?? id);
+    const point = this.objects.get(ids[0])?.[0];
+    if (point?.tag === 'Call') {
+      const { Call } = JSON.parse(point.raw);
+      const expected = handles(Call.args);
+      if (Call.method === record.callee && ids.length === expected.length &&
+          ids.every((id, i) => id === expected[i] && this.objects.get(id)?.[0] === point)) {
+        for (const id of new Set(ids)) this.objects.get(id)!.shift();
+        return point;
+      }
+    }
+    // A skipped call invalidates subsequent answers on the affected objects.
+    for (const id of ids) this.objects.set(id, []);
+  }
+}
+
 export class TraceReplay implements AnswerSource {
   private driver!: Driver;
   private readonly points: Point[];
   private stopped?: Stopped;
+  private readonly imports = new RecordedCalls();
+  private readonly pendingActions = new Set<Point>();
+  private running = false;
+  private adapting = false;
   // Let the CLI start its context at the most recently supplied answer.
   lastInput?: string;
   private readonly releaseLive: Array<() => void> = [];
   private readonly guest: Point[];
   private readonly inputs = new Map<Point, string>();
   private readonly replies = new Map<number, () => void>();
-  private readonly copies = new Map<Point, Promise<unknown>>();
-  private readonly calls = new Map<string, Promise<void>>();
+  private readonly actions = new Map<Point, Promise<unknown>>();
+  private starting = false;
+  private readonly calls = new Map<Point, Promise<void>>();
   private wake?: () => void;
   private failure?: Error;
 
   constructor(
     private readonly text: string,
-    private readonly options: { live?: AnswerSource; prefix?: boolean; interactive?: boolean; onPrompt?: () => void } = {},
+    private readonly options: { live?: AnswerSource; relaxed?: boolean; prefix?: boolean; interactive?: boolean; onPrompt?: () => void } = {},
   ) {
     const document = trace.inspect(text);
     const invalid = document.skipped[0];
     if (invalid) throw new Error(`L${invalid.sourceLine}: ${invalid.message}`);
     const { points } = timeline(document.observations);
     for (const point of points) {
-      const { answer } = JSON.parse(point.raw);
+      const row = JSON.parse(point.raw);
+      const { answer } = row;
+      if (options.relaxed) this.imports.add(point, row[point.tag]);
       if (answer !== undefined) {
         if (point.tag !== 'Call' || point.spans[0]?.end) {
           throw new Error(`L${point.sourceLine}: answer belongs only on a pending Call`);
@@ -61,10 +141,10 @@ export class TraceReplay implements AnswerSource {
         if (typeof answer !== 'string' || !answer.trim()) {
           throw new Error(`L${point.sourceLine}: expected a WAVE string or "?" for answer`);
         }
-        if (!options.prefix) throw new Error(`L${point.sourceLine}: pending Call requires Continue or call --resume`);
+        if (!options.prefix && !options.relaxed) throw new Error(`L${point.sourceLine}: pending Call requires Continue or call --resume`);
         this.inputs.set(point, answer);
       }
-      if (!options.prefix && (point.tag === 'HostRead' || point.tag === 'HostWrite') && !point.spans[0]?.end) {
+      if (!options.prefix && !options.relaxed && (point.tag === 'HostRead' || point.tag === 'HostWrite') && !point.spans[0]?.end) {
         throw new Error(`L${point.sourceLine}: Missing HostDone for ${point.side.val}`);
       }
     }
@@ -81,17 +161,65 @@ export class TraceReplay implements AnswerSource {
   create(platform: Platform, component: LoadedComponent, log: CallLog) {
     return Driver.create(platform, withWasiShim(component, false), log, {
       answers: this,
-      check: { trace: this.text, pairs: true, guide: true, prefix: this.options.prefix },
+      check: { trace: this.text, pairs: true, guide: this.options.relaxed ? 'prefer' : true, prefix: this.options.prefix },
     });
   }
 
-  // session.call has already matched the import and obtained its WAVE
-  // answer from the cursor's subtask queue. Preserve synchronous returns.
-  readonly answer: AnswerSource['answer'] = (record, func, context, type = func.ret) => {
+  // Once the guest leaves the recorded path, task IDs and guest positions
+  // can change. Reuse each remaining call's own delivery once, in call order.
+  private adapt() {
+    if (this.adapting) return;
+    this.adapting = true;
+    const { session } = this.driver.abi;
+    if (session.replaying()) session.releaseSchedule();
+    for (const [, release] of [...this.replies].sort(([a], [b]) => a - b)) release();
+    this.replies.clear();
+    for (const release of this.releaseLive.splice(0)) release();
     this.wake?.();
-    const start = this.driver && this.guest[this.driver.abi.session.guestProgress() - 1];
-    const call = this.driver?.ctx.host.currentSubtask;
+  }
+
+  private checkSchedule() {
+    if (!this.options.relaxed || this.adapting) return;
+    const { session } = this.driver.abi;
+    // An accepted Continue prefix also releases the cursor.
+    if (!session.replaying() && (!this.options.prefix || session.remaining())) this.adapt();
+  }
+
+  dropped(label: string) {
+    if (this.running && this.options.relaxed) this.imports.drop(label);
+  }
+
+  readonly answer: AnswerSource['answer'] = (record, func, context, type = func.ret) => {
+    const live = () => this.options.live?.answer(record, func, context, type);
+    if (!this.running) return live();
+    this.wake?.();
+    this.checkSchedule();
+    const { session } = this.driver.abi;
+    const call = this.driver.ctx.host.currentSubtask;
+    const start = this.adapting ? undefined : this.guest[session.guestProgress() - 1];
+    const recorded = this.options.relaxed ? this.imports.take(record, start) : undefined;
     const end = start?.spans[0]?.end;
+    if (this.options.relaxed && start && recorded !== start) this.adapt();
+    if (this.options.relaxed && !this.options.prefix && (!end || (type && call?.answer === undefined))) {
+      this.adapt();
+    }
+    if (this.adapting) {
+      if (!recorded) return live();
+      const delivery = recorded.spans[0]?.end;
+      const body = delivery && JSON.parse(delivery.raw)[delivery.tag];
+      const value = delivery ? body?.ret ?? body?.event?.Subtask?.ret ?? body?.result?.Returned?.ret
+        : this.inputs.get(recorded);
+      if (type && value === '?' && this.options.interactive) {
+        this.options.onPrompt?.();
+        return undefined;
+      }
+      if (type && (!value || value === '?')) return live();
+      this.startDue();
+      return {
+        source: 'JSONL:' + (delivery ?? recorded).sourceLine, value, none: !type,
+        ready: delivery && delivery.tag !== 'Ret' ? Promise.resolve() : undefined,
+      };
+    }
     if (this.options.prefix && start?.tag === 'Call' && !end && start.callId === call?.label) {
       const value = this.inputs.get(start);
       if (value !== undefined && !type) throw new Error(`L${start.sourceLine}: ${record.label} returns nothing`);
@@ -109,9 +237,7 @@ export class TraceReplay implements AnswerSource {
       if (!this.driver.abi.session.replaying()) return input;
       return { ...input, ready: new Promise(resolve => this.releaseLive.push(resolve)) };
     }
-    if (this.driver && !this.driver.abi.session.replaying()) {
-      return this.options.live?.answer(record, func, context, type);
-    }
+    if (!session.replaying()) return live();
     if (!call) throw new Error(`Unrecorded import ${record.label}`);
     if (start?.callId !== call.label || !end) throw new Error(`Missing delivery for ${call.label}`);
     const answer: Answer = {
@@ -119,13 +245,8 @@ export class TraceReplay implements AnswerSource {
       durationNs: start.at !== undefined && end.at !== undefined ? Number(end.at - start.at) : undefined,
     };
     if (type && call.answer === undefined) throw new Error(`Missing result for ${call.label}`);
-    // JS imports can start reading their arguments before returning a
-    // promise. The guest's next instruction may already be a matching write.
-    for (let i = start.number; i < this.points.length; i++) {
-      const next = this.points[i];
-      if (next.tag !== 'HostRead' && next.tag !== 'HostWrite') break;
-      this.startCopy(next);
-    }
+    // The mock now owns any readers handed over in the call.
+    this.startDue();
     if (end.tag !== 'Ret' || end.number !== start.number + 1) {
       answer.ready = new Promise(resolve => this.replies.set(end.number, resolve));
     }
@@ -136,7 +257,7 @@ export class TraceReplay implements AnswerSource {
   // wait immediately and keep the first error, including its source line.
   private track<T>(point: Point, promise: Promise<T>) {
     void promise.catch(err => {
-      this.failure ??= new Error(`L${point.sourceLine}: ${errorText(err)}`);
+      this.failure ??= replayError(point, err);
       this.wake?.();
     });
     return promise;
@@ -146,7 +267,11 @@ export class TraceReplay implements AnswerSource {
     while (!done()) {
       if (this.failure) throw this.failure;
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Replay stalled waiting for the recorded event')), 5000);
+        // A live prompt or stream operation can wait for human input.
+        const timer = this.adapting && this.options.interactive ? undefined : setTimeout(() => {
+          if (this.options.relaxed && !this.adapting) this.adapt();
+          else reject(new Error('Replay stalled waiting for the recorded event'));
+        }, 5000);
         this.wake = () => { clearTimeout(timer); resolve(); };
       });
       this.wake = undefined;
@@ -154,15 +279,20 @@ export class TraceReplay implements AnswerSource {
     if (this.failure) throw this.failure;
   }
 
-  private async waitFor(promise: Promise<unknown>) {
+  private async waitFor(promise: Promise<unknown>, scheduled = false) {
     let finished = false;
     void promise.then(() => { finished = true; this.wake?.(); }, () => {});
-    await this.until(() => finished);
+    // After divergence a later host input may be needed to finish this work.
+    await this.until(() => finished || (scheduled && this.adapting));
+    return finished;
   }
 
   private async invoke(text: string, result?: string) {
-    const stop = await this.driver.run(text, result, this.options.interactive);
-    if (stop?.unanswered && this.options.prefix) {
+    const stop = await this.driver.run(text, result, this.options.interactive).catch(err => {
+      // Keep expected labels for resource matching, but record changed results.
+      if (!this.options.relaxed || !(err instanceof ResultDiffers)) throw err;
+    });
+    if (stop?.unanswered && (this.options.prefix || this.options.relaxed)) {
       this.stopped = stop;
       this.wake?.();
       return;
@@ -173,51 +303,121 @@ export class TraceReplay implements AnswerSource {
     this.wake?.();
   }
 
-  private startCopy(point: Point) {
-    if (this.copies.has(point)) return;
+  private startAction(point: Point): Promise<unknown> | undefined {
     const label = point.side.val;
     const { abi, ctx, registry } = this.driver;
+    if (point.tag === 'HostDrop') {
+      const reader = abi.mocks.get(label, 'readable');
+      if (reader) return reader.drop();
+      const writer = abi.mocks.get(label, 'writable');
+      // A guest reader drop isn't a trace event. If we're running ahead
+      // of the guest, wait for jco to confirm an unwritten future can close.
+      if (this.adapting && writer?.type.kind === 'future' && !writer.done &&
+          !abi.pairs.reader(label)?.isDropped()) return;
+      return writer?.drop();
+    }
     const read = point.tag === 'HostRead';
     const end = abi.mocks.get(label, read ? 'readable' : 'writable');
-    if (!end) throw new Error(`No host ${read ? 'reader' : 'writer'} for ${label}`);
+    // A synchronous Ret can name the writer before jco binds the pair.
+    // Retry at the next hook instead of queuing the copy for a microtask.
+    if (!end?.bound) return;
     const body = JSON.parse(point.raw)[point.tag];
-    const start = () => {
-      if (read) return end.read(body.capacity);
-      const parsed = parseWaveValue(Vec(end.type._ty), body.items, registry, ctx.mocks, 'ui');
-      if (!parsed.ok) throw new Error(parsed.errors.join('; '));
-      if (end.type.kind === 'stream') return end.write(parsed.value);
-      if (parsed.value.length !== 1) throw new Error(`Expected one item for ${label}`);
-      return end.write(parsed.value[0]);
-    };
-    this.copies.set(point, this.track(point, start()));
+    if (read) return end.read(body.capacity);
+    const parsed = parseWaveValue(Vec(end.type._ty), body.items, registry, ctx.mocks, 'ui');
+    if (!parsed.ok) throw new Error(parsed.errors.join('; '));
+    if (end.type.kind === 'stream') return end.write(parsed.value);
+    if (parsed.value.length !== 1) throw new Error(`Expected one item for ${label}`);
+    return end.write(parsed.value[0]);
+  }
+
+  private tryStart(point: Point) {
+    try {
+      if (this.options.relaxed) {
+        const { session } = this.driver.abi;
+        for (const label of [point.side.val, ...point.with]) {
+          const next = session.nextOnObject(label);
+          if (next === undefined || next > point.number) this.pendingActions.delete(point);
+          if (next !== point.number) return false;
+        }
+      }
+      const action = this.startAction(point);
+      if (!action) return false;
+      this.actions.set(point, this.track(point, action));
+      return true;
+    } catch (err) {
+      this.failure ??= replayError(point, err);
+      this.wake?.();
+      return false;
+    }
+  }
+
+  // jco can run the next guest instruction before a promise continuation.
+  // Start work synchronously at the accepted position. A write may itself
+  // notify us of both its start and its completion before it returns.
+  private startDue(fromTrace = false) {
+    if (this.starting || this.failure) return;
+    this.checkSchedule();
+    const { session } = this.driver.abi;
+    this.starting = true;
+    try {
+      if (this.adapting) {
+        for (const point of this.pendingActions) {
+          if (this.tryStart(point)) this.pendingActions.delete(point);
+          if (this.failure) return;
+        }
+        return;
+      }
+      for (;;) {
+        const point = this.points[this.points.length - session.remaining()];
+        if (point?.side.tag !== 'host' || this.actions.has(point)) return;
+        if (point.tag !== 'HostRead' && point.tag !== 'HostWrite' && point.tag !== 'HostDrop') return;
+        // Let a waiting guest suspend first. Making a copy ready before
+        // wait can let the guest overtake the scheduled host completion.
+        if (fromTrace && point.tag !== 'HostDrop' &&
+            this.guest[session.guestProgress()]?.tag === 'WaitableSetWait') return;
+        if (!this.tryStart(point)) return; // The end may still be crossing the WIT boundary.
+        if (this.adapting) return;
+      }
+    } finally {
+      this.starting = false;
+    }
   }
 
   private async hostAction(point: Point) {
     const label = point.side.val;
     switch (point.tag) {
-      case 'HostRead': case 'HostWrite':
-        this.startCopy(point);
-        break;
-      case 'HostDone': {
-        const start = point.spans[0]?.start;
-        const copy = start && this.copies.get(start);
-        if (!start || !copy) throw new Error(`No outstanding copy for ${label}`);
-        await this.waitFor(copy);
-        this.copies.delete(start);
+      case 'HostRead': case 'HostWrite': case 'HostDrop': {
+        if (!this.actions.has(point)) {
+          if (this.adapting) this.pendingActions.add(point);
+          this.startDue();
+        }
+        if (this.failure) throw this.failure;
+        const action = this.actions.get(point);
+        if (!action && this.adapting) return;
+        if (!action && this.options.relaxed) {
+          this.adapt();
+          this.pendingActions.add(point);
+          this.startDue();
+          return;
+        }
+        if (!action) throw new Error(`No host end for ${label}`);
+        if (point.tag === 'HostDrop' && await this.waitFor(action, true)) this.actions.delete(point);
         break;
       }
-      case 'HostDrop': {
-        const { mocks } = this.driver.abi;
-        const end = mocks.get(label, 'readable') ?? mocks.get(label, 'writable');
-        if (!end) throw new Error(`No host end for ${label}`);
-        await this.waitFor(this.track(point, end.drop()));
+      case 'HostDone': {
+        const start = point.spans[0]?.start;
+        const copy = start && this.actions.get(start);
+        if (!copy && this.options.relaxed) return;
+        if (!start || !copy) throw new Error(`No outstanding copy for ${label}`);
+        if (await this.waitFor(copy, true)) this.actions.delete(start);
         break;
       }
       case 'ExportRet': {
-        const call = this.calls.get(label);
-        if (!call) throw new Error(`No active export ${label}`);
-        await this.waitFor(call);
-        this.calls.delete(label);
+        const start = point.spans[0]?.start;
+        const call = start && this.calls.get(start);
+        if (!call && this.options.relaxed) return;
+        if (!start || !call) throw new Error(`No active export ${label}`);
+        if (await this.waitFor(call, true)) this.calls.delete(start);
         break;
       }
     }
@@ -226,13 +426,31 @@ export class TraceReplay implements AnswerSource {
   async run(driver: Driver) {
     this.driver = driver;
     const { abi } = driver;
-    const wake = () => this.wake?.();
+    this.running = true;
+    if (this.options.relaxed) abi.session.relaxReplay();
+    const wake = () => {
+      if (!abi.active) this.failure ??= new Error('Replay stopped');
+      this.startDue(true);
+      this.wake?.();
+    };
     abi.addEventListener('trace', wake);
+    const retryPending = () => { if (this.pendingActions.size) this.startDue(); };
+    abi.mocks.addEventListener('change', retryPending);
+    abi.pairs.addEventListener('change', retryPending);
     abi.mocks.recordedLabels = new WeakMap();
     try {
       await this.schedule();
+      if (this.stopped) return this.stopped;
+      if (this.options.relaxed && (abi.session.remaining() || (!this.options.prefix && this.calls.size))) {
+        this.adapt();
+      }
       if (!this.options.prefix) {
-        abi.session.resume();
+        if (this.adapting) {
+          for (const call of this.calls.values()) await this.waitFor(call);
+          for (const [point, action] of this.actions) {
+            if (point.tag === 'HostDrop' || point.spans[0]?.end) await this.waitFor(action);
+          }
+        } else abi.session.resume();
       } else {
         if (abi.session.replaying()) throw new Error('Incomplete replay prefix');
         for (const release of this.releaseLive) release();
@@ -244,7 +462,10 @@ export class TraceReplay implements AnswerSource {
       }
       return this.stopped;
     } finally {
+      this.running = false;
       abi.removeEventListener('trace', wake);
+      abi.mocks.removeEventListener('change', retryPending);
+      abi.pairs.removeEventListener('change', retryPending);
       abi.mocks.recordedLabels = undefined;
     }
   }
@@ -253,27 +474,43 @@ export class TraceReplay implements AnswerSource {
     const { abi } = this.driver;
     let progress = 0;
     for (const point of this.points) {
+      if (this.stopped) return;
       try {
+        this.checkSchedule();
         if (point.side.tag === 'host') {
           await this.hostAction(point);
           continue;
         }
+        // Later host inputs can unblock an export. Keep sequential guest
+        // calls sequential, particularly when the first is at a UI prompt.
+        if (this.adapting && (point.tag === 'Export' || point.tag === 'HostDrop')) {
+          for (const [start, call] of this.calls) {
+            const end = start.spans[0]?.end;
+            if (end && end.number < point.number) {
+              await this.waitFor(call);
+              this.calls.delete(start);
+            }
+          }
+        }
         if (point.tag === 'Export') {
           const { method, args } = JSON.parse(point.raw).Export;
           const end = point.spans[0]?.end;
-          if (!end && !this.options.prefix) throw new Error(`Missing export result for ${point.side.val}`);
+          if (!end && !this.options.prefix && !this.options.relaxed) throw new Error(`Missing export result for ${point.side.val}`);
           const result = end ? JSON.parse(end.raw).ExportRet.ret ?? '()' : undefined;
           const run = this.invoke(`${method}(${args.join(', ')})`, result);
-          this.calls.set(point.side.val, this.track(point, run));
+          this.calls.set(point, this.track(point, run));
         } else if (point.tag === 'HostDrop') {
           await this.waitFor(this.track(point, this.invoke('drop ' + point.callId)));
         }
         this.replies.get(point.number)?.();
         this.replies.delete(point.number);
         progress++;
-        await this.until(() => abi.session.guestProgress() >= progress);
+        await this.until(() => {
+          this.checkSchedule();
+          return this.adapting || abi.session.guestProgress() >= progress;
+        });
       } catch (err) {
-        throw new Error(`L${point.sourceLine} (${point.tag}): ${errorText(err)}`);
+        throw replayError(point, err);
       }
     }
   }

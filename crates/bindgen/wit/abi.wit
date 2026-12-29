@@ -72,21 +72,29 @@ interface abi {
         end-resource-drop: func() -> result<_, string>;
         /// Drop a stream or future.
         host-drop: func(label: string) -> result<_, string>;
-        next-host: func(label: string) -> result<option<string>, string>;
+        /// Next observation number on this object's chain in relaxed replay.
+        /// Absent once the chain has ended or diverged.
+        next-on-object: func(label: string) -> option<u32>;
         next-source: func() -> result<option<string>, string>;
         /// Check exactly this prefix, then keep recording on the same instance.
         replay-prefix: static func(sites: list<hook-site>, use-pairs: bool, text: string) -> result<session, string>;
         replaying: func() -> bool;
-        /// Keep actual import arguments and guest drop labels when updating a recording.
-        ignore-import-args: func();
+        /// Allow independent chains to move. Continue recording if the guest diverges.
+        relax-replay: func();
+        /// Hand pending operations to live mocks on the same instance.
+        release-schedule: func();
         /// Verify a complete recording and release the cursor for further calls.
         resume: func() -> result<_, string>;
+        /// Length of the suffix starting with the first outstanding event, zero after failure.
+        remaining: func() -> u32;
         /// Accepted observations on the single guest chain, excluding independent host completions.
         guest-progress: func() -> result<u32, string>;
         source-of: func(instance: u32, handle: u32) -> result<string, string>;
         /// Discard timing for live observations, preserving any replayed prefix.
         omit-timing: func();
         snapshot: func() -> string;
+        /// Actual event rejected by replay, kept apart from the accepted snapshot.
+        divergent-event: func() -> option<string>;
         finish: func() -> result<string, string>;
     }
 }

@@ -156,10 +156,7 @@ export class Session implements Disposable {
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
   hostDrop(label: string): void;
-  /**
-  * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
-  */
-  nextHost(label: string): string | undefined;
+  nextOnObject(label: string): number | undefined;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
@@ -169,11 +166,13 @@ export class Session implements Disposable {
   */
   static replayPrefix(sites: Array<HookSite>, usePairs: boolean, text: string): Session;
   replaying(): boolean;
-  ignoreImportArgs(): void;
+  relaxReplay(): void;
+  releaseSchedule(): void;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
   resume(): void;
+  remaining(): number;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
@@ -184,6 +183,7 @@ export class Session implements Disposable {
   sourceOf(instance: number, handle: number): string;
   omitTiming(): void;
   snapshot(): string;
+  divergentEvent(): string | undefined;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */

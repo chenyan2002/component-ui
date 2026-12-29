@@ -112,6 +112,7 @@ export class ComponentInstance {
   // Logs an import the guest called, under the pending call it happened in. A mocked one gets
   // its answer from the source.
   private logImport(record: CallRecord): ImportLog {
+    if (record.callKind === 'drop' && record.self) this.options.answers.dropped?.(record.self);
     if (this.host.currentSubtask && record.callKind !== 'drop') record.traceId = this.host.currentSubtask.label;
     const entry = this.log.logImport(record);
     return {

@@ -494,6 +494,9 @@ trace-pane {
   font-size: var(--wa-font-size-xs);
 }
 .trace-problem {
+  max-height: 30%;
+  overflow: auto;
+  overflow-wrap: anywhere;
   padding: var(--wa-space-xs) var(--wa-space-m);
   border-top: var(--wa-border-width-s) solid var(--wa-color-surface-border);
   color: var(--wa-color-danger-on-quiet);

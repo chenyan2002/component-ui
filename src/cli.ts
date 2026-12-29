@@ -25,8 +25,10 @@ const USAGE = `Usage:
   component-ui template <component.wasm> <pkg>
       Prints a module implementing an imported package, e.g. 'docs:adder/add', in JavaScript,
       with each function and class commented out, for --imports.
-  component-ui replay <component.wasm> <recording.jsonl>
+  component-ui replay <component.wasm> <recording.jsonl> [--relaxed]
       Replays recorded host actions and checks the guest's observations.
+  --relaxed               Allow changed arguments, results and scheduling. Reuse answers in
+                          object order. Use --answer for missing results and --trace to save the run.
   component-ui call <component.wasm> [<call>...] [options]
       Calls exports in order, on one instance, e.g. 'iface.func(1, "a")', 'new iface/res(1)'
       or 'iface/res.method(#borrow-res-1)', as the output shows them, with WAVE arguments;
@@ -254,12 +256,13 @@ function stopHint(driver: Driver, stopped: Stopped, location?: string): string[]
   ];
 }
 
-async function callCommand(file: string, argCalls: string[], values: Record<string, any>, print: (line: string) => void): Promise<number> {
+async function callCommand(file: string, argCalls: string[], values: Record<string, any>, print: (line: string) => void,
+  relaxedInput?: string): Promise<number> {
   const level: DefaultsLevel = values.defaults ?? 'happy';
   if (!DEFAULTS_LEVELS.includes(level)) {
     throw new UsageError(`Expected --defaults ${DEFAULTS_LEVELS.join(', ')}, got ${level}`);
   }
-  if (!argCalls.length && !values.resume) throw new UsageError('Give at least one call or --resume <file>');
+  if (!argCalls.length && !values.resume && !relaxedInput) throw new UsageError('Give at least one call or --resume <file>');
   if (values.through !== undefined && !values.resume) throw new UsageError('--through requires --resume');
   if (values.resume && values.imports) throw new UsageError('--resume uses mock imports only');
   const answers = new InlineAnswers(values.answer ?? [], level);
@@ -273,10 +276,11 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
   }
   const bytes = await readFile(file);
   let replay: TraceReplay | undefined;
-  if (values.resume) {
-    const text = await readFile(values.resume, 'utf8');
+  const input = relaxedInput ?? values.resume;
+  if (input) {
+    const text = await readFile(input, 'utf8');
     const prefix = values.through === undefined ? text : throughLine(text, Number(values.through));
-    replay = new TraceReplay(prefix, { live: answers, prefix: true });
+    replay = new TraceReplay(prefix, { live: answers, prefix: !relaxedInput, relaxed: !!relaxedInput });
   }
   const driver = replay ? await replay.create(nodePlatform, await loadComponent(nodePlatform, bytes, false), new CallLog())
     : await Driver.start(nodePlatform, bytes, answers, importCode, !values['no-wasi-shim']);
@@ -319,6 +323,7 @@ async function callCommand(file: string, argCalls: string[], values: Record<stri
     stopHint(driver, stopped, location).forEach(line => print(line));
     return NEEDS_ANSWER;
   }
+  if (relaxedInput && !failed) print('Replayed ' + driver.abi.session.snapshot().trim().split('\n').length + ' observations');
   return failed ? CALL_FAILED : 0;
 }
 
@@ -337,6 +342,7 @@ async function main(argv: string[], print: (line: string) => void = console.log)
     allowPositionals: true,
     options: {
       resume: { type: 'string' },
+      relaxed: { type: 'boolean' },
       through: { type: 'string' },
       answer: { type: 'string', multiple: true },
       trace: { type: 'string' },
@@ -357,12 +363,17 @@ async function main(argv: string[], print: (line: string) => void = console.log)
     throw new UsageError(command ? `Unknown command ${command}` : 'Give a command');
   }
   if (command === 'replay') {
-    if (calls.length !== 1 || Object.keys(values).length) throw new UsageError('Expected replay <component.wasm> <recording.jsonl>');
+    const allowed = values.relaxed ? ['relaxed', 'answer', 'defaults', 'trace'] : [];
+    if (calls.length !== 1 || Object.keys(values).some(key => !allowed.includes(key))) {
+      throw new UsageError('Expected replay <component.wasm> <recording.jsonl> [--relaxed]');
+    }
+    if (values.relaxed) return callCommand(file, [], values, print, calls[0]);
     const component = await loadComponent(nodePlatform, await readFile(file), false);
     const result = await replayTrace(nodePlatform, component, await readFile(calls[0], 'utf8'));
     print('Verified ' + result.trim().split('\n').length + ' observations');
     return 0;
   }
+  if (values.relaxed) throw new UsageError('--relaxed requires replay');
   if (command === 'inspect') {
     await inspect(file, !values['no-wasi-shim'], print);
     return 0;
@@ -403,7 +414,10 @@ async function run() {
     }
     code = FAILED;
   }
-  // A run that stopped leaves the guest waiting on an import; don't wait for it.
+  // A stopped guest can still be waiting on an import. Flush the CLI's
+  // output before exiting so a pipe gets the end of long listings and runs.
+  await Promise.all([process.stdout, process.stderr].map(stream =>
+    new Promise<void>(resolve => stream.write('', () => resolve()))));
   process.exit(code);
 }
 

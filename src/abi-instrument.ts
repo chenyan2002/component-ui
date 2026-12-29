@@ -15,7 +15,7 @@ export const hooksName = 'proxy:abi/hooks';
 export interface TraceCheck {
   trace: string;
   pairs: boolean;
-  guide: boolean;
+  guide: boolean | 'prefer';
   prefix?: boolean;
 }
 
@@ -41,7 +41,7 @@ export class AbiStore extends EventTarget {
   private readonly errors = new Map<number, string>();
 
   private constructor(
-    readonly session: Session, readonly registry: ResourceRegistry, private readonly ids: PairIds | undefined, guide: boolean,
+    readonly session: Session, readonly registry: ResourceRegistry, private readonly ids: PairIds | undefined, guide: TraceCheck['guide'],
   ) {
     super();
     this.pairs = new StreamPairs(session);
