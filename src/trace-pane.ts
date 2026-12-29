@@ -89,12 +89,13 @@ export class TracePane extends LitElement {
   // Whether there is a run to go back to.
   @property({ type: Boolean }) accessor canUndo = false;
   @state() accessor edited: string | undefined = undefined;
+  @state() private accessor reordered: string | undefined = undefined;
   @state() accessor replayStatus = '';
   @state() accessor replayError = '';
   @query('input[type=file]') accessor fileInput!: HTMLInputElement;
 
   private get recording() {
-    return this.edited ?? this.file?.text ?? (this.store?.active ? withHoles(this.store.session.snapshot(), this.consolePanel.log) : '');
+    return this.reordered ?? this.edited ?? this.file?.text ?? (this.store?.active ? withHoles(this.store.session.snapshot(), this.consolePanel.log) : '');
   }
 
   protected createRenderRoot() {
@@ -103,6 +104,7 @@ export class TracePane extends LitElement {
 
   // Follows the run again, e.g. after a run, or for a new component.
   public revert() {
+    this.reordered = undefined;
     this.edited = undefined;
     this.replayError = '';
   }
@@ -182,6 +184,7 @@ export class TracePane extends LitElement {
           placeholder="Call an export or paste a JSONL recording."
           .value=${live(text)} @scroll=${this.syncScroll} @keyup=${this.selectLine} @click=${this.selectLine}
           @input=${(e: Event) => {
+            this.reordered = undefined;
             this.edited = (e.target as HTMLTextAreaElement).value;
             this.replayError = '';
           }}></textarea>
@@ -189,7 +192,8 @@ export class TracePane extends LitElement {
   }
 
   protected render() {
-    const edited = this.edited !== undefined;
+    const edited = this.edited !== undefined || this.reordered !== undefined;
+    const preferContinue = edited && !this.reordered;
     const blocked = this.disabled || !this.activity?.points.length || !!this.activity?.issue;
     const json = this.view === 'JSONL';
     const inConsole = this.view === 'Console';
@@ -209,6 +213,8 @@ export class TracePane extends LitElement {
           <span>${this.file.name}</span>
           <button @click=${() => { this.file = undefined; this.revert(); }}>Back to live</button>
         </div>` : nothing}
+        ${this.reordered ? html`<span class="trace-edited" role="status"
+          title="Replay and export use the new order. Only the original order has recorded timing.">Edited order</span>` : nothing}
         ${this.replayStatus && !this.file && inConsole && !edited ? html`
           <span class="muted trace-edited" role="status" title="JavaScript stubs and the WASI shim are disabled on this instance. Clear to start over.">
             ${this.replayStatus}
@@ -218,7 +224,7 @@ export class TracePane extends LitElement {
             <wa-switch size="s" class="activity-toggle" .checked=${live(this.showActivity)}
               @change=${(e: Event) => this.showActivity = (e.target as HTMLInputElement).checked}>Timeline</wa-switch>
           ` : nothing}
-          ${!inConsole || this.file ? html`
+          ${!inConsole || this.file || this.reordered ? html`
             <wa-button size="s" appearance="plain" class="trace-undo" title="Go back to the run before the last Run or Clear, and run it again"
               ?disabled=${!this.canUndo || this.disabled} @click=${() => this.request('undo')}>
               <wa-icon name="rotate-left" label="Undo"></wa-icon>
@@ -228,13 +234,13 @@ export class TracePane extends LitElement {
               ?disabled=${this.disabled} @click=${() => this.request('clear')}>
               <wa-icon name="eraser" label="Clear"></wa-icon>
             </wa-button>
-            ${edited ? html`
-            <wa-button size="s" appearance="plain" title="Discard edits to this recording" @click=${() => this.revert()}>
+            ${edited && !(this.reordered && inConsole && expanded) ? html`
+              <wa-button size="s" appearance="plain" title="Discard edits to this recording" @click=${() => this.revert()}>
                 Revert
               </wa-button>` : nothing}
-            <wa-button size="s" class="trace-run" variant=${edited ? 'neutral' : 'brand'} ?disabled=${blocked}
+            <wa-button size="s" class="trace-run" variant=${preferContinue ? 'neutral' : 'brand'} ?disabled=${blocked}
               title="Verify the complete recording on a fresh instance" @click=${() => this.run(false)}>Replay</wa-button>
-            <wa-button size="s" class="trace-continue" variant=${edited ? 'brand' : 'neutral'} ?disabled=${blocked}
+            <wa-button size="s" class="trace-continue" variant=${preferContinue ? 'brand' : 'neutral'} ?disabled=${blocked}
               title="Resume this recording with supplied answers, then continue with live mocks"
               @click=${() => this.run(true)}>Continue</wa-button>
           ` : nothing}
@@ -268,7 +274,12 @@ export class TracePane extends LitElement {
               this.view = 'JSONL';
             }}
             @ask-again=${(e: CustomEvent<number>) => this.run(true, e.detail - 1)}></console-panel>
-          <trace-activity slot="end" ?hidden=${!expanded} .store=${this.store} .file=${this.edited ?? this.file?.text}
+          <trace-activity slot="end" ?hidden=${!expanded} .store=${this.store} .file=${this.reordered ?? this.edited ?? this.file?.text}
+            @reorder=${(e: CustomEvent<string | undefined>) => {
+              this.reordered = e.detail && !this.file && this.edited === undefined
+                ? withHoles(e.detail, this.consolePanel.log) : e.detail || undefined;
+              this.replayError = '';
+            }}
             .mode=${json ? 'json' : inConsole && this.showActivity ? 'graph' : 'console'}
             @activity-change=${(e: CustomEvent<boolean>) => {
               this.hasActivity = e.detail;

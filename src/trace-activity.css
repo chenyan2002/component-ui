@@ -167,6 +167,36 @@ trace-activity {
   font: 16px / 24px system-ui, sans-serif;
 }
 .lane-mark.host, .lane-mark.shared { color: var(--host); }
+.lane-mark[data-movable] {
+  cursor: grab;
+  touch-action: none;
+  border-bottom: 2px solid currentColor;
+  border-radius: 6px;
+}
+.lane-mark[data-moving] { background: color-mix(in srgb, var(--host) 16%, var(--paper)); }
+.lane-mark[data-movable]:active { cursor: grabbing; }
+.move-band, .move-target {
+  position: absolute;
+  inset-block: 1px;
+  pointer-events: none;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: var(--host);
+}
+.move-band.conditional {
+  background: repeating-linear-gradient(125deg, color-mix(in srgb, currentColor 18%, transparent) 0 5px, transparent 5px 9px);
+}
+.move-target {
+  z-index: 3;
+  border-left: 3px solid currentColor;
+  margin-left: -1px;
+}
+.move-key b:first-child, .move-hint.stable { color: var(--host); }
+.move-key em, .move-band.conditional, .move-target.conditional, .move-hint.conditional {
+  color: var(--wa-color-warning-on-quiet);
+  font-style: normal;
+}
+.move-target.blocked, .move-hint.blocked { color: var(--wa-color-danger-on-quiet); }
+.move-hint { margin-inline: 8px; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lane-mark.linked { box-shadow: inset 0 0 0 1px currentColor; }
 .lane-label.set-member {
   color: var(--guest);

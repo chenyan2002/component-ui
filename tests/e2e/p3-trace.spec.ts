@@ -45,9 +45,9 @@ test('edit host order while keeping the recording intact', async ({ page }) => {
   await expect(inspector).toContainText('252.508 ms');
   await expect(inspector).toContainText('71.500 µs – 120.584 µs');
   await mark(31).click();
-  await expect(page.locator('#orderNote')).toContainText('after L25 and before L43');
+  await expect(page.locator('#orderNote')).toContainText('Recorded order after L30 and before L34');
   await expect(page.locator('.range.stable')).toBeVisible();
-  await expect(page.locator('.range.conditional')).toBeVisible();
+  await expect(page.locator('.range.conditional:visible')).toHaveCount(2);
 
   // L19 hands the end to the host. L43 observes its result.
   await mark(31).dragTo(mark(18));
@@ -57,7 +57,7 @@ test('edit host order while keeping the recording intact', async ({ page }) => {
   await mark(31).dragTo(mark(39));
   await expect(page.locator('.elapsed')).toHaveCount(0);
   await expect(schedule).toHaveText('Edited order');
-  await expect(page.locator('#editNote')).not.toHaveClass(/warn/);
+  await expect(page.locator('#editNote')).toHaveClass(/warn/);
   const text = await saveSchedule();
   const edited = text.trim().split('\n').map(line => JSON.parse(line));
   await page.locator('#source').click();
@@ -78,16 +78,16 @@ test('edit host order while keeping the recording intact', async ({ page }) => {
   await page.locator('#undo').click();
   await expect(schedule).toHaveText('Recorded order');
   await expect(page.locator('.elapsed').first()).toBeVisible();
-  // Both ends were already ready at L39. This move adds no new competition.
+  // The prototype cannot verify when these host operations will run.
   await mark(31).press('Alt+ArrowRight');
   await expect(schedule).toHaveText('Edited order');
-  await expect(page.locator('#editNote')).not.toHaveClass(/warn/);
+  await expect(page.locator('#editNote')).toHaveClass(/warn/);
   // Crossing the earlier poll miss at L25 may change what the guest sees.
   await mark(31).dragTo(mark(24));
-  await expect(page.locator('#editNote')).toContainText('A wait may pick a different event');
+  await expect(page.locator('#editNote')).toContainText('Replay may diverge');
   await expect(page.locator('#save')).toBeEnabled();
   await mark(31).dragTo(mark(39));
-  await expect(page.locator('#editNote')).not.toHaveClass(/warn/);
+  await expect(page.locator('#editNote')).toHaveClass(/warn/);
   await page.locator('#reset').click();
   await expect(schedule).toHaveText('Recorded order');
   expect(await saveSchedule()).toBe(recording);
@@ -101,7 +101,7 @@ test('cancel a drag or move a single stream event', async ({ page }) => {
   await read.hover();
   await page.mouse.down();
   await callback.hover();
-  await expect(page.locator('.caret.stable')).toBeVisible();
+  await expect(page.locator('.caret.conditional')).toBeVisible();
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await expect(page.locator('.caret')).toHaveCount(0);

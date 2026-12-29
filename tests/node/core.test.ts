@@ -11,6 +11,7 @@ import { formatValue } from '../../src/wave';
 import { AnswerSource } from '../../src/answering';
 import { abi, trace as inspector } from '../../src/bindgen';
 import { timeline } from '../../src/trace-model';
+import { TraceSchedule } from '../../src/trace-schedule';
 import { replayTrace } from '../../src/trace-replay';
 import { CallLog } from '../../src/call-log';
 import { CallRecord } from '../../src/call-record';
@@ -445,15 +446,230 @@ test('host streams and futures keep their labels when lowered into the guest', a
   assert.equal(formatValue(driver.registry, WIT.ErrorContext, 7), '#error-context-1');
 });
 
-async function proxyGuest(name: string) {
+function proxyRoot() {
   const metadata = JSON.parse(execFileSync('cargo', [
     'metadata', '--manifest-path', 'crates/bindgen/Cargo.toml', '--format-version', '1',
     '--locked', '--filter-platform', 'wasm32-wasip2',
   ], { encoding: 'utf8' }));
   const proxy = metadata.packages.find((pkg: { name: string }) => pkg.name === 'abi-proxy');
-  const path = new URL(`../../tests/fixtures/${name}/guest.wat`, pathToFileURL(proxy.manifest_path));
+  return new URL('../../', pathToFileURL(proxy.manifest_path));
+}
+
+async function proxyGuest(name: string) {
+  const path = new URL(`tests/fixtures/${name}/guest.wat`, proxyRoot());
   return loadComponent(nodePlatform, await parse(await readFile(path, 'utf8')));
 }
+
+async function proxyTrace(name: string) {
+  const text = await readFile(new URL(`crates/trace/samples/${name}.trace`, proxyRoot()), 'utf8');
+  return timeline(inspector.inspect(text).observations).points;
+}
+
+test('host ranges respect handoffs and flag crossing guest events even with a known later delivery', async t => {
+  const points = await proxyTrace('http');
+  const schedule = new TraceSchedule(points);
+  const range = schedule.range(points[22])!;
+  assert.deepEqual(range.block.map(p => p.sourceLine), [22, 23, 24]);
+  // L9 passes the reader to the host. L15 misses a poll. L31 delivers
+  // another stream and L35 delivers this future.
+  assert.equal(range.placement(8), 'blocked');
+  assert.equal(range.placement(9), 'conditional');
+  assert.equal(range.placement(14), 'conditional');
+  assert.equal(range.placement(15), 'conditional');
+  assert.equal(range.placement(31), 'conditional');
+  assert.equal(range.placement(32), 'blocked');
+  const delayed = range.move(28)!;
+  assert.deepEqual(delayed.slice(27, 32).map(p => p.sourceLine), [31, 22, 23, 24, 32]);
+  const cursor = inspector.Cursor.parse(points.map(p => p.raw).join('\n'));
+  t.after(() => cursor[Symbol.dispose]());
+  for (const point of delayed) cursor.push(point.raw);
+  cursor.finish();
+
+  const early = range.move(9)!;
+  const again = schedule.range(points[22], { order: early })!;
+  assert.equal(again.placement(again.start), 'conditional');
+  assert.deepEqual(again.move(range.start)?.map(p => p.number), points.map(p => p.number));
+  const single = schedule.range(points[22], { single: true })!;
+  assert.equal(single.min, single.max); // Done stays between read and drop.
+});
+
+test('host ranges distinguish a known reader drop from a stable execution slot', async () => {
+  const text = await readFile('tests/fixtures/async/http.trace', 'utf8');
+  const { points } = timeline(inspector.inspect(text).observations);
+  const drop = points[24];
+  // Neither a file nor a live session without this specific reader's
+  // drop can establish which earlier placements will work.
+  for (const drops of [undefined, new Map([['#future-1', 12]])]) {
+    const schedule = new TraceSchedule(points, drops);
+    const file = schedule.range(drop)!;
+    assert.equal(file.readerClosedBy, 'unknown');
+    assert.equal(file.min, 13); // The constructor returned the reader.
+    assert.equal(file.placement(24), 'stable'); // Original position.
+    for (let slot = file.min; slot < 24; slot++) assert.equal(file.placement(slot), 'conditional');
+    const edited = schedule.range(drop, { order: file.move(16)! })!;
+    assert.equal(edited.placement(edited.start), 'conditional');
+  }
+  // jco saw the reader close after the 12th guest observation, before L16.
+  const schedule = new TraceSchedule(points, new Map([['#future-2', 12]]));
+  const live = schedule.range(drop)!;
+  assert.equal(live.placement(12), 'blocked');
+  assert.deepEqual([live.min, live.max, live.readerClosedBy], [13, 24, 16]);
+  const early = schedule.range(drop, { order: live.move(13)! })!;
+  assert.equal(early.placement(early.start), 'conditional');
+  assert.equal(early.readerClosedBy, 16);
+  // Moving a different host call out of the gap shifts the warning with
+  // the guest observation, while the constructor still bounds the move.
+  const order = schedule.range(points[9])!.move(15)!;
+  const shifted = schedule.range(drop, { order })!;
+  assert.deepEqual([shifted.min, shifted.readerClosedBy], [12, 15]);
+  const component = await loadComponent(nodePlatform, await readFile('public/wasi_http_p3.wasm'));
+  for (let slot = live.min; slot <= live.max; slot++) {
+    assert.equal(live.placement(slot), slot >= 22 ? 'stable' : 'conditional');
+    const moved = live.move(slot)!.map(p => p.raw).join('\n');
+    const replay = replayTrace(nodePlatform, component, moved);
+    if (slot < 16) await assert.rejects(replay, /cannot drop future write end without first writing/);
+    else await replay;
+  }
+});
+
+test('host ranges flag the HTTP scheduling gaps and account for previous edits', async () => {
+  const text = await readFile('tests/fixtures/async/http.trace', 'utf8');
+  const { points } = timeline(inspector.inspect(text).observations);
+  const schedule = new TraceSchedule(points, new Map([['#future-2', 12]]));
+  const read = schedule.range(points[9])!;
+  // After L15 happens to work, but after L16 jco can run the guest write
+  // before the host starts the read. Neither slot is established by the DAG.
+  assert.equal(read.placement(14), 'conditional');
+  assert.equal(read.placement(15), 'conditional');
+  assert.equal(read.placement(16), 'blocked');
+  // L22–23 can run later than requested, even with matching guest results.
+  assert.equal(schedule.range(points[21])!.placement(19), 'conditional');
+  const order = read.move(15)!;
+  const drop = schedule.range(points[24], { order })!;
+  assert.ok(drop.stableMin > drop.stableMax);
+  assert.equal(drop.placement(23), 'conditional');
+  assert.equal(schedule.range(points[9], { order })!.placement(read.start), 'stable');
+
+  // Check every green move (including Shift moves) against actual execution.
+  const component = await loadComponent(nodePlatform, await readFile('public/wasi_http_p3.wasm'));
+  const seen = new Set<string>();
+  for (const p of points) for (const single of [false, true]) {
+    const range = schedule.range(p, { single });
+    if (!range) continue;
+    for (let slot = range.stableMin; slot <= range.stableMax; slot++) {
+      const moved = range.move(slot)!.map(e => {
+        const { at, overhead, ...line } = JSON.parse(e.raw);
+        return JSON.stringify(line);
+      }).join('\n');
+      if (seen.has(moved)) continue;
+      seen.add(moved);
+      assert.equal((await replayTrace(nodePlatform, component, moved)).trim(), moved);
+    }
+  }
+  assert.ok(seen.size > 1);
+});
+
+test('host ranges allow swapping fresh reads started together inside one import', () => {
+  const side = { Guest: '#task-1' };
+  const labels = ['#stream-1', '#stream-2'];
+  const rows = [
+    { side, Call: { subtask: '#subtask-1', method: 'm.get', args: labels } },
+    ...labels.map(Host => ({ side: { Host }, HostRead: { capacity: 1 } })),
+    { side, Ret: { subtask: '#subtask-1', ret: null } },
+    ...labels.map(end => ({ side, with: [end], Write: { end, len: 1, result: { Copied: { count: 1, result: 'Completed' } } } })),
+    ...labels.map(Host => ({ side: { Host }, HostDone: { count: 1, items: '[1]', result: 'Completed' } })),
+  ];
+  const pointsOf = (events: unknown[]) =>
+    timeline(inspector.inspect(events.map(e => JSON.stringify(e)).join('\n')).observations).points;
+  const points = pointsOf(rows);
+  const read = new TraceSchedule(points).range(points[1])!;
+  assert.equal(read.placement(2), 'stable');
+  assert.equal(read.placement(3), 'conditional');
+  for (const candidates of [[], ['#stream-3']]) {
+    const raw = pointsOf([{ side, with: candidates, Write: { end: '@0:1', len: 1, result: 'Blocked' } }, ...rows]);
+    assert.equal(new TraceSchedule(raw).range(raw[2])!.placement(3), 'conditional');
+  }
+});
+
+test('host ranges keep warnings for drops that could wake a blocked reader', () => {
+  const side = { Guest: '#task-1' };
+  for (const candidates of [[], ['#stream-1'], ['#stream-1', '#stream-2']]) {
+    const events = [
+      { side, Export: { method: 'm.run', args: ['#stream-1', '#stream-2'] } },
+      { side, with: candidates, Read: { end: '@0:1', len: 1, result: 'Blocked' } },
+      { side, WaitableSetPoll: null },
+      { side: { Host: '#stream-1' }, HostDrop: null },
+    ];
+    const { points } = timeline(inspector.inspect(events.map(e => JSON.stringify(e)).join('\n')).observations);
+    assert.equal(new TraceSchedule(points).range(points[3])!.placement(2), 'conditional');
+  }
+});
+
+test('host ranges flag ambiguous deliveries and crossing a plain callback resume', () => {
+  const guest = { Guest: '#task-1' };
+  const events = [
+    { side: guest, Export: { method: 'm.run', args: ['#stream-1', '#stream-2'] } },
+    { side: { Host: '#stream-1' }, HostWrite: { items: '[1]' } },
+    { side: guest, Callback: null },
+    { side: guest, WaitableSetPoll: null },
+    { side: guest, with: ['#stream-1', '#stream-2'], Callback: {
+      source: '@0:1', event: { StreamRead: { count: 1, result: 'Completed' } },
+    } },
+  ];
+  const { points } = timeline(inspector.inspect(events.map(e => JSON.stringify(e)).join('\n')).observations);
+  const range = new TraceSchedule(points).range(points[1])!;
+  assert.equal(range.placement(2), 'conditional');
+  assert.equal(range.placement(3), 'conditional');
+  assert.equal(range.placement(4), 'blocked');
+});
+
+test('host handoffs constrain both the moving payload and its first consumer', () => {
+  const text = [
+    '{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"m.get","args":["#stream-1"]}}',
+    '{"side":{"Host":"#stream-1"},"HostRead":{"capacity":1}}',
+    '{"side":{"Host":"#stream-1"},"HostDone":{"count":1,"items":"[#future-1]","result":"Completed"}}',
+    '{"side":{"Guest":"#task-1"},"ThreadYield":null}',
+    '{"side":{"Host":"#future-1"},"HostRead":{"capacity":1}}',
+  ].join('\n');
+  const { points } = timeline(inspector.inspect(text).observations);
+  const schedule = new TraceSchedule(points);
+  assert.equal(schedule.range(points[4])!.min, 3);
+  assert.equal(schedule.range(points[2])!.max, 2);
+  assert.deepEqual([...points[4].predecessors], []); // The upstream graph is unchanged.
+});
+
+test('every accepted host move preserves the original edges and pinned order', async () => {
+  for (const name of ['streams', 'http', 'resources', 'shapes', 'skipped']) {
+    const points = await proxyTrace(name);
+    const schedule = new TraceSchedule(points);
+    const pinned = points.filter(p => p.side.tag === 'guest' || p.tag === 'ExportRet');
+    for (const point of points) {
+      if (pinned.includes(point)) {
+        assert.equal(schedule.range(point), undefined);
+        continue;
+      }
+      for (const single of [true, false]) {
+        const range = schedule.range(point, { single })!;
+        assert.equal(range.placement(range.start), 'stable');
+        assert.equal(range.move(range.min - 1), undefined);
+        assert.equal(range.move(range.max + 1), undefined);
+        for (let slot = range.min; slot <= range.max; slot++) {
+          const order = range.move(slot)!;
+          assert.equal(order.length, points.length);
+          const seen = new Set<number>();
+          let next = 0;
+          for (const p of order) {
+            assert.equal(p, points[p.number - 1]);
+            assert.ok(!seen.has(p.number) && p.predecessors.every(n => seen.has(n)));
+            seen.add(p.number);
+            if (p === pinned[next]) next++;
+          }
+          assert.equal(next, pinned.length);
+        }
+      }
+    }
+  }
+});
 
 test('blocking and callback delivery preserve host time and async resource borrows', async t => {
   const driver = await Driver.create(nodePlatform, await proxyGuest('p3'), new CallLog(), {

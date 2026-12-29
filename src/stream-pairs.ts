@@ -55,6 +55,9 @@ function status(end: End, peer: End): PairEnd['status'] {
 // Inspect jco's copy state without taking a ready event or starting a read.
 export class StreamPairs extends EventTarget {
   private readonly entries = new Map<string, Entry>();
+  // Guest reader drops aren't JSONL events. Keep their position even if
+  // the user dismisses the pair before editing the live recording.
+  readonly futureReaderDrops = new Map<string, number>();
   private scheduled = false;
   private disposed = false;
 
@@ -175,6 +178,9 @@ export class StreamPairs extends EventTarget {
     const entry = this.entries.get(label);
     if (!entry?.pair || entry.dropped[end]) return;
     const place = this.session.dropEnd(label, end);
+    if (place === 'guest' && end === 'readable' && entry.creator === 'host' && 'hostWrite' in entry.pair.writeEnd()) {
+      this.futureReaderDrops.set(label, this.session.guestProgress());
+    }
     entry.dropped[end] = place;
     entry.history.push(`${place === 'guest' ? 'Guest' : 'Host'} dropped ${end === 'readable' ? 'reader' : 'writer'}`);
     if (entry.dropped.readable && entry.dropped.writable) entry.pair = undefined;

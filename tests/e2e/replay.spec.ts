@@ -55,6 +55,110 @@ test('replay the browser HTTP recording including both reads and all host drops'
   await page.getByRole('button', { name: 'Follow' }).click();
   await expect(pinned).toHaveCount(0);
   await expect(last).toBeInViewport();
+
+  // A live recording can be edited and replayed without opening a file.
+  await page.locator('.lane-mark.host[data-line="25"]').click();
+  await expect(page.locator('.move-band.stable')).toBeVisible();
+  await expect(page.locator('.move-band.conditional')).toBeVisible();
+  await expect(page.locator('.move-key')).not.toContainText('Reader drop unverified');
+  // L13 hands over the reader. Its unrecorded drop between L15 and L16
+  // changes the warning, while the handoff sets the hard limit.
+  for (let line = 24; line >= 14; line--) {
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(page.locator(`.lane-mark.host[data-line="${line}"]`)).toBeFocused();
+    if (line === 17) await expect(page.locator('.move-hint')).toContainText('Replay may diverge');
+    if (line < 17) await expect(page.locator('.move-hint')).toContainText('Reader may still be open');
+  }
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(page.locator('.move-hint')).toContainText('Blocked');
+  await expect(page.locator('.lane-mark.chosen')).toHaveAttribute('data-line', '14');
+  await page.getByText('Reset order').click();
+  await expect(page.locator('.lane-mark.host[data-line="25"]')).toBeFocused();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Edited order');
+  await page.locator('#tab-JSONL').click();
+  const edited = await page.locator('.json-editor').inputValue();
+  expect(observations(edited, false).slice(-2).map(row => row.side.Host)).toEqual(['#future-2', '#future-1']);
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  expect((await download(page, 'trace-export'))[1]).toEqual(edited);
+});
+
+test('drag a group of host events, reject blocked drops and undo the schedule', async ({ page }) => {
+  await loadExample(page, 'wasi_http_p3.wasm');
+  const text = readFileSync('tests/fixtures/async/http.trace', 'utf8');
+  await openRecording(page, text);
+  await openConsole(page);
+  const graph = page.locator('trace-activity');
+  const mark = (line: number) => graph.locator(`.lane-mark:not(.shared)[data-line="${line}"]`);
+  await mark(25).click();
+  await expect(graph.locator('.move-key')).toContainText('Reader drop unverified');
+  await expect(graph.locator('.move-band.conditional')).toBeVisible();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(graph.locator('.move-hint')).toContainText('Reader drop unverified');
+  await graph.getByText('Undo move').click();
+  await expect(mark(25)).toBeFocused();
+  await expect(mark(9)).not.toHaveAttribute('data-movable');
+  await expect(mark(21)).not.toHaveAttribute('data-movable');
+  await expect(mark(11)).toHaveAttribute('data-movable');
+  const drag = async (to: number) => {
+    await mark(11).hover();
+    await page.mouse.down();
+    const from = (await mark(11).boundingBox())!;
+    const target = (await mark(to).boundingBox())!;
+    await page.mouse.move(target.x + target.width / 2, from.y + from.height / 2, { steps: 5 });
+  };
+  await drag(8);
+  await expect(graph.locator('.move-target.blocked')).toBeVisible();
+  await page.mouse.up();
+  await expect(graph.locator('.move-hint')).toContainText('Blocked');
+  await drag(10);
+  await expect(graph.locator('.move-target.conditional')).toBeVisible();
+  await expect(graph.locator('.move-hint')).toContainText('Replay may diverge');
+  await expect(graph.locator('[data-moving]')).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(graph.locator('.move-target')).toHaveCount(0);
+  await expect(graph.getByText('Undo move')).toHaveCount(0);
+  await drag(10);
+  await page.mouse.up();
+  await expect(graph.getByText('Undo move')).toBeVisible();
+  await expect(mark(10)).toHaveAttribute('title', /#future-1: read/);
+  await expect(mark(10)).toBeFocused();
+  await expect(page.locator('.console-log [aria-current="true"]')).toContainText('#future-1: read');
+  const [, changed] = await download(page, 'trace-export');
+  const expected = observations(text);
+  expected.splice(9, 0, ...expected.splice(10, 2));
+  expect(observations(changed, false)).toEqual(expected);
+  expect(changed).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
+  await graph.getByText('Undo move').click();
+  await expect(mark(11)).toBeFocused();
+  await expect(mark(10)).toHaveAttribute('title', /#stream-1: read/);
+  expect((await download(page, 'trace-export'))[1]).toEqual(text);
+  await mark(11).click();
+  await page.keyboard.press('Alt+Shift+ArrowLeft');
+  await expect(mark(10)).toHaveAttribute('title', /#future-1: read/);
+  await expect(mark(11)).toHaveAttribute('title', /#stream-1: read/);
+  await graph.getByText('Reset order').click();
+  await expect(graph.getByText('Undo move')).toHaveCount(0);
+  expect((await download(page, 'trace-export'))[1]).toEqual(text);
+});
+
+test('Timeline marks a move across a missed poll as conditional', async ({ page }) => {
+  await loadExample(page, 'calculator.wasm');
+  const text = [
+    '{"side":{"Guest":"#task-1"},"Export":{"method":"m.run","args":["#stream-1"]}}',
+    '{"side":{"Guest":"#task-1"},"WaitableSetPoll":null}',
+    '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1]"}}',
+  ].join('\n');
+  await openRecording(page, text);
+  await openConsole(page);
+  await page.locator('.lane-mark.host').click();
+  await expect(page.locator('.move-band.conditional')).toBeVisible();
+  await expect(page.locator('.move-band.stable')).toBeVisible();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(page.locator('.move-hint')).toContainText('Replay may diverge');
+  await expect(page.locator('.lane-mark.host')).toHaveAttribute('data-line', '2');
 });
 
 test('edit a JSONL hole, continue and undo with the newly recorded result', async ({ page }) => {

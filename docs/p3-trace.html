@@ -171,7 +171,7 @@
       <div id="editNote" class="quiet" hidden></div>
       <div id="timeline" aria-label="Task, stream and future activity"></div>
       <div class="group legend quiet">
-        <b class="stable" title="Even in recorded order, runtimes can choose different ready events.">No new competition detected</b><b class="conditional">Move may change a wait</b>
+        <b class="stable" title="Even in recorded order, runtimes can choose different ready events.">Recorded order</b><b class="conditional">Replay may diverge</b>
         <span class="wide">Outside the band · blocked</span>
         <span class="push wide">○ Call &nbsp; ━ Import &nbsp; ● Guest &nbsp; ◆ Host &nbsp; ◇ Shared</span>
       </div>
@@ -468,9 +468,6 @@ function relate(events) {
 }
 
 const movable = e => e.chain !== guest && e.tag !== 'ExportRet'
-const waitPoint = e => e.tag === 'WaitableSetWait' || e.tag === 'WaitableSetPoll' ||
-  (e.tag === 'Callback' && e.body?.event)
-
 // Keep UI constraints separate from the cursor's edges. A first host action can
 // need a binding established in a WAVE value even when no 'with' edge says so.
 function handoffs(events) {
@@ -484,30 +481,6 @@ function handoffs(events) {
     } else if (![...e.prev.keys()].some(p => p.chains.includes(e.side))) {
       e.handoff = names.get(e.side) ?? lastPinned
     }
-  }
-}
-
-// Compare readiness to the recording. Several ends can already be ready at
-// one wait. Making another ready earlier could change a pick or a poll miss.
-function waitBounds(events) {
-  let previous, next
-  for (const e of events) {
-    if (waitPoint(e)) previous = e
-    if (movable(e)) e.afterWait = previous
-  }
-  const joins = new Map()
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i]
-    if (waitPoint(e)) next = e
-    if (movable(e)) {
-      const join = joins.get(e.side)
-      // Delaying a known later delivery's producer past another wait removes
-      // a losing candidate. With no clear delivery, flag either direction.
-      const delivered = join?.chains.length === 2 && waitPoint(join) &&
-        Object.keys(join.body?.event ?? {}).some(k => /^(Stream|Future)/.test(k))
-      e.beforeWait = delivered ? undefined : next
-    }
-    for (const end of e.chains.slice(1)) joins.set(end, e)
   }
 }
 
@@ -531,11 +504,13 @@ function windowFor(order, e, single = false) {
     for (const next of p.next.keys())
       if (pos.has(next)) hi = Math.min(hi, pos.get(next))
   }
-  let greenStart = lo, greenEnd = hi
-  for (const p of group) {
-    if (p.afterWait) greenStart = Math.max(greenStart, pos.get(p.afterWait) + 1)
-    if (p.beforeWait) greenEnd = Math.min(greenEnd, pos.get(p.beforeWait))
-  }
+  // This standalone prototype lacks the runtime and typed trace inspector.
+  // Only mark a slot green if it restores the complete original order.
+  const original = group[0].index
+  const restores = group.every((p, i) => p.index === original + i) &&
+    rest.every((p, i) => p.index === (i < original ? i : i + group.length))
+  const greenStart = restores ? Math.max(lo, original) : hi + 1
+  const greenEnd = Math.min(hi, original)
   return {first, last, group, rest, lo, hi, greenStart, greenEnd}
 }
 
@@ -720,16 +695,13 @@ $('#findings').onchange = ({target}) => {
 function drawActivity() {
   const edited = isEdited(order)
   order.forEach((e, i) => { e.column = i })
-  const warning = order.some(e => (e.afterWait && e.column < e.afterWait.column) ||
-    (e.beforeWait && e.column > e.beforeWait.column))
   $('#undo').disabled = !undoStack.length
   $('#reset').disabled = !edited
   $('#schedule').textContent = edited ? 'Edited order' : 'Recorded order'
   $('#save').title = edited ? 'Download this schedule without timestamps' : 'Download the recording with its original timestamps'
   $('#editNote').hidden = !edited
-  $('#editNote').classList.toggle('warn', warning)
-  $('#editNote').textContent = (warning ? 'A wait may pick a different event. ' : '') +
-    'Replay follows the lane order. The download omits timestamps from the original run.'
+  $('#editNote').classList.toggle('warn', edited)
+  $('#editNote').textContent = 'Replay may diverge. The download omits timestamps from the original run.'
   pitch = Math.max(27, Math.min(48, Math.floor((timeline.clientWidth - 154) / Math.max(1, events.length - 1))))
   const height = 56, x = e => 135 + pitch * e.column
   const lanes = new Map()
@@ -810,8 +782,8 @@ function hint(w) {
   const range = (a, b) => (a ? 'after L' + w.rest[a-1].n : 'from start') +
     (b < w.rest.length ? ' and before L' + w.rest[b].n : ' to end')
   const label = w.group.length === 1 ? 'L' + w.group[0].n : w.group.length + ' events together'
-  return label + ' · ' + (w.greenStart > w.greenEnd ? 'All moves may affect a wait' :
-    'No new competition detected ' + range(w.greenStart, w.greenEnd))
+  return label + ' · ' + (w.greenStart > w.greenEnd ? 'No slot restores the recorded order' :
+    'Recorded order ' + range(w.greenStart, w.greenEnd))
 }
 
 function showRange(e, w) {
@@ -883,7 +855,7 @@ function point(x) {
   mark.parentElement.append(caret)
   guide.textContent = state === 'blocked' ? 'Blocked by a dependency or handoff' : slot === w.first
     ? hint(w) : caret.dataset.label +
-      (state === 'stable' ? ' · No new competition detected' : ' · May change which event a wait picks')
+      (state === 'stable' ? ' · Recorded order' : ' · Replay may diverge')
 }
 
 function scrollDrag() {
@@ -1141,7 +1113,6 @@ function load(text, name, initial) {
   index(parsed)
   relate(parsed)
   handoffs(parsed)
-  waitBounds(parsed)
   order = events = parsed
   selected = events[initial] ?? events.find(isJoin) ?? events[0]
   hits.clear()
