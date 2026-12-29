@@ -106,12 +106,16 @@ test('relaxed replay leaves an out-of-order future write to the resource table',
   ].map(row => JSON.stringify(row)).join('\n'));
   await page.locator('.trace-run').click();
   await expect(page.locator('.console-log')).toContainText('future.read #future-1');
+  const warning = page.locator('.replay-warning');
+  await expect(warning).toContainText('live mock for #future-1');
+  await expect(warning).toContainText('Choose Write in the resource table');
   await page.locator('.pair-row[data-id="#future-1"] .host-toggle').click();
   const controls = page.locator('.host-actions[data-id="#future-1"]');
   await controls.locator('input').fill('0');
   await controls.locator('wa-button', { hasText: 'Write' }).click();
   await expectCall(page, 'test:mock/api.take(#stream-1, #future-1)', 'ok', '0');
   await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  await expect(warning).not.toContainText('Choose Write');
   const actual = observations((await download(page, 'trace-export'))[1], false);
   expect(actual.filter(row => row.HostWrite).map(row => row.HostWrite.items)).toEqual(['[0]']);
   expect(actual.some(row => 'HostDrop' in row)).toBe(false);
@@ -243,6 +247,11 @@ test('relaxed replay prompts for a missing answer and keeps the next answer for 
   const second = calc.replaceAll('task-1', 'task-2');
   await openRecording(page, [...first, second].join('\n'));
   await page.locator('.trace-run').click();
+  const warning = page.locator('.replay-warning');
+  await expect(warning).toContainText('live mock for docs:adder/add@0.1.0.add');
+  await expect(importPrompt(page)).toBeVisible();
+  await warning.getByRole('button', { name: 'Dismiss replay warning' }).click();
+  await expect(warning).toHaveCount(0);
   await answerImport(page, 'docs:adder/add@0.1.0.add(1, 2)', prompt => prompt.locator('input').fill('50'));
   await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
   const actual = observations((await download(page, 'trace-export'))[1], false);
@@ -257,6 +266,7 @@ test('ask again directly from a replayed console entry', async ({ page }) => {
   await page.locator('.log-import .log-menu-trigger').first().click();
   await page.getByRole('menuitem', { name: 'Ask again' }).click();
   await answerImport(page, 'docs:adder/add@0.1.0.add(1, 2)', prompt => prompt.locator('input').fill('50'));
+  await expect(page.locator('.replay-warning')).toHaveCount(0);
   await expectCall(page, 'docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)', 'ok', '50');
   const [, resumed] = await download(page, 'trace-export');
   const rows = resumed.trim().split('\n').map(line => JSON.parse(line));
@@ -368,6 +378,7 @@ test('a divergent Timeline replay ends all three views at the observed event', a
   await page.locator('.trace-run').click();
   await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
   const replayed = observations((await download(page, 'trace-export'))[1], false);
+  await expect(page.locator('.replay-warning')).toHaveCount(0);
   expect(replayed).toHaveLength(25);
   expect(replayed[19].CallbackCode).toBe('Exit');
 });

@@ -36,6 +36,11 @@ export interface ReplayInput {
   prefix: boolean;
 }
 
+export interface ReplayFallback {
+  target: string;
+  action?: 'Read' | 'Write';
+}
+
 function handles(args: string[]): string[] {
   return args.flatMap(labelsOf).map(id => id.replace(/^borrow-/, ''));
 }
@@ -124,7 +129,14 @@ export class TraceReplay implements AnswerSource {
 
   constructor(
     private readonly text: string,
-    private readonly options: { live?: AnswerSource; relaxed?: boolean; prefix?: boolean; interactive?: boolean; onPrompt?: () => void } = {},
+    private readonly options: {
+      live?: AnswerSource;
+      relaxed?: boolean;
+      prefix?: boolean;
+      interactive?: boolean;
+      onPrompt?: () => void;
+      onFallback?: (fallback: ReplayFallback) => void;
+    } = {},
   ) {
     const document = trace.inspect(text);
     const invalid = document.skipped[0];
@@ -204,16 +216,19 @@ export class TraceReplay implements AnswerSource {
       this.adapt();
     }
     if (this.adapting) {
-      if (!recorded) return live();
-      const delivery = recorded.spans[0]?.end;
+      const delivery = recorded?.spans[0]?.end;
       const body = delivery && JSON.parse(delivery.raw)[delivery.tag];
       const value = delivery ? body?.ret ?? body?.event?.Subtask?.ret ?? body?.result?.Returned?.ret
-        : this.inputs.get(recorded);
-      if (type && value === '?' && this.options.interactive) {
-        this.options.onPrompt?.();
-        return undefined;
+        : recorded && this.inputs.get(recorded);
+      if (!recorded || (type && (!value || value === '?'))) {
+        const target = record.self ? `${record.callee}(${record.self})` : record.callee;
+        this.options.onFallback?.({ target });
+        if (value === '?' && this.options.interactive) {
+          this.options.onPrompt?.();
+          return undefined;
+        }
+        return live();
       }
-      if (type && (!value || value === '?')) return live();
       this.startDue();
       return {
         source: 'JSONL:' + (delivery ?? recorded).sourceLine, value, none: !type,
@@ -263,15 +278,34 @@ export class TraceReplay implements AnswerSource {
     return promise;
   }
 
+  // Check after the current turn. A temporarily blocked guest may still
+  // be released by another recorded input in the same turn.
+  private warnBlockedPair() {
+    if (!this.options.onFallback) return;
+    const { abi } = this.driver;
+    for (const { label, readable, writable } of abi.pairs.rows()) {
+      const action = readable.status === 'blocked' && readable.holder === 'guest' ? 'Write'
+        : writable.status === 'blocked' && writable.holder === 'guest' ? 'Read' : undefined;
+      if (!action) continue;
+      const end = abi.mocks.get(label, action === 'Write' ? 'writable' : 'readable');
+      if (!end || end.pending || end.done || end.closing) continue;
+      this.options.onFallback({ target: label, action });
+      return;
+    }
+  }
+
   private async until(done: () => boolean) {
     while (!done()) {
       if (this.failure) throw this.failure;
       await new Promise<void>((resolve, reject) => {
         // A live prompt or stream operation can wait for human input.
-        const timer = this.adapting && this.options.interactive ? undefined : setTimeout(() => {
+        const stalled = () => {
           if (this.options.relaxed && !this.adapting) this.adapt();
           else reject(new Error('Replay stalled waiting for the recorded event'));
-        }, 5000);
+        };
+        const timer = this.adapting && this.options.interactive
+          ? setTimeout(() => this.warnBlockedPair(), 0)
+          : setTimeout(stalled, 5000);
         this.wake = () => { clearTimeout(timer); resolve(); };
       });
       this.wake = undefined;

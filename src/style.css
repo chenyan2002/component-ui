@@ -493,6 +493,17 @@ trace-pane {
 .trace-edited {
   font-size: var(--wa-font-size-xs);
 }
+.replay-warning {
+  display: flex;
+  align-items: center;
+  gap: var(--wa-space-xs);
+  padding-inline: var(--wa-space-m) var(--wa-space-xs);
+  color: var(--wa-color-warning-on-quiet);
+  background: var(--wa-color-warning-fill-quiet);
+  font-size: var(--wa-font-size-s);
+  overflow-wrap: anywhere;
+}
+.replay-warning wa-button { margin-left: auto; }
 .trace-problem {
   max-height: 30%;
   overflow: auto;

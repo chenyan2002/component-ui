@@ -2,7 +2,7 @@ import { html, LitElement, noChange, nothing, type PropertyValues } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
 import { throughLine, withHoles } from './trace-edit';
-import type { ReplayInput } from './trace-replay';
+import type { ReplayFallback, ReplayInput } from './trace-replay';
 import type { ConsolePanel, ConsoleTrace } from './console';
 import './console';
 import type { AbiStore } from './abi-instrument';
@@ -56,6 +56,7 @@ export class TracePane extends LitElement {
   public reset() {
     this.manualHeight = undefined;
     this.replayStatus = '';
+    this.replayFallback = undefined;
     this.revert();
     this.file = undefined;
     this.view = 'Console';
@@ -91,6 +92,7 @@ export class TracePane extends LitElement {
   @state() accessor edited: string | undefined = undefined;
   @state() private accessor reordered: string | undefined = undefined;
   @state() accessor replayStatus = '';
+  @state() accessor replayFallback: ReplayFallback | undefined;
   @state() private accessor replayError: { message: string; input?: string } | undefined;
   @query('input[type=file]') accessor fileInput!: HTMLInputElement;
 
@@ -116,6 +118,7 @@ export class TracePane extends LitElement {
   }
 
   public showReplayFailure(input: string, message: string, view: typeof tabs[number] = 'Console') {
+    this.replayFallback = undefined;
     if (!this.store?.active) {
       // Validation failed before there was a run. Keep the input editable.
       this.open(input, 'Replay failed', view);
@@ -210,6 +213,7 @@ export class TracePane extends LitElement {
 
   protected render() {
     const replayInput = this.replayError?.input;
+    const fallback = this.replayFallback;
     const edited = this.edited !== undefined || this.reordered !== undefined;
     const preferContinue = edited && !this.reordered;
     const blocked = this.disabled || !this.activity?.points.length || !!this.activity?.issue;
@@ -283,6 +287,17 @@ export class TracePane extends LitElement {
           </wa-button>
         </span>
       </div>
+      ${fallback && !this.file && !edited ? html`
+        <div class="replay-warning" role="alert">
+          <wa-icon name="triangle-exclamation"></wa-icon>
+          <span>Replay switched to a live mock for <code>${fallback.target}</code>.
+            ${fallback.action && !this.replayStatus
+              ? html`Choose <strong>${fallback.action}</strong> in the resource table.`
+              : 'No recorded input matched.'}</span>
+          <wa-button size="s" appearance="plain" title="Dismiss replay warning" @click=${() => { this.replayFallback = undefined; }}>
+            <wa-icon name="xmark" label="Dismiss replay warning"></wa-icon>
+          </wa-button>
+        </div>` : nothing}
       <div id="console-content" role="tabpanel" aria-labelledby="tab-${this.view}">
         <wa-split-panel class="console-split" orientation="vertical" primary="end"
           position-in-pixels=${height} @wa-reposition=${this.resizeTimeline}

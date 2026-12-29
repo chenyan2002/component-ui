@@ -470,6 +470,9 @@ export class ComponentApp extends LitElement {
       });
       const replay = s.replay = input ? new TraceReplay(input.text, {
         live: answers, prefix: input.prefix, relaxed: panel.relaxedReplay, interactive: true, onPrompt: omitTiming,
+        onFallback: fallback => {
+          if (isCurrent() && this.tracePane) this.tracePane.replayFallback = fallback;
+        },
       }) : undefined;
       const driver = replay ? await replay.create(browserPlatform, s.component, panel.log)
         : await Driver.create(browserPlatform, s.component, panel.log, {
