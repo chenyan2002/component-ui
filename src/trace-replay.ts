@@ -6,7 +6,7 @@ import { Driver, ResultDiffers, type Stopped } from './driver';
 import { withWasiShim, type LoadedComponent } from './loader';
 import { errorText } from './log';
 import type { Platform } from './platform';
-import { timeline, type Point } from './trace-model';
+import { isEndDrop, timeline, type Point } from './trace-model';
 import { labelsOf, parseWaveValue } from './wave';
 import { Vec } from './wit';
 
@@ -121,6 +121,7 @@ export class TraceReplay implements AnswerSource {
   private readonly guest: Point[];
   private readonly inputs = new Map<Point, string>();
   private readonly replies = new Map<number, () => void>();
+  private readonly callbacks = new Map<Point, () => void>();
   private readonly actions = new Map<Point, Promise<unknown>>();
   private starting = false;
   private readonly calls = new Map<Point, Promise<void>>();
@@ -323,8 +324,9 @@ export class TraceReplay implements AnswerSource {
 
   private async invoke(text: string, result?: string) {
     const stop = await this.driver.run(text, result, this.options.interactive).catch(err => {
+      if (!(err instanceof ResultDiffers)) throw err;
       // Keep expected labels for resource matching, but record changed results.
-      if (!this.options.relaxed || !(err instanceof ResultDiffers)) throw err;
+      if (!this.options.relaxed && !this.driver.lastFailure()) throw err;
     });
     if (stop?.unanswered && (this.options.prefix || this.options.relaxed)) {
       this.stopped = stop;
@@ -333,16 +335,20 @@ export class TraceReplay implements AnswerSource {
     }
     if (stop) throw new Error(stop.reason);
     const failure = this.driver.lastFailure();
-    if (failure) throw new Error(failure.output);
+    if (failure) {
+      // A waitable selection can fail before the guest hook runs.
+      const point = this.driver.abi.session.replaying() && this.due();
+      if (point) throw replayError(point, failure.output);
+      throw new Error(failure.output);
+    }
     this.wake?.();
   }
 
   private startAction(point: Point): Promise<unknown> | undefined {
     const label = point.side.val;
     const { abi, ctx, registry } = this.driver;
-    if (point.tag === 'HostDrop') {
-      const reader = abi.mocks.get(label, 'readable');
-      if (reader) return reader.drop();
+    if (point.tag === 'HostReadableDrop') return abi.mocks.get(label, 'readable')?.drop();
+    if (point.tag === 'HostWritableDrop') {
       const writer = abi.mocks.get(label, 'writable');
       // A guest reader drop isn't a trace event. If we're running ahead
       // of the guest, wait for jco to confirm an unwritten future can close.
@@ -385,6 +391,10 @@ export class TraceReplay implements AnswerSource {
     }
   }
 
+  private due() {
+    return this.points[this.points.length - this.driver.abi.session.remaining()];
+  }
+
   // jco can run the next guest instruction before a promise continuation.
   // Start work synchronously at the accepted position. A write may itself
   // notify us of both its start and its completion before it returns.
@@ -402,12 +412,12 @@ export class TraceReplay implements AnswerSource {
         return;
       }
       for (;;) {
-        const point = this.points[this.points.length - session.remaining()];
+        const point = this.due();
         if (point?.side.tag !== 'host' || this.actions.has(point)) return;
-        if (point.tag !== 'HostRead' && point.tag !== 'HostWrite' && point.tag !== 'HostDrop') return;
+        if (point.tag !== 'HostRead' && point.tag !== 'HostWrite' && !isEndDrop(point)) return;
         // Let a waiting guest suspend first. Making a copy ready before
         // wait can let the guest overtake the scheduled host completion.
-        if (fromTrace && point.tag !== 'HostDrop' &&
+        if (fromTrace && !isEndDrop(point) &&
             this.guest[session.guestProgress()]?.tag === 'WaitableSetWait') return;
         if (!this.tryStart(point)) return; // The end may still be crossing the WIT boundary.
         if (this.adapting) return;
@@ -420,7 +430,7 @@ export class TraceReplay implements AnswerSource {
   private async hostAction(point: Point) {
     const label = point.side.val;
     switch (point.tag) {
-      case 'HostRead': case 'HostWrite': case 'HostDrop': {
+      case 'HostRead': case 'HostWrite': case 'HostReadableDrop': case 'HostWritableDrop': {
         if (!this.actions.has(point)) {
           if (this.adapting) this.pendingActions.add(point);
           this.startDue();
@@ -435,7 +445,7 @@ export class TraceReplay implements AnswerSource {
           return;
         }
         if (!action) throw new Error(`No host end for ${label}`);
-        if (point.tag === 'HostDrop' && await this.waitFor(action, true)) this.actions.delete(point);
+        if (isEndDrop(point) && await this.waitFor(action, true)) this.actions.delete(point);
         break;
       }
       case 'HostDone': {
@@ -443,6 +453,12 @@ export class TraceReplay implements AnswerSource {
         const copy = start && this.actions.get(start);
         if (!copy && this.options.relaxed) return;
         if (!start || !copy) throw new Error(`No outstanding copy for ${label}`);
+        // HostDone is the recorded cancellation point. If the copy already
+        // completed, let the cursor check the real result.
+        if (JSON.parse(point.raw).HostDone.result === 'Cancelled' &&
+            (!this.options.relaxed || this.driver.abi.session.nextOnObject(label) === point.number)) {
+          this.driver.abi.mocks.get(label, start.tag === 'HostRead' ? 'readable' : 'writable')?.cancel();
+        }
         if (await this.waitFor(copy, true)) this.actions.delete(start);
         break;
       }
@@ -472,6 +488,15 @@ export class TraceReplay implements AnswerSource {
     abi.mocks.addEventListener('change', retryPending);
     abi.pairs.addEventListener('change', retryPending);
     abi.mocks.recordedLabels = new WeakMap();
+    abi.sets.deferCallback = resume => {
+      const { session } = abi;
+      if (!session.replaying() || this.due()?.side.tag !== 'host') return false;
+      const index = session.guestProgress();
+      const next = this.guest[index];
+      if (next?.tag !== 'Callback' || next.side.val !== this.guest[index - 1]?.side.val) return false;
+      this.callbacks.set(next, resume);
+      return true;
+    };
     try {
       await this.schedule();
       if (this.stopped) return this.stopped;
@@ -482,7 +507,7 @@ export class TraceReplay implements AnswerSource {
         if (this.adapting) {
           for (const call of this.calls.values()) await this.waitFor(call);
           for (const [point, action] of this.actions) {
-            if (point.tag === 'HostDrop' || point.spans[0]?.end) await this.waitFor(action);
+            if (isEndDrop(point) || point.spans[0]?.end) await this.waitFor(action);
           }
         } else abi.session.resume();
       } else {
@@ -500,6 +525,7 @@ export class TraceReplay implements AnswerSource {
       abi.removeEventListener('trace', wake);
       abi.mocks.removeEventListener('change', retryPending);
       abi.pairs.removeEventListener('change', retryPending);
+      abi.sets.deferCallback = undefined;
       abi.mocks.recordedLabels = undefined;
     }
   }
@@ -536,6 +562,8 @@ export class TraceReplay implements AnswerSource {
         } else if (point.tag === 'HostDrop') {
           await this.waitFor(this.track(point, this.invoke('drop ' + point.callId)));
         }
+        this.callbacks.get(point)?.();
+        this.callbacks.delete(point);
         this.replies.get(point.number)?.();
         this.replies.delete(point.number);
         progress++;

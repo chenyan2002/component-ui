@@ -1,4 +1,4 @@
-import type { Point } from './trace-model';
+import { isEndDrop, type Point } from './trace-model';
 
 // The driver observes export returns. Only host operations on ends can move.
 export function movable(point: Point) {
@@ -41,7 +41,7 @@ function stableRanks(points: readonly Point[], bounds: Map<Point, Bounds>) {
   // Once all work has finished, independent final closes can commute.
   // Require evidence for each end, even the ones the dragged drop passes.
   let tail = points.length;
-  while (tail && movable(points[tail - 1]) && points[tail - 1].tag === 'HostDrop') tail--;
+  while (tail && isEndDrop(points[tail - 1])) tail--;
   if (tail < points.length - 1 && !points.some(p => p.spans.some(span => !span.end))) {
     const last = new Map<string, Point>();
     let group = tail + 1;
@@ -92,7 +92,7 @@ export class TraceSchedule {
           }
           // An isolated drop on a reader passed into the guest can't
           // wake a copy. Any "with" candidate would give it a chain edge.
-          if (point.tag === 'HostDrop' && !point.predecessors.length && !point.successors.length &&
+          if (point.tag === 'HostWritableDrop' && !point.predecessors.length && !point.successors.length &&
               handoff?.side.tag === 'guest' && handoff.tag !== 'Call' && handoff.number > unknownRead) {
             // The unrecorded reader drop informs warnings and final cleanup.
             // Only the recorded handoff and DAG constrain the move.
@@ -102,7 +102,7 @@ export class TraceSchedule {
           }
           started.add(name);
         }
-        if (point.tag === 'HostDrop') {
+        if (isEndDrop(point)) {
           started.delete(name);
           transfers.delete(name);
         }

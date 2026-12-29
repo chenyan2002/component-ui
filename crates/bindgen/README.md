@@ -9,11 +9,11 @@ its own memory and live jco pair lookup.
 
 ## Shared definitions
 
-[Cargo.toml](Cargo.toml) pins the rewriter, runtime, label rules and trace
-reader to [one revision](https://github.com/chenyan2002/proxy-component/tree/a138ea0e4c5c1101f3beead0baa3c901ff7cffd4).
+[Cargo.toml](Cargo.toml) uses the rewriter, runtime, label rules and trace
+reader from the sibling `../proxy-component` checkout on `p3-v2` with typed host drops.
 Run `npm run build:bindgen` at the repository root to sync [wit/deps](wit/deps)
 from Cargo's checkout, then build and transpile the component into [src/obj](../../src/obj).
-The tests check that both WIT files match their pinned sources.
+The tests check that both WIT files match the checkout.
 
 - `proxy:util/gamma-types` defines resource ownership, senders and elaborated
   handles. `proxy:recorder/types@0.1.0` defines trace sides and copy results.
@@ -110,9 +110,11 @@ remaining answers and missing inputs.
   store. Bind each fresh pair with `openPair`. For host-created streams or futures,
   pass through the label from `hostLabel` as in the [ABI store](../../src/abi-instrument.ts).
   Labels such as `#stream-1` appear in the recording. The pair ID stays local.
-- Pass `false` for traces that name streams and futures by raw handles
-  such as `@0:1`. If allocation changes, those traces can diverge before the
-  first wait. The original trace lacks the mapping needed to recover pair IDs.
+- Keep pair tracking enabled for proxy recordings. Replay associates a raw
+  handle such as `@0:1` with the live pair at a matching blocked copy.
+  `nextSource()` uses that label until delivery or successful cancellation.
+  The snapshot names the recovered pairs. Pass `false` only to compare raw
+  handles directly, which requires matching guest handle allocation.
 
 ## Verification and scope
 

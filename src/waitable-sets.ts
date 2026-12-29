@@ -17,6 +17,7 @@ export interface WaitableMember {
 // One instance per store. A set's display number survives membership changes,
 // but a new set reusing its handle gets a new number.
 export class WaitableSets extends EventTarget {
+  deferCallback?: (resume: () => void) => boolean;
   private readonly entries = new Map<runtime.WaitableSet, Entry>();
   private readonly watched = new WeakSet<runtime.ComponentWaitable>();
   private next = 1;
@@ -91,8 +92,17 @@ export class WaitableSets extends EventTarget {
     });
     if (this.guide) {
       const take = set.getPendingEvent.bind(set);
-      Object.assign(set, { getPendingEvent: () => this.session.replaying()
-        ? this.takeRecorded(set.componentIdx(), members, take) : take() });
+      const wait = set.waitUntilCallback.bind(set);
+      Object.assign(set, {
+        getPendingEvent: () => this.session.replaying()
+          ? this.takeRecorded(set.componentIdx(), members, take) : take(),
+        waitUntilCallback: (...args: Parameters<runtime.WaitableSet['waitUntilCallback']>) => {
+          // jco takes an already-ready event synchronously. Leave it in the
+          // set until the scheduler has run the preceding host operations.
+          if (this.deferCallback && set.hasPendingEvent() && this.deferCallback(() => wait(...args))) return;
+          wait(...args);
+        },
+      });
     }
     this.changed();
   }

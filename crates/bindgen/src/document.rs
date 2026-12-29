@@ -48,7 +48,8 @@ fn decode(raw: &str) -> Result<Line, String> {
     let host = matches!(
         line.event,
         Event::ExportRet(_)
-            | Event::HostDrop(None)
+            | Event::HostReadableDrop
+            | Event::HostWritableDrop
             | Event::HostWrite(_)
             | Event::HostRead(_)
             | Event::HostDone(_)

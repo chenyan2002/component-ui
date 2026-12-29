@@ -20,7 +20,7 @@ function own(t, resource) {
   return resource;
 }
 
-test('WIT dependencies match the proxy-component revision pinned by Cargo', () => {
+test('WIT dependencies match the proxy-component checkout used by Cargo', () => {
   for (const name of ['util.wit', 'recorder.wit']) {
     const vendored = new URL('wit/deps/' + name, import.meta.url);
     const upstream = new URL('../../assets/' + name, pathToFileURL(trace.manifest_path));
@@ -66,7 +66,7 @@ test('inspection diagnoses invalid rows and replay rejects them before execution
     'stdout', '{"ThreadYield":null}', '{"side":{"Guest":"#task-1"},"Unknown":null}',
     '{"side":{"Host":"#task-1"},"ThreadYield":null}',
     '{"side":{"Guest":"#task-1"},"with":["#a","#a"],"ThreadYield":null}',
-    '{"side":{"Host":"#a"},"with":["#a"],"HostDrop":null}',
+    '{"side":{"Host":"#a"},"with":["#a"],"HostReadableDrop":null}',
     '{"side":{"Guest":"#task-1"},"ThreadYield":null,"Callback":null}',
     '{"side":{"Guest":"#task-1"},"ThreadYield":null,"ThreadYield":null}',
   ]) {
@@ -158,14 +158,14 @@ test('replay preserves optional timing fields at full u64 precision', t => {
 });
 
 test('sessions enforce the selected order across independent chains and retain the accepted prefix', t => {
-  const first = '{"side":{"Host":"#stream-1"},"HostDrop":null}\n';
-  const second = '{"side":{"Host":"#stream-2"},"HostDrop":null}\n';
-  const third = '{"side":{"Host":"#stream-3"},"HostDrop":null}\n';
+  const first = '{"side":{"Host":"#stream-1"},"HostReadableDrop":null}\n';
+  const second = '{"side":{"Host":"#stream-2"},"HostReadableDrop":null}\n';
+  const third = '{"side":{"Host":"#stream-3"},"HostReadableDrop":null}\n';
   for (const start of ['replay', 'replayPrefix']) {
     const session = own(t, Session[start]([], false, first + '\n' + second + third));
-    session.hostDrop('#stream-1');
-    const mismatch = /L3: schedule mismatch, expected host #stream-2: drop, observed host #stream-3: drop/;
-    assert.throws(() => session.hostDrop('#stream-3'), mismatch);
+    session.hostEndDrop('#stream-1', 'readable');
+    const mismatch = /L3: schedule mismatch, expected host #stream-2: drop reader, observed host #stream-3: drop reader/;
+    assert.throws(() => session.hostEndDrop('#stream-3', 'readable'), mismatch);
     assert.equal(session.snapshot(), first);
     assert.equal(session.divergentEvent(), third.trim());
     assert.throws(() => session.finish(), mismatch);
@@ -173,27 +173,27 @@ test('sessions enforce the selected order across independent chains and retain t
 });
 
 test('relaxed sessions accept independent host events in either order', t => {
-  const first = '{"side":{"Host":"#stream-1"},"HostDrop":null}\n';
-  const second = '{"side":{"Host":"#stream-2"},"HostDrop":null}\n';
+  const first = '{"side":{"Host":"#stream-1"},"HostReadableDrop":null}\n';
+  const second = '{"side":{"Host":"#stream-2"},"HostReadableDrop":null}\n';
   const session = own(t, Session.replay([], false, first + second));
   session.relaxReplay();
-  session.hostDrop('#stream-2');
+  session.hostEndDrop('#stream-2', 'readable');
   assert.equal(session.remaining(), 2);
-  session.hostDrop('#stream-1');
+  session.hostEndDrop('#stream-1', 'readable');
   assert.equal(session.remaining(), 0);
   assert.equal(session.finish(), second + first);
 });
 
 test('timing follows the selected host order and stays intact when a mock takes over', t => {
-  const first = '{"side":{"Host":"#stream-1"},"HostDrop":null,"at":10}\n';
-  const second = '{"side":{"Host":"#stream-2"},"HostDrop":null,"at":20}\n';
+  const first = '{"side":{"Host":"#stream-1"},"HostReadableDrop":null,"at":10}\n';
+  const second = '{"side":{"Host":"#stream-2"},"HostReadableDrop":null,"at":20}\n';
   const session = own(t, Session.replayPrefix([], false, second + first));
-  session.hostDrop('#stream-2');
-  session.hostDrop('#stream-1');
+  session.hostEndDrop('#stream-2', 'readable');
+  session.hostEndDrop('#stream-1', 'readable');
   assert.equal(session.snapshot(), second + first);
-  session.hostDrop('#stream-3');
+  session.hostEndDrop('#stream-3', 'readable');
   session.omitTiming();
-  assert.equal(session.finish(), second + first + '{"side":{"Host":"#stream-3"},"HostDrop":null}\n');
+  assert.equal(session.finish(), second + first + '{"side":{"Host":"#stream-3"},"HostReadableDrop":null}\n');
 });
 
 test('a session cannot finish with an open task or an unconsumed trace', t => {
@@ -237,7 +237,7 @@ test('pair IDs stay local and stream and future labels survive a handoff to the 
   session.hostDone(label, 1, '[7]', 'completed');
   assert.equal(session.dropEnd(label, 'readable'), 'out');
   assert.deepEqual(session.pairBindings(), []);
-  session.hostDrop(label);
+  session.hostEndDrop(label, 'readable');
   const text = session.finish();
   assert.ok(!text.includes(String(id)));
   const { observations } = inspect(text);

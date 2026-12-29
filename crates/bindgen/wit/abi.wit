@@ -70,8 +70,8 @@ interface abi {
         /// A guest resource destructor can call imports in its own task.
         start-resource-drop: func(handle: string) -> result<_, string>;
         end-resource-drop: func() -> result<_, string>;
-        /// Drop a stream or future.
-        host-drop: func(label: string) -> result<_, string>;
+        /// Record which end of a stream or future the host dropped.
+        host-end-drop: func(label: string, end: end-kind) -> result<_, string>;
         /// Next observation number on this object's chain in relaxed replay.
         /// Absent once the chain has ended or diverged.
         next-on-object: func(label: string) -> option<u32>;

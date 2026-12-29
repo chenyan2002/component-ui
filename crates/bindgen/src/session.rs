@@ -151,6 +151,7 @@ impl Writer for Observations {
             self.mismatch.get_or_insert(error);
             return;
         }
+        let mut accepted = None;
         if let Some(cursor) = &mut self.expected {
             // The cursor orders each chain. Checking the scheduled side
             // also fixes the order between independent chains.
@@ -167,6 +168,13 @@ impl Writer for Observations {
             }
             let mut check = None;
             if let Some(input) = cursor.next_of(&line.side) {
+                // The cursor and relaxed object queues follow the input DAG.
+                // The snapshot keeps the live pair and its precise membership.
+                if let Some(pairs) = &mut self.pairs
+                    && pairs.matches_proxy_copy(&input.event, &line.event)
+                {
+                    check = Some(input.clone());
+                }
                 line.at = input.at;
                 line.overhead = input.overhead;
                 line.called_at = input.called_at;
@@ -198,6 +206,7 @@ impl Writer for Observations {
                 self.release_schedule();
                 self.clock.stamp(&mut line);
             } else {
+                accepted = check;
                 // Independent chains can advance ahead of the scheduler.
                 // Leave a hole so remaining() still locates the first due action.
                 let (_, side) = self
@@ -214,7 +223,7 @@ impl Writer for Observations {
             self.clock.stamp(&mut line);
         }
         if self.relaxed {
-            for label in objects(&line) {
+            for label in objects(accepted.as_ref().unwrap_or(&line)) {
                 if let Some(chain) = self.objects.get_mut(label)
                     && let Some((_, expected)) = chain.pop_front()
                     && expected != discriminant(&line.event)
@@ -667,9 +676,13 @@ impl GuestSession for Session {
         self.hook(|rt| rt.host_dropped())
     }
 
-    fn host_drop(&self, label: String) -> Result<(), String> {
+    fn host_end_drop(&self, label: String, end: EndKind) -> Result<(), String> {
         self.hook(|rt| {
-            rt.host_copy(label, Event::HostDrop(None));
+            let event = match end {
+                EndKind::Readable => Event::HostReadableDrop,
+                EndKind::Writable => Event::HostWritableDrop,
+            };
+            rt.host_copy(label, event);
             Ok(())
         })
     }
@@ -760,14 +773,20 @@ impl GuestSession for Session {
 
     fn next_source(&self) -> Result<Option<String>, String> {
         self.hook(|rt| {
-            Ok(rt
-                .mode_mut()
-                .trace_mut()
+            let writer = rt.mode_mut().trace_mut();
+            Ok(writer
                 .expected
                 .as_ref()
                 .and_then(Cursor::next)
                 .and_then(|line| line.event.ready())
-                .map(|ready| ready.source.clone()))
+                .map(|ready| {
+                    writer
+                        .pairs
+                        .as_ref()
+                        .and_then(|pairs| pairs.pending_label(&ready.source))
+                        .unwrap_or(&ready.source)
+                        .to_owned()
+                }))
         })
     }
 

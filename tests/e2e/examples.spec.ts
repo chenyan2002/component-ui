@@ -517,6 +517,10 @@ test('host writes a stream and future while an export waits', async ({ page }) =
   await expect(streamForm).toContainText('Wrote 1 of 3 items');
   await stream.locator('.pair-history button').click();
   await expect(stream.locator('.pair-history code')).toHaveText('b"a"');
+  await streamForm.locator('textarea').fill('bc');
+  await streamForm.locator('wa-button', { hasText: 'Write' }).click();
+  await expect(consoleLog).toContainText('host #stream-1: done 0, dropped');
+  await expect(streamForm.locator('wa-button', { hasText: 'Write' })).toHaveCount(0);
   await streamForm.locator('wa-button', { hasText: 'Drop' }).click();
   await futureForm.locator('wa-button', { hasText: 'Drop' }).click();
   await expect(page.locator('.pair-row.dead')).toHaveCount(2);
@@ -529,6 +533,48 @@ test('host writes a stream and future while an export waits', async ({ page }) =
   const selected = Number(await page.locator('.json-numbers .chosen').textContent());
   expect(recording.split('\n')[selected - 1]).toContain('"HostWrite"');
   expect(recording).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
+});
+
+test('cancel blocked host operations in Resources and replay the cancellations', async ({ page }) => {
+  await uploadFixture(page, 'async/copies.wat');
+  for (const kind of ['stream', 'future']) {
+    const label = '#' + kind + '-1';
+    await call(funcCard(page, 'pass-' + kind));
+    await expectCall(page, `test:mock/api.pass-${kind}(${label})`, 'ok', label);
+    const pair = page.locator(`.pair-row[data-id="${label}"]`);
+    const form = page.locator(`.host-actions[data-id="${label}"]`);
+    await pair.locator('.host-toggle', { hasText: 'Read' }).click();
+    const read = form.and(page.locator('[data-end="readable"]'));
+    await read.locator('wa-button', { hasText: kind === 'stream' ? 'Drain' : 'Read' }).click();
+    await read.locator('wa-button', { hasText: 'Cancel' }).click();
+    await expect(pair).toContainText('Host read (cancelled)');
+    await expect(read.locator('wa-button', { hasText: 'Read' })).toHaveJSProperty('disabled', false);
+    await pair.locator('.host-toggle', { hasText: 'Write' }).click();
+    const write = form.and(page.locator('[data-end="writable"]'));
+    await write.locator(kind === 'stream' ? 'textarea' : 'input').fill('7');
+    await write.locator('wa-button', { hasText: 'Write' }).click();
+    await write.locator('wa-button', { hasText: 'Cancel' }).click();
+    await expect(pair).toContainText('Host write (cancelled)');
+    await expect(write.locator('.field-error')).toHaveCount(0);
+    if (kind === 'stream') {
+      await write.locator('wa-button', { hasText: 'Drop' }).click();
+      await read.locator('wa-button', { hasText: 'Read' }).click();
+      await expect(pair).toContainText('Host read (writer closed)');
+      await read.locator('wa-button', { hasText: 'Drop' }).click();
+    } else {
+      await read.locator('wa-button', { hasText: 'Drop' }).click();
+      await write.locator('wa-button', { hasText: 'Drop' }).click();
+    }
+    await expect(pair).toHaveClass(/dead/);
+  }
+  const [, input] = await download(page, 'trace-export');
+  expect(observations(input, false).filter(row => row.HostDone?.result === 'Cancelled')).toHaveLength(4);
+  const drops = observations(input, false).flatMap(row => Object.keys(row).filter(k => k.endsWith('Drop')));
+  expect(drops).toEqual(['HostWritableDrop', 'HostReadableDrop', 'HostReadableDrop', 'HostWritableDrop']);
+  await page.locator('#tab-JSONL').click();
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  expect((await download(page, 'trace-export'))[1]).toEqual(input);
 });
 
 test('a reader returned by a guest can be passed to another export', async ({ page }) => {
@@ -560,8 +606,10 @@ test('mock HTTP response readers can be driven during an import prompt', async (
   const body = page.locator('.pair-row[data-id="#stream-1"]');
   await body.locator('.host-toggle').click();
   const bodyForm = page.locator('.host-actions[data-id="#stream-1"]');
-  await bodyForm.locator('input').fill('1024');
-  await bodyForm.locator('wa-button', { hasText: 'Drain' }).click();
+  await bodyForm.locator('input').fill('0');
+  const drain = bodyForm.locator('wa-button', { hasText: 'Drain' });
+  await expect(drain).toHaveJSProperty('disabled', true);
+  await bodyForm.locator('wa-button', { hasText: 'Wait for data' }).click();
   await expect(body).toContainText('Host read blocked');
   const trailers = page.locator('.pair-row[data-id="#future-1"]');
   await trailers.locator('.host-toggle').click();
@@ -572,10 +620,14 @@ test('mock HTTP response readers can be driven during an import prompt', async (
   await expect(importPrompt(page)).toBeVisible();
   await importPrompt(page).locator('wa-button', { hasText: 'Return' }).click();
   await expectCall(page, 'wasi:http/handler@0.3.2.handle(#request-1)', 'ok', 'ok(#response-1)');
+  await expect(body).toContainText('Host checked readiness (data available)');
+  await bodyForm.locator('input').fill('1024');
+  await drain.click();
   const returned = page.locator('.activity-row').filter({ has: page.getByText('#future-2', { exact: true }) });
   const marks = returned.locator('.lane-mark');
   await expect(marks).toHaveText(['↔']);
   await expect(marks.first()).toHaveAttribute('title', /\(#response-1, #future-2\)/);
+  await body.locator('.pair-history button').click();
   await expect(body.locator('.pair-history code')).toContainText('routes: GET /');
   await expect(bodyForm.locator('.host-value')).toContainText('routes: GET /');
   const pinned = page.locator('.console-log [aria-current="true"]');

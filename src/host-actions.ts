@@ -27,9 +27,9 @@ export class HostActions {
     this.draft = initDraft(this.payload);
   }
 
-  toggle(peerDropped: boolean) {
+  toggle() {
     const { end } = this;
-    const action = end.done || (this.write && peerDropped) ? 'Drop' : this.write ? 'Write' : 'Read';
+    const action = end.done ? 'Drop' : this.write ? 'Write' : 'Read';
     return html`<button class="host-toggle" aria-expanded=${this.open}
       title="Host ${this.write ? 'writer' : 'reader'} actions for ${end.label}"
       @click=${async () => {
@@ -42,14 +42,16 @@ export class HostActions {
   render(peerDropped: boolean) {
     if (!this.open) return nothing;
     const { end, ctx, write, stream } = this;
-    const copy = !end.done && !(write && peerDropped);
+    const copy = !end.done;
     const pending = end.pending > 0;
-    const disabled = end.closing || this.draining || (!stream && pending);
-    const mustWrite = write && !stream && copy && !pending;
+    const streamRead = stream && !write;
+    const readiness = streamRead && this.capacity !== '' && Number(this.capacity) === 0;
+    const disabled = end.closing || this.draining || (!stream && pending) || (streamRead && !this.capacity);
+    const mustWrite = write && !stream && !peerDropped && copy && !pending;
     return html`<tr ${ref(this.panel)} class="host-actions" data-id=${end.label} data-end=${end.end}>
       <td colspan="4">
         <div class="host-form">
-          ${end.lastValue === undefined || (write && copy) ? nothing : html`
+          ${end.lastValue === undefined || (write && copy && !peerDropped) ? nothing : html`
             <div class="host-value">
               <span class="muted">${write ? 'Last write' : 'Last read'}</span>
               <code>${end.lastValue}</code>
@@ -57,15 +59,21 @@ export class HostActions {
           ${!copy ? nothing : write ? renderField(this.payload, this.draft, {
             registry: ctx.registry, mock: ctx.mocks, update: this.update,
           }, stream ? 'Items' : 'Value') : stream ? html`
-            <wa-number-input size="s" label="Capacity" min="1" max="268435455" without-steppers
-              title="Maximum number of items per read" .value=${this.capacity}
-              @input=${(e: Event) => { this.capacity = (e.target as HTMLInputElement).value; }}></wa-number-input>` : nothing}
+            <wa-number-input size="s" label="Capacity" min="0" max="268435455" without-steppers
+              title="Set to 0 to wait for data or closure without consuming items" .value=${this.capacity}
+              @input=${(e: Event) => {
+                this.capacity = (e.target as HTMLInputElement).value;
+                void this.update();
+              }}></wa-number-input>` : nothing}
           <div class="func-actions">
             ${copy ? html`<wa-button size="s" variant="brand" ?disabled=${disabled}
-              @click=${() => this.run(write ? 'write' : 'read')}>${write ? 'Write' : 'Read'}</wa-button>` : nothing}
-            ${copy && stream && !write ? html`<wa-button size="s" appearance="outlined"
-              title="Read repeatedly until the writer closes" ?disabled=${disabled}
+              @click=${() => this.run(write ? 'write' : 'read')}>${write ? 'Write' : readiness ? 'Wait for data' : 'Read'}</wa-button>` : nothing}
+            ${copy && streamRead ? html`<wa-button size="s" appearance="outlined"
+              title="Read repeatedly until the writer closes" ?disabled=${disabled || readiness}
               @click=${() => this.run('drain')}>Drain</wa-button>` : nothing}
+            ${end.cancellable ? html`<wa-button size="s" appearance="outlined"
+              title="Cancel the active ${write ? 'write' : 'read'} and keep queued operations"
+              @click=${() => this.run('cancel')}>Cancel</wa-button>` : nothing}
             <wa-button size="s" appearance="outlined" ?disabled=${end.closing || mustWrite}
               title=${mustWrite ? 'Write the future before dropping its writer' : 'Close this end after any pending operations'}
               @click=${() => this.run('drop')}>Drop</wa-button>
@@ -77,18 +85,20 @@ export class HostActions {
     </tr>`;
   }
 
-  private async run(action: 'read' | 'drain' | 'write' | 'drop') {
+  private async run(action: 'read' | 'drain' | 'write' | 'drop' | 'cancel') {
     const { end, ctx } = this;
     this.error = '';
     try {
       ctx.abi.session.omitTiming();
-      if (action === 'drop') {
+      if (action === 'cancel') {
+        end.cancel();
+      } else if (action === 'drop') {
         await end.drop();
       } else if (action === 'write') {
         const value = parseDraft(this.payload, this.draft, ctx.registry, ctx.mocks);
         if (value === INVALID) return;
         const result = await end.write(value);
-        if (this.stream && result.count < value.length) {
+        if (this.stream && result.result !== 'cancelled' && result.count < value.length) {
           this.error = `Wrote ${result.count} of ${value.length} items. The remaining items were not sent.`;
         }
       } else if (action === 'drain') {

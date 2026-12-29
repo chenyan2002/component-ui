@@ -9,6 +9,7 @@ export function duration(ns: bigint): string {
 
 const eventLabels: Record<string, string> = {
   ExportRet: 'Return', Ret: 'Result', GuestDrop: 'Drop', HostDrop: 'Drop',
+  HostReadableDrop: 'Drop reader', HostWritableDrop: 'Drop writer',
   HostRead: 'Read', HostWrite: 'Write', HostDone: 'Done',
   WaitableSetWait: 'Wait', WaitableSetPoll: 'Poll', ThreadYield: 'Yield',
   CancelRead: 'Cancel', CancelWrite: 'Cancel', SubtaskCancel: 'Cancel',
@@ -33,6 +34,10 @@ export interface Point extends Observation {
   elapsed?: bigint;
   spans: Span[];
   successors: number[];
+}
+
+export function isEndDrop(point: Point) {
+  return point.tag === 'HostReadableDrop' || point.tag === 'HostWritableDrop';
 }
 
 export interface Lane {
@@ -129,8 +134,10 @@ export function timeline(observations: Observation[]) {
       case 'SubtaskCancel':
         if (body.result !== 'Blocked') finish(point, 'call', body.subtask);
         break;
-      case 'HostRead': case 'HostWrite': start(point, 'host', name); break;
-      case 'HostDone': finish(point, 'host', name); break;
+      // When the host owns both ends, a write can complete before an
+      // earlier read. Only reads carry items, even for an empty result.
+      case 'HostRead': case 'HostWrite': start(point, 'host', tag + name); break;
+      case 'HostDone': finish(point, 'host', (body.items == null ? 'HostWrite' : 'HostRead') + name); break;
       case 'Read': case 'Write': case 'CancelRead': case 'CancelWrite': {
         const kind = tag.endsWith('Read') ? 'read' : 'write';
         if (body.result !== 'Blocked') finish(point, kind, body.end);

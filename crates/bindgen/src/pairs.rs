@@ -5,18 +5,29 @@ use std::collections::HashMap;
 use trace::{Event, Line};
 
 #[derive(Default)]
-pub struct Pairs(HashMap<u64, String>);
+pub struct Pairs {
+    labels: HashMap<u64, String>,
+    // A proxy handle can be reused as soon as its pending copy finishes.
+    pending: HashMap<(u32, u32), String>,
+}
+
+fn slot(name: &str) -> Option<(u32, u32)> {
+    let (instance, handle) = name.strip_prefix('@')?.split_once(':')?;
+    Some((instance.parse().ok()?, handle.parse().ok()?))
+}
 
 impl Pairs {
     pub fn bind(&mut self, id: u64, label: String) -> Result<(), String> {
-        if self.0.insert(id, format!("#{label}")).is_some() {
+        if self.labels.insert(id, format!("#{label}")).is_some() {
             return Err(format!("duplicate pair ID {id}"));
         }
         Ok(())
     }
 
     pub fn label(&self, instance: u32, handle: u32) -> Option<&str> {
-        self.0.get(&pair_id(instance, handle)?).map(String::as_str)
+        self.labels
+            .get(&pair_id(instance, handle)?)
+            .map(String::as_str)
     }
 
     pub fn resolve(&self, line: &mut Line) -> Result<(), String> {
@@ -29,16 +40,63 @@ impl Pairs {
             _ => return Ok(()),
         };
         // Subtasks already carry a logical label.
-        let Some(raw) = name.strip_prefix('@') else {
+        if !name.starts_with('@') {
             return Ok(());
-        };
-        let label = raw
-            .split_once(':')
-            .and_then(|(i, h)| self.label(i.parse().ok()?, h.parse().ok()?))
+        }
+        let label = slot(name)
+            .and_then(|(i, h)| self.label(i, h))
             .ok_or_else(|| format!("no live pair for {name}"))?;
         *name = label.to_owned();
         // The current upstream DAG cursor uses 'with' for end dependencies.
         line.with = vec![label.to_owned()];
         Ok(())
+    }
+
+    pub fn pending_label(&self, source: &str) -> Option<&str> {
+        self.pending.get(&slot(source)?).map(String::as_str)
+    }
+
+    // Only the raw name may differ. Never infer identity from the proxy's
+    // 'with' list, which can omit the pair or include unrelated candidates.
+    pub fn matches_proxy_copy(&mut self, recorded: &Event, live: &Event) -> bool {
+        use Event::*;
+        use trace::CopyReturn::Blocked;
+        let (source, label, finished) = match (recorded, live) {
+            (Read(a), Read(b)) | (Write(a), Write(b)) => {
+                let Some(key) = slot(&a.end) else {
+                    return false;
+                };
+                if a.len != b.len || a.result != b.result || self.pending.contains_key(&key) {
+                    return false;
+                }
+                if matches!(a.result, Blocked) {
+                    self.pending.insert(key, b.end.clone());
+                }
+                return true;
+            }
+            (CancelRead(a), CancelRead(b)) | (CancelWrite(a), CancelWrite(b))
+                if a.result == b.result =>
+            {
+                (&a.end, &b.end, !matches!(a.result, Blocked))
+            }
+            (WaitableSetWait(a), WaitableSetWait(b))
+            | (WaitableSetPoll(Some(a)), WaitableSetPoll(Some(b)))
+            | (Callback(Some(a)), Callback(Some(b)))
+                if a.event == b.event =>
+            {
+                (&a.source, &b.source, true)
+            }
+            _ => return false,
+        };
+        let Some(key) = slot(source) else {
+            return false;
+        };
+        if self.pending.get(&key) != Some(label) {
+            return false;
+        }
+        if finished {
+            self.pending.remove(&key);
+        }
+        true
     }
 }

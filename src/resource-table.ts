@@ -45,7 +45,7 @@ function countsText(registry: ResourceRegistry, livePairs: number, endedPairs: n
   return parts.filter(([n]) => n > 0).map(([n, name]) => `${n} ${name}`).join(' · ');
 }
 
-function renderEnd({ holder, status }: PairEnd, operation: 'read' | 'write', actions?: HostActions, peerDropped = false) {
+function renderEnd({ holder, status }: PairEnd, operation: 'read' | 'write', actions?: HostActions) {
   const description = {
     idle: `No ${operation} is in progress`,
     blocked: operation === 'write' ? 'Waiting for a read' : 'Waiting for a write',
@@ -57,7 +57,7 @@ function renderEnd({ holder, status }: PairEnd, operation: 'read' | 'write', act
   };
   const variant = status === 'ready' ? 'success' : status === 'blocked' || status === 'pending' ? 'brand' : 'neutral';
   return html`<wa-tag size="s" variant=${variant} title=${description[status]}>${status}</wa-tag>
-    ${actions?.toggle(peerDropped)}
+    ${actions?.toggle()}
     <div class="instance-holders">${status === 'dropped' ? 'dropped by' : 'held by'} ${holder}</div>`;
 }
 
@@ -212,7 +212,7 @@ export class ResourceTable extends LitElement {
           <code class="instance-id">${label}</code>
           <div class="instance-type"><code>${pair.type}</code></div>
         </td>
-        <td>${renderEnd(writable, 'write', writer, closed)}</td>
+        <td>${renderEnd(writable, 'write', writer)}</td>
         <td>${renderEnd(readable, 'read', reader)}</td>
         <td class="pair-history">${this.renderPairHistory(label, pair.history)}</td>
       </tr>

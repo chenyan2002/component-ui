@@ -20,6 +20,6 @@
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":856900000,"overhead":0}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"},"at":858700000,"overhead":300000}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":88,"items":"b\"routes: GET /, POST /echo, GET /wait?ms=250, GET /random, GET /fetch/<authority>/<path>\\n\"","result":"Dropped"},"at":870600000,"overhead":200000}
-{"side":{"Host":"#stream-1"},"HostDrop":null,"at":981900000,"overhead":0}
-{"side":{"Host":"#future-1"},"HostDrop":null,"at":1030100000,"overhead":0}
-{"side":{"Host":"#future-2"},"HostDrop":null,"at":1129700000,"overhead":0}
+{"side":{"Host":"#stream-1"},"HostReadableDrop":null,"at":981900000,"overhead":0}
+{"side":{"Host":"#future-1"},"HostReadableDrop":null,"at":1030100000,"overhead":0}
+{"side":{"Host":"#future-2"},"HostWritableDrop":null,"at":1129700000,"overhead":0}

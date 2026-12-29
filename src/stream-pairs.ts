@@ -161,7 +161,8 @@ export class StreamPairs extends EventTarget {
   }
 
   hostDone(label: string, read: boolean, count: number, result: CopyResult, value?: string) {
-    const description = copyDescription('Host', read, count, result);
+    const description = read && count === 0 && result === 'completed'
+      ? 'Host checked readiness (data available)' : copyDescription('Host', read, count, result);
     this.entries.get(label)?.history.push(value === undefined ? description : { description, value });
     this.changed();
   }

@@ -6,6 +6,7 @@ import { ResultClass, TupleClass, type StreamClass, type FutureClass, type Type 
 type Type = StreamClass | FutureClass;
 type Reader = runtime.StreamReadableEnd | runtime.FutureReadableEnd;
 type Writer = runtime.StreamWritableEnd | runtime.FutureWritableEnd;
+const maxStreamLength = 2 ** 28 - 1;
 
 // Bindgen shares primitive and named types, but builds anonymous containers
 // at each use site. Keep resource identity even when two handles look alike.
@@ -68,6 +69,23 @@ export class MockEnd {
   get pending() { return this.jobs.length; }
   get done() { return this.finished; }
   get closing() { return this.closed || !!this.jobs[this.jobs.length - 1]?.drop; }
+
+  get cancellable() {
+    const end = this.native;
+    return !!this.complete && !!end && end.isCopying() && !end.hasPendingEvent() &&
+      end.getPendingBufferMeta().componentIdx === -1;
+  }
+
+  // Interrupt only the active host copy. A queued cancel would wait behind
+  // the very operation it needs to unblock. Never take a ready result here.
+  cancel() {
+    const end = this.native;
+    if (!end || !this.cancellable) return false;
+    const { CopyState } = end.constructor as runtime.StreamEndConstructor | runtime.FutureEndConstructor;
+    end.setCopyState(CopyState.CANCELLING_COPY);
+    end.cancel();
+    return true;
+  }
 
   // Forward an idle reader without resolving a future or creating a relay.
   returnToGuest(handles: runtime.RepTable | undefined) {
@@ -160,7 +178,6 @@ export class MockEnd {
     const items = this.type.kind === 'future' ? [value] : Array.from(value as ArrayLike<unknown>);
     return this.enqueue(native => {
       const writer = native as Writer;
-      if ('writeMany' in writer && writer.isPeerDropped()) throw new Error(`${this.label} reader was dropped`);
       return this.copy(() => 'hostWrite' in writer
         ? writer.hostWrite({ value: items[0] }) : writer.writeMany(items));
     });
@@ -168,18 +185,22 @@ export class MockEnd {
 
   read(capacity = 1): Promise<Completion> {
     if (this.end !== 'readable') return Promise.reject(new Error(`${this.label} is not readable`));
-    if (!Number.isInteger(capacity) || capacity < 1 || capacity >= 2 ** 28 ||
+    if (!Number.isInteger(capacity) || capacity < 0 || capacity > maxStreamLength ||
         (this.type.kind === 'future' && capacity !== 1)) {
       return Promise.reject(new Error(`Invalid read capacity for ${this.label}`));
     }
     return this.enqueue(native => {
       const reader = native as Reader;
-      return this.copy(() => 'hostRead' in reader ? reader.hostRead({}) : reader.read(capacity));
+      // jco accepts a zero-length read only with rejectLength. Use the ABI
+      // maximum so the readiness check never rejects a valid pending write.
+      return this.copy(() => 'hostRead' in reader ? reader.hostRead({})
+        : reader.read(capacity === 0 ? { count: 0, rejectLength: maxStreamLength } : capacity));
     });
   }
 
   async *drain(capacity = 4096) {
     if (this.type.kind !== 'stream') throw new Error('Only streams can be drained');
+    if (capacity === 0) throw new Error('Drain requires a positive capacity');
     while (!this.finished) {
       const chunk = await this.read(capacity);
       yield chunk;

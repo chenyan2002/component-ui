@@ -149,6 +149,10 @@ test('poll, wait and callback each take the recorded stream when both are ready'
     assert.equal(driver.abi.sets.size, 0);
     driver.abi.session.finish();
     assert.doesNotMatch(JSON.stringify(driver.log.entries), /proxy:abi/);
+    const recovered = await replayTrace(nodePlatform, component, trace);
+    const events = observations(recovered);
+    const sources = events.map(e => e.WaitableSetPoll ?? e.WaitableSetWait ?? e.Callback).filter(Boolean);
+    assert.deepEqual(sources.map(event => event.source), ['#stream-1', '#stream-2']);
   }));
 });
 

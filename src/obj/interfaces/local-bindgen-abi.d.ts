@@ -155,7 +155,7 @@ export class Session implements Disposable {
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
-  hostDrop(label: string): void;
+  hostEndDrop(label: string, end: EndKind): void;
   nextOnObject(label: string): number | undefined;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.

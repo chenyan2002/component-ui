@@ -221,16 +221,16 @@
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":256262500,"overhead":90125}
 {"side":{"Host":"#future-1"},"HostRead":{"capacity":1},"at":256431958,"overhead":77791}
 {"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":"[ok(none)]","result":"Completed"},"at":256578750,"overhead":88959}
-{"side":{"Host":"#future-1"},"HostDrop":null,"at":256712541,"overhead":87083}
+{"side":{"Host":"#future-1"},"HostReadableDrop":null,"at":256712541,"overhead":87083}
 {"side":{"Host":"#future-2"},"HostWrite":{"items":"[ok]"},"at":256929000,"overhead":73959}
 {"side":{"Host":"#future-2"},"HostDone":{"count":0,"items":null,"result":"Dropped"},"at":257029916,"overhead":98166}
-{"side":{"Host":"#future-2"},"HostDrop":null,"at":257085625,"overhead":47917}
+{"side":{"Host":"#future-2"},"HostWritableDrop":null,"at":257085625,"overhead":47917}
 {"side":{"Guest":"#task-1"},"Callback":null,"at":257144791,"overhead":33541}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257185000,"overhead":36334}
 {"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}},"at":257225583,"overhead":33958}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257278250,"overhead":35626}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":257316083,"overhead":28875}
-{"side":{"Host":"#stream-1"},"HostDrop":null,"at":257374458,"overhead":30709}
+{"side":{"Host":"#stream-1"},"HostReadableDrop":null,"at":257374458,"overhead":30709}
 {"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}},"at":257421208,"overhead":32916}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":257464958,"overhead":32041}
 </script>
@@ -258,17 +258,17 @@
 {"side":{"Host":"#stream-1"},"HostDone":{"count":24,"items":"b\"etch/<authority>/<path>\\n\"","result":"Completed"},"at":6098958,"overhead":10500}
 {"side":{"Host":"#future-1"},"HostRead":{"capacity":1},"at":6178000,"overhead":11375}
 {"side":{"Host":"#future-1"},"HostDone":{"count":1,"items":"[ok(none)]","result":"Completed"},"at":6229917,"overhead":27626}
-{"side":{"Host":"#future-1"},"HostDrop":null,"at":6347500,"overhead":15458}
+{"side":{"Host":"#future-1"},"HostReadableDrop":null,"at":6347500,"overhead":15458}
 {"side":{"Host":"#stream-1"},"HostRead":{"capacity":64},"at":6377167,"overhead":13584}
 {"side":{"Host":"#future-2"},"HostWrite":{"items":"[ok]"},"at":6884542,"overhead":13250}
 {"side":{"Host":"#future-2"},"HostDone":{"count":0,"items":null,"result":"Dropped"},"at":6909250,"overhead":22083}
-{"side":{"Host":"#future-2"},"HostDrop":null,"at":6928792,"overhead":12958}
+{"side":{"Host":"#future-2"},"HostWritableDrop":null,"at":6928792,"overhead":12958}
 {"side":{"Guest":"#task-1"},"Callback":null,"at":6960125,"overhead":13249}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":6974458,"overhead":12625}
 {"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:4","event":{"StreamWrite":{"count":88,"result":"Completed"}}},"at":6992750,"overhead":13376}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":7015250,"overhead":13250}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":7029667,"overhead":9584}
-{"side":{"Host":"#stream-1"},"HostDrop":null,"at":7063917,"overhead":9584}
+{"side":{"Host":"#stream-1"},"HostReadableDrop":null,"at":7063917,"overhead":9584}
 {"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:6","event":{"FutureWrite":"Completed"}},"at":7087625,"overhead":11583}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":7105292,"overhead":11875}
 </script>
@@ -316,7 +316,7 @@
 {"side":{"Guest":"#task-5"},"with":["#stream-5"],"WaitableSetWait":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}},"at":2747709,"overhead":5667}
 {"side":{"Guest":"#task-5"},"CallbackCode":"Exit","at":2755000,"overhead":6166}
 {"side":{"Host":"#stream-5"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":2762250,"overhead":4542}
-{"side":{"Host":"#stream-5"},"HostDrop":null,"at":2767792,"overhead":4333}
+{"side":{"Host":"#stream-5"},"HostReadableDrop":null,"at":2767792,"overhead":4333}
 </script>
 <script type="application/jsonl" id="drop">
 {"side":{"Guest":"#task-1"},"Export":{"method":"new test:guest/api/session@0.1.0","args":["\"a\""]},"at":99667,"overhead":97208}
@@ -367,8 +367,8 @@
 <script type="module">
 const $ = selector => document.querySelector(selector)
 const guest = 'Guest'
-const hostEvents = ['HostWrite', 'HostRead', 'HostDone', 'ExportRet']
-const guestEvents = ['Export', 'Call', 'Ret', 'GuestDrop', 'WaitableSetWait', 'WaitableSetPoll',
+const hostEvents = ['HostWrite', 'HostRead', 'HostDone', 'HostReadableDrop', 'HostWritableDrop', 'ExportRet']
+const guestEvents = ['Export', 'HostDrop', 'Call', 'Ret', 'GuestDrop', 'WaitableSetWait', 'WaitableSetPoll',
   'ThreadYield', 'Read', 'Write', 'CancelRead', 'CancelWrite', 'SubtaskCancel', 'CallbackCode', 'Callback']
 const label = s => typeof s === 'string' && s.startsWith('#')
 const colors = ['#1b55cb', '#007666', '#8040bc', '#a45009', '#b02b62']
@@ -392,11 +392,12 @@ function parse(text) {
     } catch { /* Include program output and malformed rows in the skipped-line notice. */ }
     const host = line?.side?.Host, side = host ?? line?.side?.Guest
     const tags = object(line) ? Object.keys(line).filter(k =>
-      k === 'HostDrop' || hostEvents.includes(k) || guestEvents.includes(k)) : []
+      hostEvents.includes(k) || guestEvents.includes(k)) : []
     const tag = tags[0], body = line?.[tag], chain = host ?? guest
     const ends = line?.with === undefined ? [] : line.with
-    const valid = tag === 'HostDrop' ? (host ? body === null : label(body))
-      : (host ? hostEvents : guestEvents).includes(tag)
+    const valid = (host ? hostEvents : guestEvents).includes(tag) &&
+      (tag !== 'HostDrop' || label(body)) &&
+      (!['HostReadableDrop', 'HostWritableDrop'].includes(tag) || body === null)
     if (tags.length !== 1 || !object(line.side) || Object.keys(line.side).length !== 1 ||
         !valid || !label(side) || !Array.isArray(ends) || !ends.every(label) ||
         new Set([chain, ...ends]).size !== ends.length + 1) {
@@ -452,8 +453,8 @@ function relate(events) {
     const b = e.body
     switch (e.tag) {
       case 'HostRead':
-      case 'HostWrite': copies.set(e.side, e); break
-      case 'HostDone': pair(copies, e.side, e); break
+      case 'HostWrite': copies.set(e.tag + e.side, e); break
+      case 'HostDone': pair(copies, (b.items == null ? 'HostWrite' : 'HostRead') + e.side, e); break
       case 'Export': tasks.set(e.side, e); break
       case 'ExportRet': pair(tasks, e.side, e); break
       case 'Call': if (label(b?.subtask)) calls.set(b.subtask, e); break
@@ -632,7 +633,8 @@ const delivered = e => {
 const EVENTS = {
   Export: d => call(d.method, d.args),
   ExportRet: d => ret(d.ret),
-  HostDrop: d => d == null ? 'drop' : `drop ${d}`,
+  HostDrop: d => `drop ${d}`,
+  HostReadableDrop: () => 'drop reader', HostWritableDrop: () => 'drop writer',
   Call: d => `${d.subtask} = ${call(d.method == null ? '<internal>' : d.method, d.args)}`,
   Ret: d => `${d.subtask} -> ${ret(d.ret)}`,
   GuestDrop: d => `drop ${d}`,

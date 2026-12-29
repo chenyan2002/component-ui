@@ -103,12 +103,21 @@ export class HostCopies {
     const close = (end: 'readable' | 'writable') => {
       if (pairs.drop(label, end) === 'out') {
         mocks.release(label, end);
-        if (this.abi.active) session.hostDrop(label);
+        if (this.abi.active) session.hostEndDrop(label, end);
       }
     };
     const clear = reader.clearHostHeld.bind(reader);
     const dropReader = reader.drop.bind(reader);
     const dropWriter = writer.drop.bind(writer);
+    // jco can complete a blocked write inside reader.drop(). When both
+    // ends are mocked, record the action before the result it triggers so
+    // replay can issue the drop before it waits for the write.
+    let droppingReader = false;
+    let deferred: (() => void) | undefined;
+    const writeDone = (count: number, result: CopyResult) => {
+      if (droppingReader) deferred = () => this.done(label, count, result);
+      else this.done(label, count, result);
+    };
     Object.assign(reader, {
       clearHostHeld() {
         clear();
@@ -116,8 +125,15 @@ export class HostCopies {
         pairs.moveReader(label, 'guest');
       },
       drop(options?: { allowPendingEvent?: boolean }) {
-        dropReader(options);
+        droppingReader = mock && !!mocks.get(label, 'readable');
+        try {
+          dropReader(options);
+        } finally {
+          droppingReader = false;
+        }
         close('readable');
+        deferred?.();
+        deferred = undefined;
         if (injected && !mock) close('writable');
       },
     });
@@ -127,11 +143,11 @@ export class HostCopies {
         close('writable');
       },
     });
-    return () => close('writable');
+    return { close: () => close('writable'), writeDone };
   }
 
   stream(label: string, pair: runtime.InternalStream, injected: boolean) {
-    const close = this.track(label, 'stream', pair, injected);
+    const { close, writeDone } = this.track(label, 'stream', pair, injected);
     const reader = pair.readEnd();
     const read = reader.read.bind(reader);
     const take = reader.getPendingEvent.bind(reader);
@@ -165,7 +181,12 @@ export class HostCopies {
     Object.assign(writer, {
       writeMany: (values: unknown[], options?: { dropAfterCopy?: boolean }) => {
         this.write(label, values);
-        return write(values, options);
+        // With the reader already closed, jco consumes the drop notification
+        // and enters DONE synchronously, bypassing _transfer entirely.
+        const closed = writer.isPeerDropped();
+        const written = write(values, options);
+        if (closed && writer.isDoneState()) this.done(label, 0, 'dropped');
+        return written;
       },
       // A write promise can resolve while the copy is still blocked. Record
       // when jco publishes the copy, before the guest can observe readiness.
@@ -174,7 +195,7 @@ export class HostCopies {
           // A blocked host write owns its event. Taking it releases the
           // shared buffer before another guest read or drop can reuse it.
           if (writer.isCopying() && this.abi.mocks.get(label, 'writable')) writer.getPendingEvent();
-          this.done(label, args.buffer.processed, copyResults[code]);
+          writeDone(args.buffer.processed, copyResults[code]);
           if (args.dropAfterCopy) close();
         };
         transfer({
@@ -193,15 +214,29 @@ export class HostCopies {
   }
 
   future(label: string, pair: runtime.InternalFuture, injected: boolean) {
-    this.track(label, 'future', pair, injected);
+    const { writeDone } = this.track(label, 'future', pair, injected);
     const reader = pair.readEnd();
     const read = reader.hostRead.bind(reader);
+    const take = reader.getPendingEvent.bind(reader);
+    const cancelled = Symbol('cancelled future read');
     Object.assign(reader, {
+      getPendingEvent: () => {
+        const event = take();
+        // jco's hostRead unconditionally lifts one value after taking the
+        // event. A cancelled mock read has no value in its buffer.
+        if (event && copyResults[event.payload1] === 'cancelled' && this.abi.mocks.get(label, 'readable')) {
+          throw cancelled;
+        }
+        return event;
+      },
       hostRead: (options: runtime.FutureHostReadOptions) => {
         if (this.abi.active) this.abi.session.hostRead(label, 1);
         return read(options).then(box => {
           this.done(label, 1, 'completed', [box.value]);
           return box;
+        }, error => {
+          if (error !== cancelled) throw error;
+          this.done(label, 0, 'cancelled', []);
         });
       },
     });
@@ -209,16 +244,26 @@ export class HostCopies {
     const writer = pair.writeEnd();
     const write = writer.hostWrite.bind(writer);
     const transfer = writer._write.bind(writer);
+    let writeCancelled = false;
     Object.assign(writer, {
       hostWrite: (args: runtime.FutureHostWriteOptions) => {
         this.write(label, [args.value]);
-        return write(args);
+        return write(args).then(delivered => {
+          // jco must take the cancellation before replay can close the
+          // reader. Otherwise its drop notification loses the event slot.
+          if (writeCancelled) {
+            writeCancelled = false;
+            this.done(label, 0, 'cancelled');
+          }
+          return delivered;
+        });
       },
       _write: (args: runtime.FutureCopyOptions) => transfer({
         ...args,
         onCopyDoneFn: code => {
           args.onCopyDoneFn(code);
-          this.done(label, args.buffer.processed, copyResults[code]);
+          if (copyResults[code] === 'cancelled') writeCancelled = true;
+          else writeDone(args.buffer.processed, copyResults[code]);
         },
       }),
     });

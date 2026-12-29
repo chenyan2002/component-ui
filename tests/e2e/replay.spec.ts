@@ -3,7 +3,7 @@ import { expect, Locator, Page, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import type { ConsolePanel } from '../../src/console';
 import {
-  answerImport, call, consoleSettings, download, expectCall, funcCard, importPrompt, loadExample, openConsole, uploadFixture,
+  answerImport, call, choose, consoleSettings, download, expectCall, funcCard, importPrompt, loadExample, openConsole, picker, uploadFixture,
 } from './helpers';
 
 const s32 = (value: string) => async (prompt: Locator) => {
@@ -93,6 +93,32 @@ test('replay the browser HTTP recording including both reads and all host drops'
   expect((await download(page, 'trace-export'))[1]).toEqual(edited);
 });
 
+test('a mock future writer can attempt a write after the guest drops its reader', async ({ page }) => {
+  await loadExample(page, 'wasi_http_p3.wasm');
+  // Continue just before the last host drop so the writer is still live.
+  const rows = readFileSync('tests/fixtures/async/http.trace', 'utf8').trim().split('\n');
+  await openRecording(page, rows.slice(0, -1).join('\n'));
+  await page.locator('.trace-continue').click();
+  const toggle = page.locator('.pair-row[data-id="#future-2"] .host-toggle');
+  await expect(toggle).toHaveText('Write…');
+  await toggle.click();
+  const actions = page.locator('.host-actions[data-id="#future-2"]');
+  const write = actions.locator('wa-button', { hasText: 'Write' });
+  const drop = actions.locator('wa-button', { hasText: 'Drop' });
+  await expect(drop).toHaveJSProperty('disabled', false);
+  await choose(picker(actions), 'ok');
+  await write.click();
+  await expect(write).toHaveCount(0);
+  await drop.click();
+  await expect(page.locator('.console-log')).toContainText('host #future-2: done 0, dropped');
+  const events = observations((await download(page, 'trace-export'))[1], false);
+  expect(events.filter(row => row.side.Host === '#future-2').map(({ side, ...event }) => event)).toEqual([
+    { HostWrite: { items: '[ok]' } },
+    { HostDone: { count: 0, items: null, result: 'Dropped' } },
+    { HostWritableDrop: null },
+  ]);
+});
+
 test('relaxed replay leaves an out-of-order future write to the resource table', async ({ page }) => {
   await uploadFixture(page, 'async/copies.wat');
   await openRecording(page, [
@@ -101,7 +127,7 @@ test('relaxed replay leaves an out-of-order future write to the resource table',
     { side: { Guest: '#task-1' }, WaitableSetPoll: null },
     { side: { Host: '#future-1' }, HostWrite: { items: '[1]' } },
     { side: { Host: '#future-1' }, HostDone: { count: 1, result: 'Completed' } },
-    { side: { Host: '#future-1' }, HostDrop: null },
+    { side: { Host: '#future-1' }, HostWritableDrop: null },
     { side: { Host: '#task-1' }, ExportRet: { ret: '1' } },
   ].map(row => JSON.stringify(row)).join('\n'));
   await page.locator('.trace-run').click();
@@ -111,6 +137,7 @@ test('relaxed replay leaves an out-of-order future write to the resource table',
   await expect(warning).toContainText('Choose Write in the resource table');
   await page.locator('.pair-row[data-id="#future-1"] .host-toggle').click();
   const controls = page.locator('.host-actions[data-id="#future-1"]');
+  await expect(controls.locator('wa-button', { hasText: 'Drop' })).toHaveJSProperty('disabled', true);
   await controls.locator('input').fill('0');
   await controls.locator('wa-button', { hasText: 'Write' }).click();
   await expectCall(page, 'test:mock/api.take(#stream-1, #future-1)', 'ok', '0');
@@ -118,7 +145,7 @@ test('relaxed replay leaves an out-of-order future write to the resource table',
   await expect(warning).not.toContainText('Choose Write');
   const actual = observations((await download(page, 'trace-export'))[1], false);
   expect(actual.filter(row => row.HostWrite).map(row => row.HostWrite.items)).toEqual(['[0]']);
-  expect(actual.some(row => 'HostDrop' in row)).toBe(false);
+  expect(actual.some(row => 'HostWritableDrop' in row)).toBe(false);
   expect(actual.at(-1).ExportRet.ret).toBe('0');
 });
 
@@ -308,7 +335,7 @@ test('replay updates import arguments and guest drops by default and remembers o
   expect(resumed[1].Call.args).toEqual(['#borrow-req']);
   expect(resumed[3].Call.method).toContain('get-path-with-query');
   expect(resumed.some(row => row.ExportRet?.ret === 'ok(#response-1)')).toBe(true);
-  expect(resumed.filter(row => 'HostDrop' in row).map(row => row.side.Host).sort())
+  expect(resumed.filter(row => 'HostReadableDrop' in row || 'HostWritableDrop' in row).map(row => row.side.Host).sort())
     .toEqual(['#future-1', '#future-2', '#stream-1']);
 
   await strictReplay(page);
