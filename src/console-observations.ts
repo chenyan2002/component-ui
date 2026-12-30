@@ -47,8 +47,8 @@ export function consoleObservations(entries: LogItem[], points: Point[]) {
     if (!line) return;
     const result = line.start.spans[0]?.end;
     if (!result || result.number <= next) return;
-    // Immediate answers share a console row. Waits, callbacks and delayed
-    // returns keep their own rows, even if they deliver the same value.
+    // Keep adjacent returns in the same import group. Interleaved results
+    // appear at the point of delivery, before the next call or in the tail.
     if (result.tag === 'ExportRet' || (result.tag === 'Ret' && result.number === next + 1)) {
       line.beforeResult = take(result);
       line.result = result;

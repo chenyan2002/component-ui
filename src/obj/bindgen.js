@@ -2638,6 +2638,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		let postReturn10;
 		let postReturn11;
 		let postReturn12;
+		let postReturn13;
 		const handleTable6 = [T_FLAG, 0];
 		handleTable6._createdReps = new Set();
 		handleTable6._componentIdx = 0;
@@ -2646,7 +2647,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		handleTable6._resourcePeers.push(handleTable6);
 		const finalizationRegistry6 = finalizationRegistryCreate((handle) => {
 			const { rep } = rscTableRemove(_jcoResourceRemoveContext, handleTable6, handle);
-			if (!STORE_TRAP.stopped) exports0["11"](rep);
+			if (!STORE_TRAP.stopped) exports0["12"](rep);
 		});
 		HANDLE_TABLES[6] = handleTable6;
 		const handleTable7 = [T_FLAG, 0];
@@ -2657,7 +2658,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		handleTable7._resourcePeers.push(handleTable7);
 		const finalizationRegistry7 = finalizationRegistryCreate((handle) => {
 			const { rep } = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle);
-			if (!STORE_TRAP.stopped) exports0["12"](rep);
+			if (!STORE_TRAP.stopped) exports0["11"](rep);
 		});
 		HANDLE_TABLES[7] = handleTable7;
 		const handleTable8 = [T_FLAG, 0];
@@ -4049,7 +4050,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
 					case 0:
 						var handle2 = dataView(_jcoDataViewCacheContext, memory0).getInt32((ret >>> 0) + 4, true);
-						var handle2Entry = rscTableGet(_jcoResourceTableGetContext, handleTable7, handle2);
+						var handle2Entry = rscTableGet(_jcoResourceTableGetContext, handleTable6, handle2);
 						if (!handle2Entry.own) throw new WebAssemblyRuntimeError("cannot lift a borrow handle as own");
 						if (handle2Entry.scope !== 0) throw new WebAssemblyRuntimeError("cannot remove owned resource while borrowed");
 						var rsc1 = new.target === Cursor ? this : Object.create(Cursor.prototype);
@@ -4057,12 +4058,12 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 							writable: true,
 							value: handle2
 						});
-						finalizationRegistry7.register(rsc1, handle2, rsc1);
+						finalizationRegistry6.register(rsc1, handle2, rsc1);
 						Object.defineProperty(rsc1, symbolDispose, {
 							writable: true,
 							value: function() {
-								finalizationRegistry7.unregister(rsc1);
-								const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle2);
+								finalizationRegistry6.unregister(rsc1);
+								const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable6, handle2);
 								rsc1[symbolDispose] = emptyFunc;
 								rsc1[symbolRscHandle] = void 0;
 								if (!STORE_TRAP.stopped) exports0["12"](handleEntry.rep);
@@ -4108,8 +4109,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Cursor)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
-				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
+				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = traceMethodCursorNext(handle0);
@@ -4154,8 +4155,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Cursor)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
-				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
+				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
 				var variant4 = arg1;
 				let variant4_0;
 				let variant4_1;
@@ -4227,8 +4228,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Cursor)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
-				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
+				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = traceMethodCursorPending(handle0);
@@ -4273,8 +4274,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Cursor)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
-				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
+				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -4329,8 +4330,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Cursor)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
-				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Cursor\" resource.");
+				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = traceMethodCursorFinish(handle0);
@@ -4651,7 +4652,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
 					case 0:
 						var handle7 = dataView(_jcoDataViewCacheContext, memory0).getInt32((ret >>> 0) + 4, true);
-						var handle7Entry = rscTableGet(_jcoResourceTableGetContext, handleTable6, handle7);
+						var handle7Entry = rscTableGet(_jcoResourceTableGetContext, handleTable7, handle7);
 						if (!handle7Entry.own) throw new WebAssemblyRuntimeError("cannot lift a borrow handle as own");
 						if (handle7Entry.scope !== 0) throw new WebAssemblyRuntimeError("cannot remove owned resource while borrowed");
 						var rsc6 = new.target === Session ? this : Object.create(Session.prototype);
@@ -4659,12 +4660,12 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 							writable: true,
 							value: handle7
 						});
-						finalizationRegistry6.register(rsc6, handle7, rsc6);
+						finalizationRegistry7.register(rsc6, handle7, rsc6);
 						Object.defineProperty(rsc6, symbolDispose, {
 							writable: true,
 							value: function() {
-								finalizationRegistry6.unregister(rsc6);
-								const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable6, handle7);
+								finalizationRegistry7.unregister(rsc6);
+								const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle7);
 								rsc6[symbolDispose] = emptyFunc;
 								rsc6[symbolRscHandle] = void 0;
 								if (!STORE_TRAP.stopped) exports0["11"](handleEntry.rep);
@@ -4787,7 +4788,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
 					case 0:
 						var handle8 = dataView(_jcoDataViewCacheContext, memory0).getInt32((ret >>> 0) + 4, true);
-						var handle8Entry = rscTableGet(_jcoResourceTableGetContext, handleTable6, handle8);
+						var handle8Entry = rscTableGet(_jcoResourceTableGetContext, handleTable7, handle8);
 						if (!handle8Entry.own) throw new WebAssemblyRuntimeError("cannot lift a borrow handle as own");
 						if (handle8Entry.scope !== 0) throw new WebAssemblyRuntimeError("cannot remove owned resource while borrowed");
 						var rsc7 = new.target === Session ? this : Object.create(Session.prototype);
@@ -4795,12 +4796,12 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 							writable: true,
 							value: handle8
 						});
-						finalizationRegistry6.register(rsc7, handle8, rsc7);
+						finalizationRegistry7.register(rsc7, handle8, rsc7);
 						Object.defineProperty(rsc7, symbolDispose, {
 							writable: true,
 							value: function() {
-								finalizationRegistry6.unregister(rsc7);
-								const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable6, handle8);
+								finalizationRegistry7.unregister(rsc7);
+								const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle8);
 								rsc7[symbolDispose] = emptyFunc;
 								rsc7[symbolRscHandle] = void 0;
 								if (!STORE_TRAP.stopped) exports0["11"](handleEntry.rep);
@@ -4846,8 +4847,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var { owner: v2_0, name: v2_1 } = arg1;
 				var val3 = v2_0;
 				let enum3;
@@ -4965,8 +4966,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -5075,8 +5076,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -5148,8 +5149,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -5223,8 +5224,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var { owner: v2_0, name: v2_1 } = arg1;
 				var val3 = v2_0;
 				let enum3;
@@ -5286,8 +5287,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var { owner: v2_0, name: v2_1 } = arg1;
 				var val3 = v2_0;
 				let enum3;
@@ -5368,8 +5369,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionBindings(handle0);
@@ -5451,8 +5452,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -5507,8 +5508,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -5534,8 +5535,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionBeginWork(handle0);
@@ -5560,8 +5561,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionEndWork(handle0);
@@ -5586,8 +5587,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -5642,8 +5643,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionOpenExport(handle0);
@@ -5699,8 +5700,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -5777,8 +5778,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -5868,8 +5869,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionBefore(handle0, toUint32(_jcoStrictNumericContext, arg1), toUint32(_jcoStrictNumericContext, arg2), toUint32(_jcoStrictNumericContext, arg3), toUint32(_jcoStrictNumericContext, arg4), toUint32(_jcoStrictNumericContext, arg5));
@@ -5921,8 +5922,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionAfter(handle0, toUint32(_jcoStrictNumericContext, arg1), toUint32(_jcoStrictNumericContext, arg2), toUint32(_jcoStrictNumericContext, arg3), toUint32(_jcoStrictNumericContext, arg4), toUint32(_jcoStrictNumericContext, arg5), toUint64(_jcoStrictNumericContext, arg6));
@@ -5931,31 +5932,82 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
 					throw err;
 				}
-				let variant3;
+				let variant9;
 				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
-					case 0:
-						variant3 = {
+					case 0: {
+						let variant7;
+						switch (dataView(_jcoDataViewCacheContext, memory0).getUint8((ret >>> 0) + 4, true)) {
+							case 0:
+								variant7 = void 0;
+								break;
+							case 1: {
+								let variant6;
+								switch (dataView(_jcoDataViewCacheContext, memory0).getUint8((ret >>> 0) + 8, true)) {
+									case 0:
+										var ptr2 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 12, true) >>> 0;
+										var len2 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 16, true) >>> 0;
+										var buffer2 = memory0.buffer;
+										if (ptr2 + len2 * 1 > buffer2.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+										variant6 = {
+											tag: "created",
+											val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer2, ptr2, len2))
+										};
+										break;
+									case 1:
+										var ptr3 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 12, true) >>> 0;
+										var len3 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 16, true) >>> 0;
+										var buffer3 = memory0.buffer;
+										if (ptr3 + len3 * 1 > buffer3.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+										var result3 = _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer3, ptr3, len3));
+										var ptr4 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 20, true) >>> 0;
+										var len4 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 24, true) >>> 0;
+										var buffer4 = memory0.buffer;
+										if (ptr4 + len4 * 1 > buffer4.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+										variant6 = {
+											tag: "joined",
+											val: [result3, _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer4, ptr4, len4))]
+										};
+										break;
+									case 2:
+										var ptr5 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 12, true) >>> 0;
+										var len5 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 16, true) >>> 0;
+										var buffer5 = memory0.buffer;
+										if (ptr5 + len5 * 1 > buffer5.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+										variant6 = {
+											tag: "dropped",
+											val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer5, ptr5, len5))
+										};
+										break;
+									default: throw new TypeError("invalid variant discriminant for SetChange");
+								}
+								variant7 = variant6;
+								break;
+							}
+							default: throw new TypeError("invalid variant discriminant for option");
+						}
+						variant9 = {
 							tag: "ok",
-							val: void 0
+							val: variant7
 						};
 						break;
+					}
 					case 1:
-						var ptr2 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
-						var len2 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
-						var buffer2 = memory0.buffer;
-						if (ptr2 + len2 * 1 > buffer2.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
-						variant3 = {
+						var ptr8 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
+						var len8 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
+						var buffer8 = memory0.buffer;
+						if (ptr8 + len8 * 1 > buffer8.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+						variant9 = {
 							tag: "err",
-							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer2, ptr2, len2))
+							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer8, ptr8, len8))
 						};
 						break;
 					default: throw new TypeError("invalid variant discriminant for expected");
 				}
-				const retCopy = variant3;
+				const retCopy = variant9;
 				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
 				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
 				try {
-					postReturn1(ret);
+					postReturn8(ret);
 				} catch (err) {
 					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
 					throw err;
@@ -5974,8 +6026,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var vec3 = arg5;
 				var len3 = vec3.length;
 				var result3 = realloc0(0, 0, 4, len3 * 8);
@@ -6044,8 +6096,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -6120,7 +6172,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
 				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
 				try {
-					postReturn8(ret);
+					postReturn9(ret);
 				} catch (err) {
 					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
 					throw err;
@@ -6139,8 +6191,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -6225,8 +6277,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var variant3 = arg2;
 				let variant3_0;
 				let variant3_1;
@@ -6298,8 +6350,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var variant3 = arg3;
 				let variant3_0;
 				let variant3_1;
@@ -6371,8 +6423,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionPairBindings(handle0);
@@ -6444,7 +6496,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
 				const retCopy = result7;
 				try {
-					postReturn9(ret);
+					postReturn10(ret);
 				} catch (err) {
 					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
 					throw err;
@@ -6462,8 +6514,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -6531,8 +6583,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -6611,8 +6663,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -6670,8 +6722,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -6726,8 +6778,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -6814,8 +6866,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -6870,8 +6922,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionEndResourceDrop(handle0);
@@ -6923,8 +6975,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -6992,8 +7044,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
 				var ptr2 = encodeRes.ptr;
 				var len2 = encodeRes.len;
@@ -7022,64 +7074,72 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				_jcoSyncCallFailure = callerFailure;
 			}
 		};
-		let abiMethodSessionNextSource;
-		Session.prototype.nextSource = function nextSource() {
+		let abiMethodSessionNextDelivery;
+		Session.prototype.nextDelivery = function nextDelivery() {
 			const callerFailure = _jcoSyncCallFailure;
 			_jcoSyncCallFailure = null;
 			try {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
-					ret = abiMethodSessionNextSource(handle0);
+					ret = abiMethodSessionNextDelivery(handle0);
 				} catch (err) {
 					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
 					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
 					throw err;
 				}
-				let variant5;
+				let variant6;
 				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
 					case 0: {
-						let variant3;
+						let variant4;
 						switch (dataView(_jcoDataViewCacheContext, memory0).getUint8((ret >>> 0) + 4, true)) {
 							case 0:
-								variant3 = void 0;
+								variant4 = void 0;
 								break;
 							case 1:
 								var ptr2 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
 								var len2 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 12, true) >>> 0;
 								var buffer2 = memory0.buffer;
 								if (ptr2 + len2 * 1 > buffer2.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
-								variant3 = _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer2, ptr2, len2));
+								var result2 = _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer2, ptr2, len2));
+								var ptr3 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 16, true) >>> 0;
+								var len3 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 20, true) >>> 0;
+								var buffer3 = memory0.buffer;
+								if (ptr3 + len3 * 1 > buffer3.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+								variant4 = {
+									set: result2,
+									source: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer3, ptr3, len3))
+								};
 								break;
 							default: throw new TypeError("invalid variant discriminant for option");
 						}
-						variant5 = {
+						variant6 = {
 							tag: "ok",
-							val: variant3
+							val: variant4
 						};
 						break;
 					}
 					case 1:
-						var ptr4 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
-						var len4 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
-						var buffer4 = memory0.buffer;
-						if (ptr4 + len4 * 1 > buffer4.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
-						variant5 = {
+						var ptr5 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
+						var len5 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
+						var buffer5 = memory0.buffer;
+						if (ptr5 + len5 * 1 > buffer5.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+						variant6 = {
 							tag: "err",
-							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer4, ptr4, len4))
+							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer5, ptr5, len5))
 						};
 						break;
 					default: throw new TypeError("invalid variant discriminant for expected");
 				}
-				const retCopy = variant5;
+				const retCopy = variant6;
 				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
 				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
 				try {
-					postReturn10(ret);
+					postReturn11(ret);
 				} catch (err) {
 					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
 					throw err;
@@ -7175,7 +7235,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
 					case 0:
 						var handle8 = dataView(_jcoDataViewCacheContext, memory0).getInt32((ret >>> 0) + 4, true);
-						var handle8Entry = rscTableGet(_jcoResourceTableGetContext, handleTable6, handle8);
+						var handle8Entry = rscTableGet(_jcoResourceTableGetContext, handleTable7, handle8);
 						if (!handle8Entry.own) throw new WebAssemblyRuntimeError("cannot lift a borrow handle as own");
 						if (handle8Entry.scope !== 0) throw new WebAssemblyRuntimeError("cannot remove owned resource while borrowed");
 						var rsc7 = new.target === Session ? this : Object.create(Session.prototype);
@@ -7183,12 +7243,12 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 							writable: true,
 							value: handle8
 						});
-						finalizationRegistry6.register(rsc7, handle8, rsc7);
+						finalizationRegistry7.register(rsc7, handle8, rsc7);
 						Object.defineProperty(rsc7, symbolDispose, {
 							writable: true,
 							value: function() {
-								finalizationRegistry6.unregister(rsc7);
-								const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable6, handle8);
+								finalizationRegistry7.unregister(rsc7);
+								const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle8);
 								rsc7[symbolDispose] = emptyFunc;
 								rsc7[symbolRscHandle] = void 0;
 								if (!STORE_TRAP.stopped) exports0["11"](handleEntry.rep);
@@ -7234,8 +7294,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionReplaying(handle0);
@@ -7260,8 +7320,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				try {
 					abiMethodSessionRelaxReplay(handle0);
 				} catch (err) {
@@ -7284,8 +7344,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				try {
 					abiMethodSessionReleaseSchedule(handle0);
 				} catch (err) {
@@ -7308,8 +7368,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionResume(handle0);
@@ -7361,8 +7421,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionRemaining(handle0);
@@ -7387,8 +7447,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionGuestProgress(handle0);
@@ -7432,19 +7492,19 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				_jcoSyncCallFailure = callerFailure;
 			}
 		};
-		let abiMethodSessionSourceOf;
-		Session.prototype.sourceOf = function sourceOf(arg1, arg2) {
+		let abiMethodSessionPairLabel;
+		Session.prototype.pairLabel = function pairLabel(arg1, arg2) {
 			const callerFailure = _jcoSyncCallFailure;
 			_jcoSyncCallFailure = null;
 			try {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
-					ret = abiMethodSessionSourceOf(handle0, toUint32(_jcoStrictNumericContext, arg1), toUint32(_jcoStrictNumericContext, arg2));
+					ret = abiMethodSessionPairLabel(handle0, toUint32(_jcoStrictNumericContext, arg1), toUint32(_jcoStrictNumericContext, arg2));
 				} catch (err) {
 					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
 					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
@@ -7497,8 +7557,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				try {
 					abiMethodSessionOmitTiming(handle0);
 				} catch (err) {
@@ -7521,8 +7581,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionSnapshot(handle0);
@@ -7540,7 +7600,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
 				const retCopy = result2;
 				try {
-					postReturn11(ret);
+					postReturn12(ret);
 				} catch (err) {
 					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
 					throw err;
@@ -7558,8 +7618,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionDivergentEvent(handle0);
@@ -7604,8 +7664,8 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
 				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
 				var handle1 = this[symbolRscHandle];
-				if (!handle1 || !(handleTable6[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
-				var handle0 = handleTable6[handle1 * 2 + 1] - T_OWN;
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
 				let ret;
 				try {
 					ret = abiMethodSessionFinish(handle0);
@@ -7772,7 +7832,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
 				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
 				try {
-					postReturn12(ret);
+					postReturn13(ret);
 				} catch (err) {
 					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
 					throw err;
@@ -7783,16 +7843,16 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				_jcoSyncCallFailure = callerFailure;
 			}
 		}
-		function trampoline0(handle) {
+		const trampoline0 = (rep) => rscTableCreateOwn(HANDLE_INDEX_SPACES, handleTable6, rep);
+		function trampoline1(handle) {
 			const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable6, handle);
-			if (handleEntry.own) exports0["11"](handleEntry.rep);
-		}
-		const trampoline1 = (rep) => rscTableCreateOwn(HANDLE_INDEX_SPACES, handleTable7, rep);
-		function trampoline2(handle) {
-			const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle);
 			if (handleEntry.own) exports0["12"](handleEntry.rep);
 		}
-		const trampoline3 = (rep) => rscTableCreateOwn(HANDLE_INDEX_SPACES, handleTable6, rep);
+		const trampoline2 = (rep) => rscTableCreateOwn(HANDLE_INDEX_SPACES, handleTable7, rep);
+		function trampoline3(handle) {
+			const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable7, handle);
+			if (handleEntry.own) exports0["11"](handleEntry.rep);
+		}
 		function trampoline4(handle) {
 			const handleEntry = rscTableRemove(_jcoResourceRemoveContext, handleTable1, handle);
 			if (handleEntry.own) {
@@ -7883,13 +7943,13 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 			__proto__: null,
 			["[export]local:bindgen/abi"]: {
 				__proto__: null,
-				["[resource-drop]session"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline0), true), { _jcoMaySuspend: false }),
-				["[resource-new]session"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline3), true), { _jcoMaySuspend: false })
+				["[resource-drop]session"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline3), true), { _jcoMaySuspend: false }),
+				["[resource-new]session"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline2), true), { _jcoMaySuspend: false })
 			},
 			["[export]local:bindgen/trace"]: {
 				__proto__: null,
-				["[resource-drop]cursor"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline2), true), { _jcoMaySuspend: false }),
-				["[resource-new]cursor"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline1), true), { _jcoMaySuspend: false })
+				["[resource-drop]cursor"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline1), true), { _jcoMaySuspend: false }),
+				["[resource-new]cursor"]: Object.assign(_guardTrap(_jcoComponentRecordTrapContext, 0, _guardMayLeave(_jcoComponentMayLeaveContext, 0, trampoline0), true), { _jcoMaySuspend: false })
 			},
 			["local:bindgen/pairs"]: {
 				__proto__: null,
@@ -8029,23 +8089,27 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		if (hasJspi) try {
 			guardCannotLeave(_jcoThreadLookupContext, 0, WebAssembly.promising(exports1["cabi_post_local:bindgen/abi#[method]session.bindings"]), false);
 		} catch (err) {}
-		postReturn8 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.call"], false);
+		postReturn8 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.after"], false);
+		if (hasJspi) try {
+			guardCannotLeave(_jcoThreadLookupContext, 0, WebAssembly.promising(exports1["cabi_post_local:bindgen/abi#[method]session.after"]), false);
+		} catch (err) {}
+		postReturn9 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.call"], false);
 		if (hasJspi) try {
 			guardCannotLeave(_jcoThreadLookupContext, 0, WebAssembly.promising(exports1["cabi_post_local:bindgen/abi#[method]session.call"]), false);
 		} catch (err) {}
-		postReturn9 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.pair-bindings"], false);
+		postReturn10 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.pair-bindings"], false);
 		if (hasJspi) try {
 			guardCannotLeave(_jcoThreadLookupContext, 0, WebAssembly.promising(exports1["cabi_post_local:bindgen/abi#[method]session.pair-bindings"]), false);
 		} catch (err) {}
-		postReturn10 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.next-source"], false);
+		postReturn11 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.next-delivery"], false);
 		if (hasJspi) try {
-			guardCannotLeave(_jcoThreadLookupContext, 0, WebAssembly.promising(exports1["cabi_post_local:bindgen/abi#[method]session.next-source"]), false);
+			guardCannotLeave(_jcoThreadLookupContext, 0, WebAssembly.promising(exports1["cabi_post_local:bindgen/abi#[method]session.next-delivery"]), false);
 		} catch (err) {}
-		postReturn11 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.snapshot"], false);
+		postReturn12 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#[method]session.snapshot"], false);
 		if (hasJspi) try {
 			guardCannotLeave(_jcoThreadLookupContext, 0, WebAssembly.promising(exports1["cabi_post_local:bindgen/abi#[method]session.snapshot"]), false);
 		} catch (err) {}
-		postReturn12 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#prepare"], false);
+		postReturn13 = guardCannotLeave(_jcoThreadLookupContext, 0, exports1["cabi_post_local:bindgen/abi#prepare"], false);
 		if (hasJspi) try {
 			guardCannotLeave(_jcoThreadLookupContext, 0, WebAssembly.promising(exports1["cabi_post_local:bindgen/abi#prepare"]), false);
 		} catch (err) {}
@@ -8095,7 +8159,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		abiMethodSessionEndResourceDrop = exports1["local:bindgen/abi#[method]session.end-resource-drop"];
 		abiMethodSessionHostEndDrop = exports1["local:bindgen/abi#[method]session.host-end-drop"];
 		abiMethodSessionNextOnObject = exports1["local:bindgen/abi#[method]session.next-on-object"];
-		abiMethodSessionNextSource = exports1["local:bindgen/abi#[method]session.next-source"];
+		abiMethodSessionNextDelivery = exports1["local:bindgen/abi#[method]session.next-delivery"];
 		abiStaticSessionReplayPrefix = exports1["local:bindgen/abi#[static]session.replay-prefix"];
 		abiMethodSessionReplaying = exports1["local:bindgen/abi#[method]session.replaying"];
 		abiMethodSessionRelaxReplay = exports1["local:bindgen/abi#[method]session.relax-replay"];
@@ -8103,7 +8167,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		abiMethodSessionResume = exports1["local:bindgen/abi#[method]session.resume"];
 		abiMethodSessionRemaining = exports1["local:bindgen/abi#[method]session.remaining"];
 		abiMethodSessionGuestProgress = exports1["local:bindgen/abi#[method]session.guest-progress"];
-		abiMethodSessionSourceOf = exports1["local:bindgen/abi#[method]session.source-of"];
+		abiMethodSessionPairLabel = exports1["local:bindgen/abi#[method]session.pair-label"];
 		abiMethodSessionOmitTiming = exports1["local:bindgen/abi#[method]session.omit-timing"];
 		abiMethodSessionSnapshot = exports1["local:bindgen/abi#[method]session.snapshot"];
 		abiMethodSessionDivergentEvent = exports1["local:bindgen/abi#[method]session.divergent-event"];

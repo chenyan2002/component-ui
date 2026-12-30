@@ -9,16 +9,18 @@ export function duration(ns: bigint): string {
 
 const eventLabels: Record<string, string> = {
   ExportRet: 'Return', Ret: 'Result', GuestDrop: 'Drop', HostDrop: 'Drop',
+  GuestReadableDrop: 'Drop reader', GuestWritableDrop: 'Drop writer',
+  WaitableSetNew: 'New set', WaitableSetDrop: 'Drop set', WaitableJoin: 'Join',
   HostReadableDrop: 'Drop reader', HostWritableDrop: 'Drop writer',
   HostRead: 'Read', HostWrite: 'Write', HostDone: 'Done',
-  WaitableSetWait: 'Wait', WaitableSetPoll: 'Poll', ThreadYield: 'Yield',
+  WaitableSetWaitStart: 'Wait', WaitableSetWaitRet: 'Delivery', WaitableSetPoll: 'Poll', ThreadYield: 'Yield',
   CancelRead: 'Cancel', CancelWrite: 'Cancel', SubtaskCancel: 'Cancel',
 };
 
 export interface Span {
   start: Point;
   end?: Point;
-  kind: 'call' | 'export' | 'host' | 'read' | 'write';
+  kind: 'call' | 'export' | 'host' | 'read' | 'write' | 'wait';
   track: number;
   hostTime?: bigint;
   delivery?: bigint;
@@ -26,6 +28,12 @@ export interface Span {
 
 export interface Point extends Observation {
   tag: string;
+  guestIndex?: number;
+  set?: string;
+  member?: string;
+  source?: string;
+  // Only a named end confirmed by the object chain identifies a pair.
+  pair?: string;
   // Additional lanes for this column, including pairs passed in WAVE values.
   shared: string[];
   // The task, subtask or resource of a corresponding WIT log entry.
@@ -45,6 +53,23 @@ export interface Lane {
   marks: Point[];
   spans: Span[];
   tracks: number;
+  // First confirmed appearance and explicit drops, independent of copy spans.
+  ends?: { start: Point; reader?: Point; writer?: Point };
+}
+
+// Reconstruct only the selected set, up to this observation. A delivery
+// consumes an event, not the membership. Keep the join for raw handle reuse.
+export function membersAt(points: readonly Point[], point: Point) {
+  if (!point.set) return;
+  const members = new Map<string, Point>();
+  for (const p of points) {
+    if (p.number > point.number) break;
+    if (p.set === point.set && (p.tag === 'WaitableSetNew' || p.tag === 'WaitableSetDrop')) members.clear();
+    if (!p.member) continue;
+    if (p.tag === 'WaitableJoin' && p.set === point.set) members.set(p.member, p);
+    else members.delete(p.member); // Detach, move to another set, or drop.
+  }
+  return members;
 }
 
 // Pairing explains durations. Only the upstream inspector defines DAG edges.
@@ -100,9 +125,10 @@ export function timeline(observations: Observation[]) {
     const tag = Object.keys(raw).find(key => /^[A-Z]/.test(key))!;
     for (const label of observation.with) pairs.add(label);
     if (observation.side.tag === 'host' && tag !== 'ExportRet') pairs.add(observation.side.val);
-    return { observation, tag, body: raw[tag] };
+    return { observation, tag, body: raw[tag], set: raw.set };
   });
-  for (const { observation, tag, body } of events) {
+  let guestIndex = 0;
+  for (const { observation, tag, body, set } of events) {
     // Passing an end is visible on its lane without adding a DAG dependency
     // or changing the candidate ends used to match blocked operations.
     const shared = new Set(observation.with);
@@ -119,12 +145,30 @@ export function timeline(observations: Observation[]) {
     shared.delete(name);
     const elapsed = first !== undefined && observation.at !== undefined && observation.at >= first
       ? observation.at - first : undefined;
-    const caption = tag === 'CallbackCode' ? body : eventLabels[tag] ?? tag;
-    const point: Point = { ...observation, tag, shared: [...shared], caption, elapsed, spans: [], successors: [] };
+    const caption = tag === 'CallbackCode' ? body
+      : tag === 'WaitableJoin' && !set ? 'Detach' : eventLabels[tag] ?? tag;
+    const end = tag === 'GuestReadableDrop' || tag === 'GuestWritableDrop' ? body : body?.end;
+    const pair = end?.startsWith('#') && observation.with.length === 1 && observation.with[0] === end ? end : undefined;
+    const point: Point = { ...observation, tag, set, pair, shared: [...shared], caption, elapsed, spans: [], successors: [] };
+    if (tag === 'WaitableJoin' || tag === 'GuestReadableDrop' || tag === 'GuestWritableDrop') point.member = body;
     for (const n of point.predecessors) points[n - 1]?.successors.push(point.number);
+    if (point.side.tag === 'guest') point.guestIndex = guestIndex++;
     points.push(point);
     lane(name).marks.push(point);
-    for (const label of shared) lane(label).marks.push(point);
+    for (const label of shared) {
+      const row = lane(label);
+      row.marks.push(point);
+      // "with" can list candidates for a raw handle. Even one candidate
+      // does not identify the end. A WAVE transfer does identify the pair.
+      if (label === pair || !point.with.includes(label)) row.ends ??= { start: point };
+    }
+    const label = point.side.tag === 'host' && tag !== 'ExportRet' ? name : pair;
+    if (label) {
+      const ends = lane(label).ends ??= { start: point };
+      if (tag === 'GuestReadableDrop' || tag === 'HostReadableDrop') ends.reader = point;
+      if (tag === 'GuestWritableDrop' || tag === 'HostWritableDrop') ends.writer = point;
+    }
+    const waitId = name + '/' + set;
     switch (tag) {
       case 'Export': point.callId = name; start(point, 'export', name); break;
       case 'ExportRet': finish(point, 'export', name); break;
@@ -142,17 +186,23 @@ export function timeline(observations: Observation[]) {
         const kind = tag.endsWith('Read') ? 'read' : 'write';
         if (body.result !== 'Blocked') finish(point, kind, body.end);
         else if (tag === 'Read' || tag === 'Write') {
-          // Raw guest handles can have several candidate ends. Keep the
-          // interval on the task in that case, without picking a candidate.
-          start(point, kind, body.end, point.with.length === 1 ? point.with[0] : name);
+          // Raw handles stay on the task even with a single candidate.
+          start(point, kind, body.end, pair ?? name);
         }
         break;
       }
-      case 'Callback': case 'WaitableSetWait': case 'WaitableSetPoll': {
+      case 'WaitableSetWaitStart': start(point, 'wait', waitId); break;
+      case 'CallbackCode':
+        if (body === 'Wait' && set) start(point, 'wait', 'callback/' + waitId);
+        break;
+      case 'Callback': case 'WaitableSetWaitRet': case 'WaitableSetPoll': {
+        point.source = body?.source;
         const event = body?.event;
         if (event?.Subtask || event === 'SubtaskCancelled') finish(point, 'call', body.source);
         if (event?.StreamRead || event?.FutureRead) finish(point, 'read', body.source);
         if (event?.StreamWrite || event?.FutureWrite) finish(point, 'write', body.source);
+        if (tag === 'WaitableSetWaitRet') finish(point, 'wait', waitId);
+        if (tag === 'Callback' && set && event) finish(point, 'wait', 'callback/' + waitId);
         break;
       }
     }
@@ -177,6 +227,6 @@ export function spanTime(span: Span) {
   const end = span.end?.at;
   const start = span.start.at;
   if (end === undefined || start === undefined || end < start) return;
-  const name = { export: 'Export', call: 'Call', host: 'Host copy', read: 'Read wait', write: 'Write wait' };
+  const name = { export: 'Export', call: 'Call', host: 'Host copy', read: 'Read wait', write: 'Write wait', wait: 'Wait' };
   return name[span.kind] + ' ' + duration(end - start);
 }

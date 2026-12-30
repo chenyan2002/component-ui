@@ -304,10 +304,7 @@ export class TracePane extends LitElement {
           ?hidden=${!inConsole} ?disabled=${!expanded}>
           <console-panel slot="start" .wasiShim=${this.wasiShim} .trace=${this.trace} .external=${edited || this.file !== undefined}
             @import-prompt=${() => { if (!this.file && !edited) this.view = 'Console'; }}
-            @show-observation=${(e: CustomEvent<Point>) => {
-              this.activity.select(e.detail);
-              this.view = 'JSONL';
-            }}
+            @select-observation=${(e: CustomEvent<Point>) => this.activity.select(e.detail)}
             @ask-again=${(e: CustomEvent<number>) => this.run(true, e.detail - 1)}></console-panel>
           <trace-activity slot="end" ?hidden=${!expanded} .store=${this.store} .file=${this.reordered ?? this.edited ?? this.file?.text}
             .followOnOpen=${replayInput !== undefined}

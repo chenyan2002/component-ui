@@ -233,7 +233,7 @@ export class ImportObserver {
   // Logs the guest's drop of a host object, checked against the replay, if any.
   private logDrop(instance: Instance) {
     const record = describeDrop(instance, 'import');
-    if (this.abi.active && !this.direct) this.abi.session.guestDrop(record.self!);
+    if (this.abi.active && !this.direct) this.abi.work(() => this.abi.session.guestDrop(record.self!));
     const line = this.log?.(record);
     line?.answered(false);
     line?.result('');

@@ -220,6 +220,8 @@ async function settle(
       entry.error(err);
       return check.trapped();
     }
+    const ready = task?.ready();
+    if (ready) await ready;
     const owned = ownedHandles(thrownType(func)!, payload.value);
     return check.returned({ tag: 'err', val: payload.value }, owned, relate(owned), () => {
       const text = format(() => formatThrown(task?.labels ?? registry, func, payload.value));
@@ -227,6 +229,8 @@ async function settle(
       entry.error(text);
     });
   }
+  const ready = task?.ready();
+  if (ready) await ready;
   const owned = returnedHandles(target, func, result);
   return check.returned(wholeValue(target, func, result), owned, relate(owned), () => {
     const text = format(() => target.type === 'constructor'

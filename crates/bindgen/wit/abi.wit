@@ -26,6 +26,15 @@ interface abi {
     }
     prepare: func(component: list<u8>) -> result<prepared, string>;
 
+    /// Labels assigned by the recorder for live jco objects. jco removes
+    /// members directly on detach, reassignment or implicit drop.
+    variant set-change {
+        created(string),
+        joined(tuple<string, string>),
+        dropped(string),
+    }
+
+    record delivery { set: string, source: string }
     record times { called-at: u64, returned-at: u64 }
     /// One execution. All hook methods are synchronous. Pass task and
     /// subtask IDs back unchanged. Stream and future labels include the WAVE '#'.
@@ -53,7 +62,7 @@ interface abi {
         start-export: func(task: string, method: string, args: list<string>) -> result<_, string>;
         export-ret: func(task: string, value: option<string>, handed: list<string>) -> result<_, string>;
         before: func(site: u32, thread: u32, a: u32, b: u32, c: u32) -> result<_, string>;
-        after: func(site: u32, thread: u32, a: u32, b: u32, c: u32, value: u64) -> result<_, string>;
+        after: func(site: u32, thread: u32, a: u32, b: u32, c: u32, value: u64) -> result<option<set-change>, string>;
         event: func(site: u32, thread: u32, set: u32, code: u32, payload: list<tuple<u32, u32>>) -> result<_, string>;
         call: func(method: string, args: list<string>) -> result<tuple<string, option<string>>, string>;
         ret: func(subtask: string, value: option<string>, timing: option<times>) -> result<_, string>;
@@ -75,7 +84,7 @@ interface abi {
         /// Next observation number on this object's chain in relaxed replay.
         /// Absent once the chain has ended or diverged.
         next-on-object: func(label: string) -> option<u32>;
-        next-source: func() -> result<option<string>, string>;
+        next-delivery: func() -> result<option<delivery>, string>;
         /// Check exactly this prefix, then keep recording on the same instance.
         replay-prefix: static func(sites: list<hook-site>, use-pairs: bool, text: string) -> result<session, string>;
         replaying: func() -> bool;
@@ -89,7 +98,7 @@ interface abi {
         remaining: func() -> u32;
         /// Accepted observations on the single guest chain, excluding independent host completions.
         guest-progress: func() -> result<u32, string>;
-        source-of: func(instance: u32, handle: u32) -> result<string, string>;
+        pair-label: func(instance: u32, handle: u32) -> result<string, string>;
         /// Discard timing for live observations, preserving any replayed prefix.
         omit-timing: func();
         snapshot: func() -> string;

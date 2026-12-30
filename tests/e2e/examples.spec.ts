@@ -2,9 +2,10 @@ import { observations } from '../recording';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
+import type { ConsolePanel } from '../../src/console';
 import {
   answerImport, applyImports, arg, call, callEntries, callEntry, choices, choose, download, expectCall, funcCard, importPrompt, loadExample,
-  openHostResources, openImports, picker, resource, row, setDefaults, streamEntries, uploadFixture,
+  openHostResources, openImports, picker, resource, row, setDefaults, streamEntries, strictReplay, uploadFixture,
 } from './helpers';
 
 const PUBLIC_DIR = path.join(import.meta.dirname, '..', '..', 'public');
@@ -69,8 +70,8 @@ test('calculator: imports are answered in the console, or implemented in JavaScr
   await add();
   // The JavaScript answers the import, which the console shows as its answer, as Save records it.
   const js = callEntries(page).last().locator('.log-import');
-  await expect(js.locator('.log-call > code')).toHaveText('docs:adder/add@0.1.0.add(2, 3)');
-  await expect(js.locator('.log-import-output')).toHaveText('= 5');
+  await expect(js.locator('.log-call > code')).toHaveText('#task-1: #subtask-1 = docs:adder/add@0.1.0.add(2, 3)');
+  await expect(js.locator('.log-import-output code')).toHaveText('#task-1: #subtask-1 -> 5');
   await expect(js.locator('.log-default')).toHaveText('// javascript');
   await expectCall(page, 'docs:calculator/calculate@0.1.0.eval-expression(add, 2, 3)', 'ok', '5');
   // Nothing involves resources, so the resource table stays collapsed.
@@ -253,7 +254,7 @@ test('calculator: Random fills empty fields and keeps typed ones', async ({ page
   }
   await expect(callEntries(page)).toHaveCount(2);
   await expect(callEntries(page).locator(':scope > .log-call code'))
-    .toHaveText([/^docs:calculator\/calculate@0\.1\.0\.eval-expression\(add, 5, \d+\)$/, /^docs:calculator\/calculate@0\.1\.0\.eval-expression\(add, 5, \d+\)$/]);
+    .toHaveText([/^#task-\d+: docs:calculator\/calculate@0\.1\.0\.eval-expression\(add, 5, \d+\)$/, /^#task-\d+: docs:calculator\/calculate@0\.1\.0\.eval-expression\(add, 5, \d+\)$/]);
   // The generated values are shown in the form, marked as generated.
   await expect(arg(card, 2).locator('wa-number-input')).toHaveClass(/\bauto\b/);
   await expect(arg(card, 2).locator('input')).not.toHaveValue('');
@@ -320,7 +321,7 @@ test.describe('variants', () => {
     await call(funcCard(page, 'test-imports'));
     const entry = callEntry(page, 'test-imports()');
     await expect(entry.locator('.log-meta')).toHaveText('waiting for an import');
-    await expect(entry.locator('.log-import').last().locator('.log-call code').first()).toHaveText(/^test:variants\/test\.[\w-]+\(/);
+    await expect(entry.locator('.log-import').last().locator('.log-call code').first()).toHaveText(/^#task-\d+: #subtask-\d+ = test:variants\/test\.[\w-]+\(/);
     await importPrompt(page).locator('wa-button', { hasText: 'Trap' }).click();
     await expectCall(page, 'test-imports()', 'error', /^Trapped at test:variants\/test\.[\w-]+\(/);
   });
@@ -462,25 +463,34 @@ test('two async imports can be pending before the guest resumes', async ({ page 
   await expect(page.locator('.log-import-output')).toHaveCount(2);
   const [, text] = await download(page, 'trace-export');
   const events = observations(text);
-  expect(events[3].WaitableSetPoll).toBeNull();
-  expect(events[4].WaitableSetWait.source).toBe('#subtask-2');
-  expect(events[5].WaitableSetWait.source).toBe('#subtask-1');
+  expect(events[6].WaitableSetPoll).toBeNull();
+  expect(events[7]).toMatchObject({ WaitableSetWaitStart: null, set: '#set-1' });
+  expect(events[8].WaitableSetWaitRet.source).toBe('#subtask-2');
+  expect(events[10]).toMatchObject({ WaitableSetWaitStart: null, set: '#set-1' });
+  expect(events[11].WaitableSetWaitRet.source).toBe('#subtask-1');
   await expect(page.locator('.console-log .log-observation code')).toContainText([
     'waitable-set.poll -> none', 'waitable-set.wait -> #subtask-2', 'waitable-set.wait -> #subtask-1',
   ]);
-  expect(events[7].ExportRet.ret).toBe('10201010');
+  expect(events.at(-1).ExportRet.ret).toBe('10201010');
   expect(text.match(/"called_at":/g)).toHaveLength(2);
   const pane = page.locator('trace-pane');
   await pane.getByRole('button', { name: 'Timing' }).click();
   const calls = pane.locator('.lane-span.call');
   await expect(calls).toHaveCount(2);
+  await expect(pane.locator('.lane-span.wait:not(.open)')).toHaveCount(2);
   await expectTimelineHeight(pane.locator('.activity-scroll'));
   const offsets = await calls.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
   expect(offsets[0]).not.toBe(offsets[1]);
-  await pane.locator('.lane-mark[data-line="2"]').click();
-  await expect(pane.locator('.activity-detail')).toContainText('Go to L6');
-  await pane.getByRole('button', { name: 'Go to L6' }).click();
+  await pane.locator('.lane-mark[data-line="3"]').click();
+  await expect(pane.locator('.activity-detail button')).toHaveCount(0);
+  await pane.locator('.lane-mark[data-line="12"]').click();
+  await expect(pane.locator('.activity-detail')).toContainText('Ready · #subtask-1');
   await expect(pane.locator('.activity-detail')).toContainText('Return to observation');
+  await expect(pane.locator('.set-summary')).toContainText('1 member · delivered #subtask-1');
+  await expect(pane.locator('.lane-mark[data-line="3"]')).toHaveClass(/delivered/);
+  await pane.locator('.lane-mark[data-line="7"]').click();
+  await expect(pane.locator('.set-summary')).toContainText('2 members · miss');
+  await expect(pane.locator('.lane-mark.delivered')).toHaveCount(0);
 });
 
 test('host writes a stream and future while an export waits', async ({ page }) => {
@@ -529,6 +539,8 @@ test('host writes a stream and future while an export waits', async ({ page }) =
   await expect(consoleLog).toContainText('host #stream-1: done 1');
   await expect(consoleLog).toContainText('host #future-1: drop');
   await consoleLog.locator('[data-event="HostWrite"]').first().click();
+  await expect(page.locator('trace-activity')).toBeHidden();
+  await page.getByRole('tab', { name: 'JSONL' }).click();
   const recording = await page.locator('.json-editor').inputValue();
   const selected = Number(await page.locator('.json-numbers .chosen').textContent());
   expect(recording.split('\n')[selected - 1]).toContain('"HostWrite"');
@@ -537,6 +549,7 @@ test('host writes a stream and future while an export waits', async ({ page }) =
 
 test('cancel blocked host operations in Resources and replay the cancellations', async ({ page }) => {
   await uploadFixture(page, 'async/copies.wat');
+  await strictReplay(page);
   for (const kind of ['stream', 'future']) {
     const label = '#' + kind + '-1';
     await call(funcCard(page, 'pass-' + kind));
@@ -562,6 +575,10 @@ test('cancel blocked host operations in Resources and replay the cancellations',
       await expect(pair).toContainText('Host read (writer closed)');
       await read.locator('wa-button', { hasText: 'Drop' }).click();
     } else {
+      // Retry the cancelled future write, then close its peer while blocked.
+      await write.locator('input').fill('8');
+      await write.locator('wa-button', { hasText: 'Write' }).click();
+      await expect(write.locator('wa-button', { hasText: 'Cancel' })).toBeVisible();
       await read.locator('wa-button', { hasText: 'Drop' }).click();
       await write.locator('wa-button', { hasText: 'Drop' }).click();
     }
@@ -569,6 +586,11 @@ test('cancel blocked host operations in Resources and replay the cancellations',
   }
   const [, input] = await download(page, 'trace-export');
   expect(observations(input, false).filter(row => row.HostDone?.result === 'Cancelled')).toHaveLength(4);
+  const retry = observations(input, false).filter(row => row.side.Host === '#future-1');
+  expect(retry.slice(-4).map(({ side, ...event }) => event)).toEqual([
+    { HostWrite: { items: '[8]' } }, { HostReadableDrop: null },
+    { HostDone: { count: 0, items: null, result: 'Dropped' } }, { HostWritableDrop: null },
+  ]);
   const drops = observations(input, false).flatMap(row => Object.keys(row).filter(k => k.endsWith('Drop')));
   expect(drops).toEqual(['HostWritableDrop', 'HostReadableDrop', 'HostReadableDrop', 'HostWritableDrop']);
   await page.locator('#tab-JSONL').click();
@@ -625,7 +647,8 @@ test('mock HTTP response readers can be driven during an import prompt', async (
   await drain.click();
   const returned = page.locator('.activity-row').filter({ has: page.getByText('#future-2', { exact: true }) });
   const marks = returned.locator('.lane-mark');
-  await expect(marks).toHaveText(['↔']);
+  await expect(marks).toHaveText(['↔', '◇']);
+  await expect(marks.nth(1)).toHaveAttribute('title', /drop reader #future-2/);
   await expect(marks.first()).toHaveAttribute('title', /\(#response-1, #future-2\)/);
   await body.locator('.pair-history button').click();
   await expect(body.locator('.pair-history code')).toContainText('routes: GET /');
@@ -641,11 +664,11 @@ test('mock HTTP response readers can be driven during an import prompt', async (
   await expect(page.locator('.pair-row.dead')).toHaveCount(3);
   const consoleLog = page.locator('.console-log');
   await expect(consoleLog).toContainText('host #future-2: drop');
-  await expect(marks).toHaveText(['↔', '◆']);
+  await expect(marks).toHaveText(['↔', '◇', '◆']);
   await expect(pinned).toBeInViewport();
   await marks.first().click();
-  await expect(page.locator('.activity-detail')).toContainText('(#response-1, #future-2)');
   await expect(pinned).toContainText('(#response-1, #future-2)');
+  await expect(page.locator('.activity-tools')).not.toContainText('(#response-1, #future-2)');
   await expect(pinned).toBeInViewport();
   await expect(consoleLog).toContainText('stream.write #stream-1');
   await expect(consoleLog).toContainText('future.write #future-1');
@@ -654,16 +677,10 @@ test('mock HTTP response readers can be driven during an import prompt', async (
   const [, jsonl] = await download(page, 'trace-export');
   const events = observations(jsonl, false);
   expect(jsonl).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
-  await expect(consoleLog.locator('.log-entry > .log-call .log-prompt')).toHaveText('›');
-  await expect(consoleLog.locator('.log-import .log-prompt[data-event="Call"]')).toHaveText(Array(5).fill('↳'));
+  await expect(consoleLog.locator('.log-line')).toHaveText(events.map((_, i) => String(i + 1)));
   await expect(consoleLog.locator('[data-event]')).toHaveCount(events.length);
-  expect(await consoleLog.locator('[data-event]').evaluateAll(lines => lines.map(line => ({
-    tag: line.getAttribute('data-event'),
-    side: line.closest('.log-call, .log-output, .log-observation')?.querySelector('.log-side')?.textContent,
-  })))).toEqual(events.map(event => ({
-    tag: Object.keys(event).find(key => /^[A-Z]/.test(key)),
-    side: event.side.Guest ? `guest ${event.side.Guest}:` : `host ${event.side.Host}:`,
-  })));
+  const displayed = await page.locator('console-panel').evaluate((panel: ConsolePanel) => panel.points.map(point => point.display));
+  await expect(consoleLog.locator('[data-event] > code')).toHaveText(displayed);
 });
 
 test('concurrent import results accept mock pairs and typed resource payloads', async ({ page }) => {
@@ -677,6 +694,7 @@ test('concurrent import results accept mock pairs and typed resource payloads', 
   await sets.locator('.set-toggle').click();
   const members = sets.locator('.set-members button');
   await expect(members).toHaveText(['#subtask-2', '#subtask-1']);
+  await expect(page.locator('.lane-span.wait.open')).toContainText('Waiting on #set-1');
   await expect(page.locator('.lane-mark.set-member')).toHaveCount(2);
   await members.first().click();
   await expect(page.locator('.log-import[data-subtask="#subtask-2"]')).toBeFocused();

@@ -97,12 +97,13 @@ test('borrowed arguments stay live, and Drop runs the destructor', async ({ page
   // The component counts destructor calls.
   const numDropped = funcCard(resource(page, 'z'), 'num-dropped');
   await call(numDropped);
-  const before = Number(await page.locator('.log-entry').last().locator('.log-output pre').textContent());
+  const count = callEntries(page).last().locator('[data-event="ExportRet"] code');
+  const before = Number((await count.innerText()).split(': ')[1]);
   await row(page, 'z-1').locator('wa-button', { hasText: 'Drop' }).click();
-  await expectCall(page, 'drop #z-1', 'ok', 'dropped');
+  await expect(callEntries(page).last().locator('[data-event="HostDrop"] code')).toHaveText(/^#task-\d+: drop #z-1$/);
   await expect(row(page, 'z-1').locator('wa-tag')).toHaveText('dropped');
   await call(numDropped);
-  await expect(page.locator('.log-entry').last().locator('.log-output pre')).toHaveText(`${before + 1}`);
+  await expect(count).toHaveText(new RegExp(`^host #task-\\d+: ${before + 1}$`));
 
   await row(page, 'z-1').locator('wa-button', { hasText: 'Dismiss' }).click();
   await expect(row(page, 'z-1')).toHaveCount(0);
@@ -111,7 +112,7 @@ test('borrowed arguments stay live, and Drop runs the destructor', async ({ page
 test('labels are numbered per resource name, and Clear ended removes ended rows', async ({ page }) => {
   await construct(page, 'x', '5');
   await row(page, 'x-1').locator('wa-button', { hasText: 'Drop' }).click();
-  await expectCall(page, 'drop #x-1', 'ok', 'dropped');
+  await expect(callEntries(page).last().locator('[data-event="HostDrop"] code')).toHaveText(/^#task-\d+: drop #x-1$/);
   // The first z gets its own number even after the guest dropped an x.
   await construct(page, 'z', '2');
   await expectCall(page, 'new exports/z(2)', 'ok', '#z-1');

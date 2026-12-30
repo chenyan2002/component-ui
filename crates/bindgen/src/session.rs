@@ -1,12 +1,10 @@
 //! Record actual ABI observations. Replay drives the same hooks and checks
 //! the resulting typed events against the source cursor before accepting them.
-use crate::abi::{self, GuestSession, HookSite, Times};
+use crate::abi::{self, GuestSession, HookSite, SetChange, Times};
 use crate::rules::Binding;
 use crate::{document, pairs::Pairs};
-use abi_proxy::{Context, Error, LocalGamma, Op, Record, Runtime, Site, Writer};
-use gamma::{
-    Elaborated, EndKind, EndPair, Gamma, Kind, Location, Place, ResourceType, Sender, Slot,
-};
+use abi_proxy::{Error, LocalGamma, Op, Record, Runtime, Site, Writer};
+use gamma::{Elaborated, EndKind, EndPair, Gamma, Kind, Location, Place, ResourceType, Sender};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::mem::{Discriminant, discriminant};
@@ -113,6 +111,7 @@ struct Observations {
     expected: Option<Cursor>,
     relaxed: bool,
     guest_progress: u32,
+    set_change: Option<SetChange>,
     schedule: VecDeque<(usize, Option<Side>)>,
     objects: HashMap<String, VecDeque<(u32, Discriminant<Event>)>>,
     prefix: bool,
@@ -171,7 +170,8 @@ impl Writer for Observations {
                 // The cursor and relaxed object queues follow the input DAG.
                 // The snapshot keeps the live pair and its precise membership.
                 if let Some(pairs) = &mut self.pairs
-                    && pairs.matches_proxy_copy(&input.event, &line.event)
+                    && input.set == line.set
+                    && pairs.matches_proxy_event(&input.event, &line.event)
                 {
                     check = Some(input.clone());
                 }
@@ -238,6 +238,16 @@ impl Writer for Observations {
         }
         self.jsonl.push_str(&trace::json(&line));
         self.jsonl.push('\n');
+        // Pass the accepted labels to the same after hook that observed the
+        // guest handles. A joined subtask can outlive its binding in Γ.
+        if let Some(set) = line.set {
+            self.set_change = match line.event {
+                Event::WaitableSetNew => Some(SetChange::Created(set)),
+                Event::WaitableJoin(name) => Some(SetChange::Joined((set, name))),
+                Event::WaitableSetDrop => Some(SetChange::Dropped(set)),
+                _ => None,
+            };
+        }
         // A synchronous guest can run past the last input before JS gets
         // control again. Release the cursor in the accepting hook itself.
         if self.prefix && self.schedule.is_empty() {
@@ -325,6 +335,7 @@ impl Session {
         let writer = Observations {
             clock,
             guest_progress: 0,
+            set_change: None,
             schedule,
             objects: chains,
             prefix,
@@ -561,8 +572,11 @@ impl GuestSession for Session {
         b: u32,
         c: u32,
         value: u64,
-    ) -> Result<(), String> {
-        self.hook(|rt| rt.after(site, thread, a, b, c, value))
+    ) -> Result<Option<SetChange>, String> {
+        self.hook(|rt| {
+            rt.after(site, thread, a, b, c, value)?;
+            Ok(rt.mode_mut().trace_mut().set_change.take())
+        })
     }
 
     fn event(
@@ -754,38 +768,37 @@ impl GuestSession for Session {
         })
     }
 
-    fn source_of(&self, instance: u32, handle: u32) -> Result<String, String> {
-        // A waitable may outlive its subtask label. Inspecting it must neither
-        // charge the recorder's clock nor latch a failure through hook().
-        let rt = &mut self.0.borrow_mut().rt;
-        let slot = Location::GuestHandle(Slot::new(instance, handle));
-        if let Some(label) = rt.ctx().label_of(Kind::Subtask, slot) {
-            return Ok(format!("#{label}"));
-        }
-        let Some(pairs) = &rt.mode_mut().trace_mut().pairs else {
-            return Ok(format!("@{instance}:{handle}"));
-        };
-        pairs
-            .label(instance, handle)
+    fn pair_label(&self, instance: u32, handle: u32) -> Result<String, String> {
+        let mut state = self.0.borrow_mut();
+        state
+            .rt
+            .mode_mut()
+            .trace_mut()
+            .pairs
+            .as_ref()
+            .and_then(|pairs| pairs.label(instance, handle))
             .map(str::to_owned)
             .ok_or_else(|| format!("no live pair for @{instance}:{handle}"))
     }
 
-    fn next_source(&self) -> Result<Option<String>, String> {
+    fn next_delivery(&self) -> Result<Option<abi::Delivery>, String> {
         self.hook(|rt| {
             let writer = rt.mode_mut().trace_mut();
             Ok(writer
                 .expected
                 .as_ref()
                 .and_then(Cursor::next)
-                .and_then(|line| line.event.ready())
-                .map(|ready| {
-                    writer
+                .and_then(|line| {
+                    let ready = line.event.ready()?;
+                    let source = writer
                         .pairs
                         .as_ref()
                         .and_then(|pairs| pairs.pending_label(&ready.source))
-                        .unwrap_or(&ready.source)
-                        .to_owned()
+                        .unwrap_or(&ready.source);
+                    Some(abi::Delivery {
+                        set: line.set.clone()?,
+                        source: source.to_owned(),
+                    })
                 }))
         })
     }

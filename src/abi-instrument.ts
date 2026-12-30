@@ -31,7 +31,7 @@ export class AbiStore extends EventTarget {
   readonly pairs: StreamPairs;
   readonly sets: WaitableSets;
   readonly mocks = new MockEnds(this);
-  private readonly copies = new HostCopies(this);
+  readonly copies = new HostCopies(this);
   private notify() { this.dispatchEvent(new Event('trace')); }
   readonly hooks;
   readonly modules;
@@ -46,18 +46,32 @@ export class AbiStore extends EventTarget {
   ) {
     super();
     this.pairs = new StreamPairs(session);
-    this.sets = new WaitableSets(session, guide);
-    this.modules = provider(session, ids, this.sets, this.copies);
+    this.sets = new WaitableSets(session, guide, ids?.tables);
+    this.modules = provider(session, ids, this.sets, this.copies, () => this.notify());
     this.hooks = {
-      before: (...args: Parameters<Session['before']>) => { session.before(...args); this.notify(); },
+      before: (...args: Parameters<Session['before']>) => {
+        session.before(...args);
+        // Resolve drops while the handle is live. HostCopies wakes replay
+        // once jco has actually closed the end and notified its peer.
+        if (!ids || !sites[args[0]].op.includes('.drop-')) this.notify();
+      },
       after: (...args: Parameters<Session['after']>) => {
-        session.after(...args);
-        const [index, , handle] = args;
+        const [index, , handle, , , result] = args;
         const site = sites[index];
+        // Future writes finish in jco's transfer callback. A blocked
+        // stream write reports the copied prefix after the guest read.
+        if (site.op === 'future.read') this.copies.afterRead(ids?.tables.get(site.instance)?.get(handle));
+        const change = session.after(...args);
+        if (change) this.sets.apply(change, site.instance, handle, result);
         if (site.op === 'stream.read') this.copies.afterRead(ids?.tables.get(site.instance)?.get(handle));
         this.notify();
       },
-      event: (...args: Parameters<Session['event']>) => { session.event(...args); this.notify(); },
+      event: (...args: Parameters<Session['event']>) => {
+        session.event(...args);
+        // EVENT_NONE is a poll miss. No waitable was taken in jco.
+        if (args[3] === 0) this.sets.snapshots.set(session.guestProgress() - 1, []);
+        this.notify();
+      },
     };
     if (ids) registry.mockEnds = this.mocks;
     registry.asyncHandleId = (type, value) => this.asyncHandleId(type, value);
@@ -113,14 +127,20 @@ export class AbiStore extends EventTarget {
     };
   }
 
+  // Replay may collect a finished export after other scheduled host work.
+  waitForReturn?: (task: string) => Promise<void> | undefined;
+
   startExport(id: string, method: string, args: string[]) {
     this.session.startExport(id, method, args);
+    this.notify();
     const handed: string[] = [];
     const labels = this.mockLabels(handed);
     const returned = (value?: string) => {
-      if (!this.stopped) this.session.exportRet(id, value, handed);
+      if (this.stopped) return;
+      this.session.exportRet(id, value, handed);
+      this.notify();
     };
-    return { labels, returned };
+    return { labels, returned, ready: () => this.waitForReturn?.('#' + id) };
   }
 
   // Start functions have no export task. Their imports belong only to the log.

@@ -5,9 +5,9 @@ import { expect, Locator, Page } from '@playwright/test';
 export const Y = readFileSync('tests/fixtures/y.js', 'utf8');
 
 // Matches `text` exactly, except that any run of whitespace matches any other, as rendered.
-function exactly(text: string): RegExp {
+function exactly(text: string, prefix = ''): RegExp {
   const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^${escaped.replace(/\s+/g, '\\s+')}$`);
+  return new RegExp(`^${prefix}${escaped.replace(/\s+/g, '\\s+')}$`);
 }
 
 function pageOf(scope: Page | Locator): Page {
@@ -132,6 +132,15 @@ export async function consoleSettings(page: Page): Promise<Locator> {
   return dialog;
 }
 
+export async function strictReplay(page: Page) {
+  const dialog = await consoleSettings(page);
+  const toggle = dialog.locator('.console-ignore-args');
+  await expect(toggle).toHaveJSProperty('checked', true);
+  await toggle.locator('[part="control"]').click();
+  await expect(toggle).toHaveJSProperty('checked', false);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+}
+
 // Chooses how the console answers imports: 'none' or 'happy' (the default), as the CLI's
 // --defaults.
 export async function setDefaults(page: Page, level: 'none' | 'happy') {
@@ -165,17 +174,15 @@ export function callEntries(page: Page): Locator {
 }
 
 export function callEntry(page: Page, label: string): Locator {
-  return callEntries(page).filter({ has: page.locator('.log-call code', { hasText: exactly(label) }) });
+  return callEntries(page).filter({ has: page.locator('.log-call code', { hasText: exactly(label, '(?:#task-\\d+: )?') }) });
 }
 
-// Asserts that the call `label` was logged with the given status and output; a call without a
-// result shows none.
+// A recorded export has a Display return line, including for unit.
 export async function expectCall(page: Page, label: string, status: 'ok' | 'error', output: string | RegExp) {
   const entry = callEntry(page, label).last();
   await expect(entry).toHaveClass(new RegExp(`\\b${status}\\b`));
-  // The call's own output, not that of the imports it made.
-  const shown = entry.locator(':scope > .log-output pre');
-  await (output === '' ? expect(shown).toHaveCount(0) : expect(shown).toHaveText(output));
+  const result = entry.locator(':scope > [data-event="ExportRet"] code, :scope > .log-output pre');
+  await expect(result).toHaveText(typeof output === 'string' ? exactly(output || '()', '(?:host #task-\\d+: )?') : output);
 }
 
 // The prompt of a missing import the guest called; at most one waits at a time.
@@ -194,7 +201,7 @@ export async function answerImport(
   // The guest waits for the answer, so the prompt is on the latest import line.
   const lines = page.locator('.log-import');
   const index = (await lines.count()) - 1;
-  await expect(lines.nth(index).locator('.log-call code').first()).toHaveText(exactly(call));
+  await expect(lines.nth(index).locator('.log-call code').first()).toHaveText(exactly(call, '(?:#task-\\d+: #subtask-\\d+ = )?'));
   await fill(importPrompt(page));
   await importPrompt(page).locator('wa-button', { hasText: button }).click();
   await expect(lines.nth(index).locator('.import-prompt')).toHaveCount(0);

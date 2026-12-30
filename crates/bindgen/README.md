@@ -10,7 +10,7 @@ its own memory and live jco pair lookup.
 ## Shared definitions
 
 [Cargo.toml](Cargo.toml) uses the rewriter, runtime, label rules and trace
-reader from [proxy-component `fb25498`](https://github.com/chenyan2002/proxy-component/tree/fb25498f20079465e7176fb2f6984d279c23a4d9).
+reader from [proxy-component `1db149f`](https://github.com/chenyan2002/proxy-component/tree/1db149f46fc3267cf898983d7c018e521c4bb9d5).
 Run `npm run build:bindgen` at the repository root to sync [wit/deps](wit/deps)
 from Cargo's checkout, then build and transpile the component into [src/obj](../../src/obj).
 The tests check that both WIT files match the checkout.
@@ -112,7 +112,9 @@ remaining answers and missing inputs.
   Labels such as `#stream-1` appear in the recording. The pair ID stays local.
 - Keep pair tracking enabled for proxy recordings. Replay associates a raw
   handle such as `@0:1` with the live pair at a matching blocked copy.
-  `nextSource()` uses that label until delivery or successful cancellation.
+  `nextDelivery()` identifies the recorded set and uses that label until
+  delivery or successful cancellation. Guided replay checks both names
+  before consuming an event.
   The snapshot names the recovered pairs. Pass `false` only to compare raw
   handles directly, which requires matching guest handle allocation.
 

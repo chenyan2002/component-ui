@@ -14,6 +14,7 @@ import * as lower from '@bytecodealliance/jco-cm-runtime/intrinsics/lower';
 import * as resource from '@bytecodealliance/jco-cm-runtime/intrinsics/resource';
 import * as stream from '@bytecodealliance/jco-cm-runtime/intrinsics/stream';
 import * as string from '@bytecodealliance/jco-cm-runtime/intrinsics/string';
+import * as waitable from '@bytecodealliance/jco-cm-runtime/intrinsics/waitable';
 import type { WaitableSets } from './waitable-sets';
 import { forwardedReader, MockFuture } from './mock-ends';
 import { FutureResult, type HostCopies } from './host-copies';
@@ -56,14 +57,24 @@ export class PairIds {
   };
 }
 
-export function provider(session: Session, ids: PairIds | undefined, sets: WaitableSets, copies: HostCopies) {
+export function provider(
+  session: Session, ids: PairIds | undefined, sets: WaitableSets, copies: HostCopies, onLowered: () => void,
+) {
+  const initializeComponentAsyncStateClass: typeof component.initializeComponentAsyncStateClass =
+    context => class extends component.initializeComponentAsyncStateClass(context) {
+      constructor(options: { componentIdx: number }) {
+        super(options);
+        sets.tables.set(this.componentIdx(), this.handles);
+      }
+    };
   const modules = {
-    runtime, 'intrinsics/async-task': task, 'intrinsics/component': component,
+    runtime, 'intrinsics/async-task': task,
+    'intrinsics/component': { ...component, initializeComponentAsyncStateClass },
     'intrinsics/conversion': conversion, 'intrinsics/core': core, 'intrinsics/error-context': errorContext,
     'intrinsics/future': future, 'intrinsics/host': host, 'intrinsics/js-helper': helpers,
     'intrinsics/lift': lift, 'intrinsics/lower': lower, 'intrinsics/resource': resource,
     'intrinsics/stream': stream, 'intrinsics/string': string,
-    'intrinsics/waitable': sets.module,
+    'intrinsics/waitable': waitable,
   };
   if (!ids) return modules;
   const pairs = ids;
@@ -74,7 +85,7 @@ export function provider(session: Session, ids: PairIds | undefined, sets: Waita
   function lifting(instance: number, fn: runtime.TaskLiftFn): runtime.TaskLiftFn {
     return args => {
       const [handle] = lift.liftFlatU32({ ...args, params: args.params?.slice() });
-      const label = session.sourceOf(instance, Number(handle));
+      const label = session.pairLabel(instance, Number(handle));
       const result = fn(args);
       copies.lifted(label);
       pairs.labels.set(result[0] as object, label);
@@ -88,14 +99,14 @@ export function provider(session: Session, ids: PairIds | undefined, sets: Waita
 
   // Direct host-call trampolines supply the handle instead of a flat cursor.
   const streamNewFromLift: typeof stream.streamNewFromLift = (context, options) => {
-    const name = session.sourceOf(options.componentIdx, options.streamEndWaitableIdx);
+    const name = session.pairLabel(options.componentIdx, options.streamEndWaitableIdx);
     const value = stream.streamNewFromLift(context, options);
     copies.lifted(name);
     pairs.labels.set(value, name);
     return value;
   };
   const futureNewFromLift: typeof future.futureNewFromLift = (context, options) => {
-    const name = session.sourceOf(options.componentIdx, options.futureEndWaitableIdx);
+    const name = session.pairLabel(options.componentIdx, options.futureEndWaitableIdx);
     const value = future.futureNewFromLift(context, options);
     copies.lifted(name);
     pairs.labels.set(value, name);
@@ -108,7 +119,13 @@ export function provider(session: Session, ids: PairIds | undefined, sets: Waita
   function withLabel<T>(source: unknown, fn: () => T) {
     const previous = label;
     label = pairs.labels.get(source as object);
-    try { return fn(); } finally { label = previous; }
+    const current = label;
+    let result: T;
+    try { result = fn(); } finally { label = previous; }
+    // The native pair and its copy observers are now installed. A scheduled
+    // host write can run before the guest's first instruction on this pair.
+    if (current) onLowered();
+    return result;
   }
 
   function lowering(fn: runtime.TaskLowerFn, numeric: runtime.StrictNumericContext, instance: number): runtime.TaskLowerFn {
@@ -188,13 +205,11 @@ export function provider(session: Session, ids: PairIds | undefined, sets: Waita
     });
   }
 
-  const initializeComponentAsyncStateClass: typeof component.initializeComponentAsyncStateClass =
-    context => class extends component.initializeComponentAsyncStateClass(context) {
-      constructor(options: { componentIdx: number }) {
-        super(options);
-        pairs.tables.set(this.componentIdx(), this.handles);
-      }
-    };
+  const initializeBufferManager: typeof core.initializeBufferManager = Manager => {
+    const buffers = core.initializeBufferManager(Manager);
+    copies.buffers = buffers;
+    return buffers;
+  };
   const initializeInternalStreamClass: typeof stream.initializeInternalStreamClass =
     context => class extends stream.initializeInternalStreamClass(context) {
       constructor(options: runtime.InternalStreamOptions) {
@@ -217,7 +232,7 @@ export function provider(session: Session, ids: PairIds | undefined, sets: Waita
     lowering(lower.lowerFlatFuture(context, meta), context.numeric, meta.componentIdx);
   return {
     ...modules,
-    'intrinsics/component': { ...component, initializeComponentAsyncStateClass },
+    'intrinsics/core': { ...core, initializeBufferManager },
     'intrinsics/stream': { ...stream, initializeInternalStreamClass, streamNewFromLift, createStream,
       genReadFnFromLowerableStream, genStreamHostInjectFn },
     'intrinsics/future': { ...future, initializeInternalFutureClass, futureNewFromLift, createFuture, genFutureHostInjectFn, isFutureLowerableObject },

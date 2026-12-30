@@ -293,10 +293,10 @@
 {"side":{"Guest":"#task-5"},"Callback":null,"at":447208,"overhead":5458}
 {"side":{"Guest":"#task-5"},"CallbackCode":"Exit","at":453500,"overhead":5167}
 {"side":{"Host":"#task-5"},"ExportRet":{"ret":"8"},"at":465583,"overhead":6083}
-{"side":{"Guest":"#task-1"},"WaitableSetWait":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}},"at":493833,"overhead":9083,"called_at":231042,"returned_at":487792}
+{"side":{"Guest":"#task-1"},"WaitableSetWaitRet":{"source":"#subtask-2","event":{"Subtask":{"ret":"1010"}}},"at":493833,"overhead":9083,"called_at":231042,"returned_at":487792}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":501542,"overhead":6209}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"1020"},"at":512292,"overhead":5584}
-{"side":{"Guest":"#task-2"},"WaitableSetWait":{"source":"#subtask-4","event":{"Subtask":{"ret":"1020"}}},"at":525417,"overhead":6416,"called_at":306833,"returned_at":521625}
+{"side":{"Guest":"#task-2"},"WaitableSetWaitRet":{"source":"#subtask-4","event":{"Subtask":{"ret":"1020"}}},"at":525417,"overhead":6416,"called_at":306833,"returned_at":521625}
 {"side":{"Guest":"#task-2"},"CallbackCode":"Exit","at":532167,"overhead":5459}
 {"side":{"Host":"#task-2"},"ExportRet":{"ret":"1040"},"at":542167,"overhead":5250}
 {"side":{"Guest":"#task-3"},"Callback":{"source":"#subtask-5","event":{"Subtask":{"ret":"1050"}}},"at":554458,"overhead":6291,"called_at":349958,"returned_at":550750}
@@ -313,7 +313,7 @@
 {"side":{"Host":"#stream-5"},"HostRead":{"capacity":64},"at":2727459,"overhead":5917}
 {"side":{"Host":"#stream-5"},"HostDone":{"count":6,"items":"[1, 2, 3, 4, 5, 6]","result":"Completed"},"at":2734584,"overhead":5167}
 {"side":{"Host":"#stream-5"},"HostRead":{"capacity":64},"at":2740709,"overhead":5209}
-{"side":{"Guest":"#task-5"},"with":["#stream-5"],"WaitableSetWait":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}},"at":2747709,"overhead":5667}
+{"side":{"Guest":"#task-5"},"with":["#stream-5"],"WaitableSetWaitRet":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}},"at":2747709,"overhead":5667}
 {"side":{"Guest":"#task-5"},"CallbackCode":"Exit","at":2755000,"overhead":6166}
 {"side":{"Host":"#stream-5"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":2762250,"overhead":4542}
 {"side":{"Host":"#stream-5"},"HostReadableDrop":null,"at":2767792,"overhead":4333}
@@ -368,7 +368,8 @@
 const $ = selector => document.querySelector(selector)
 const guest = 'Guest'
 const hostEvents = ['HostWrite', 'HostRead', 'HostDone', 'HostReadableDrop', 'HostWritableDrop', 'ExportRet']
-const guestEvents = ['Export', 'HostDrop', 'Call', 'Ret', 'GuestDrop', 'WaitableSetWait', 'WaitableSetPoll',
+const guestEvents = ['Export', 'HostDrop', 'Call', 'Ret', 'GuestDrop', 'GuestReadableDrop', 'GuestWritableDrop',
+  'WaitableSetNew', 'WaitableJoin', 'WaitableSetDrop', 'WaitableSetWaitStart', 'WaitableSetWaitRet', 'WaitableSetPoll',
   'ThreadYield', 'Read', 'Write', 'CancelRead', 'CancelWrite', 'SubtaskCancel', 'CallbackCode', 'Callback']
 const label = s => typeof s === 'string' && s.startsWith('#')
 const colors = ['#1b55cb', '#007666', '#8040bc', '#a45009', '#b02b62']
@@ -405,7 +406,7 @@ function parse(text) {
       continue
     }
     const {at, overhead, called_at, returned_at} = line
-    events.push({raw, n: i + 1, index: events.length, side, tag, body, chain, chains: [chain, ...ends],
+    events.push({raw, n: i + 1, index: events.length, side, tag, body, set: line.set, chain, chains: [chain, ...ends],
       at, overhead, called_at, returned_at, prev: new Map(), next: new Map()})
   }
   if (!events.length) throw Error('No p3-v2 observations found')
@@ -436,7 +437,7 @@ function index(events) {
 
 // These are navigation links only. Reuse a label only within its current binding.
 function relate(events) {
-  const tasks = new Map(), calls = new Map(), copies = new Map()
+  const tasks = new Map(), calls = new Map(), copies = new Map(), waits = new Map()
   function pair(bindings, key, e, terminal = true) {
     const start = bindings.get(key)
     if (!start) return
@@ -460,9 +461,11 @@ function relate(events) {
       case 'Call': if (label(b?.subtask)) calls.set(b.subtask, e); break
       case 'Ret': pair(calls, b?.subtask, e); break
       case 'SubtaskCancel': pair(calls, b?.subtask, e, b?.result !== 'Blocked'); break
+      case 'WaitableSetWaitStart': waits.set(e.side + e.set, e); break
       case 'Callback':
-      case 'WaitableSetWait':
+      case 'WaitableSetWaitRet':
       case 'WaitableSetPoll':
+        if (e.tag === 'WaitableSetWaitRet') pair(waits, e.side + e.set, e)
         if (b?.event?.Subtask || b?.event === 'SubtaskCancelled') pair(calls, b.source, e)
     }
   }
@@ -486,33 +489,23 @@ function handoffs(events) {
 }
 
 // Bounds are insertion slots in the remaining order. Keep every edge of the
-// original graph, including all candidate ends. Group adjacent actions on one end.
-function windowFor(order, e, single = false) {
-  const center = order.indexOf(e)
-  let first = center, last = center
-  const same = p => p && movable(p) && p.side === e.side
-  if (!single) {
-    while (same(order[first - 1])) first--
-    while (same(order[last + 1])) last++
-  }
-  const group = order.slice(first, last + 1)
-  const rest = order.slice(0, first).concat(order.slice(last + 1))
+// original graph, including all candidate ends.
+function windowFor(order, e) {
+  const first = order.indexOf(e)
+  const rest = order.slice(0, first).concat(order.slice(first + 1))
   const pos = new Map(rest.map((p, i) => [p, i]))
   let lo = 0, hi = rest.length
-  for (const p of group) {
-    for (const prev of [...p.prev.keys(), p.handoff])
-      if (pos.has(prev)) lo = Math.max(lo, pos.get(prev) + 1)
-    for (const next of p.next.keys())
-      if (pos.has(next)) hi = Math.min(hi, pos.get(next))
-  }
+  for (const prev of [...e.prev.keys(), e.handoff])
+    if (pos.has(prev)) lo = Math.max(lo, pos.get(prev) + 1)
+  for (const next of e.next.keys())
+    hi = Math.min(hi, pos.get(next))
   // This standalone prototype lacks the runtime and typed trace inspector.
   // Only mark a slot green if it restores the complete original order.
-  const original = group[0].index
-  const restores = group.every((p, i) => p.index === original + i) &&
-    rest.every((p, i) => p.index === (i < original ? i : i + group.length))
+  const original = e.index
+  const restores = rest.every((p, i) => p.index === (i < original ? i : i + 1))
   const greenStart = restores ? Math.max(lo, original) : hi + 1
   const greenEnd = Math.min(hi, original)
-  return {first, last, group, rest, lo, hi, greenStart, greenEnd}
+  return {first, e, rest, lo, hi, greenStart, greenEnd}
 }
 
 function placement(w, slot) {
@@ -538,7 +531,7 @@ function replayText(order) {
 function budget(events) {
   if (!events.every((e, i) => !i || (e.overhead != null && e.overhead <= e.at - events[i-1].at))) return
   const sum = {idle:0n, busy:0n, recorder:0n}
-  const starts = ['Export','Callback','WaitableSetWait','ThreadYield','Ret','HostDrop']
+  const starts = ['Export','Callback','WaitableSetWaitRet','ThreadYield','Ret','HostDrop']
   let after
   for (let i = events.length - 1, next; i >= 0; i--) {
     if (events[i].chain === guest) next = events[i]
@@ -638,7 +631,11 @@ const EVENTS = {
   Call: d => `${d.subtask} = ${call(d.method == null ? '<internal>' : d.method, d.args)}`,
   Ret: d => `${d.subtask} -> ${ret(d.ret)}`,
   GuestDrop: d => `drop ${d}`,
-  WaitableSetWait: d => `waitable-set.wait -> ${delivered(d)}`,
+  GuestReadableDrop: d => 'drop reader ' + d, GuestWritableDrop: d => 'drop writer ' + d,
+  WaitableSetNew: () => 'waitable-set.new', WaitableSetDrop: () => 'waitable-set.drop',
+  WaitableJoin: d => 'waitable.join ' + d,
+  WaitableSetWaitStart: () => 'waitable-set.wait',
+  WaitableSetWaitRet: d => `waitable-set.wait -> ${delivered(d)}`,
   WaitableSetPoll: d => `waitable-set.poll -> ${d == null ? 'none' : delivered(d)}`,
   ThreadYield: () => 'thread.yield',
   Read: d => copy('read', d),
@@ -658,6 +655,8 @@ function displayLine(e) {
   let text
   try { text = EVENTS[e.tag](e.body) }
   catch { text = e.tag + ' ' + JSON.stringify(e.body) }
+  if (e.set) text += ' [' + e.set + ']'
+  else if (e.tag === 'WaitableJoin') text += ' [detach]'
   return (e.chain === guest ? '' : 'host ') + e.side + ': ' + text
 }
 
@@ -765,7 +764,7 @@ function drawActivity() {
       mark.title = 'L' + e.n + ' · ' + displayLine(e) + (own ? '' : ' · ' + name)
       if (own && movable(e)) {
         mark.classList.add('draggable')
-        mark.title += ' · Drag together, Shift-drag one'
+        mark.title += ' · Drag or Alt+←/→ to move'
         mark.onpointerdown = event => grab(event, e)
       }
       mark.ariaLabel = mark.title
@@ -783,7 +782,7 @@ function hint(w) {
   if (w.lo === w.hi) return 'Pinned between its dependencies.'
   const range = (a, b) => (a ? 'after L' + w.rest[a-1].n : 'from start') +
     (b < w.rest.length ? ' and before L' + w.rest[b].n : ' to end')
-  const label = w.group.length === 1 ? 'L' + w.group[0].n : w.group.length + ' events together'
+  const label = 'L' + w.e.n
   return label + ' · ' + (w.greenStart > w.greenEnd ? 'No slot restores the recorded order' :
     'Recorded order ' + range(w.greenStart, w.greenEnd))
 }
@@ -797,13 +796,9 @@ function showRange(e, w) {
   }
   guide.textContent = hint(w)
   const row = e.marks[0].parentElement
-  for (const p of w.group) p.marks[0].classList.add('moving')
-  // Insertion slots before/after the original block occupy the corresponding
-  // columns. Its current slot spans the full block.
+  e.marks[0].classList.add('moving')
   function band(a, b, type) {
     if (a > b) return
-    if (a > w.first) a += w.group.length - 1
-    if (b >= w.first) b += w.group.length - 1
     const bar = element('div', '', 'range ' + type)
     bar.style.left = (135 + pitch * (a - .5)) + 'px'
     bar.style.width = pitch * (b - a + 1) + 'px'
@@ -824,15 +819,15 @@ function move(w, slot) {
   if (slot === w.first) return
   undoStack.push({order, selected})
   order = w.rest.slice()
-  order.splice(slot, 0, ...w.group)
+  order.splice(slot, 0, w.e)
   drawActivity()
   select(selected, true)
 }
 
 function grab(event, e) {
-  if (drag || event.button !== 0 || !event.isPrimary) return
+  if (drag || event.shiftKey || event.button !== 0 || !event.isPrimary) return
   select(e)
-  const w = windowFor(order, e, event.shiftKey)
+  const w = windowFor(order, e)
   showRange(e, w)
   const mark = event.currentTarget
   mark.setPointerCapture(event.pointerId)
@@ -843,11 +838,10 @@ function point(x) {
   const {w, mark} = drag
   drag.x = x
   const box = timeline.getBoundingClientRect()
-  const col = Math.round((x - box.left + timeline.scrollLeft - 135) / pitch)
-  const slot = col < w.first ? col : col > w.last ? col - w.group.length + 1 : w.first
+  const slot = Math.round((x - box.left + timeline.scrollLeft - 135) / pitch)
   drag.slot = slot
   const state = placement(w, slot)
-  const target = Math.max(0, Math.min(order.length, slot < w.first ? slot : slot + w.group.length))
+  const target = Math.max(0, Math.min(order.length, slot < w.first ? slot : slot + 1))
   const caret = timeline.querySelector('.caret') ?? element('div')
   caret.className = 'caret ' + state
   caret.classList.toggle('left', box.right - x < 140)
@@ -956,6 +950,7 @@ function render() {
 
 function operationLink(target) {
   const names = {
+    WaitableSetWaitStart: 'Wait entry', WaitableSetWaitRet: 'Delivery',
     Call: 'Call', Export: 'Export', ExportRet: 'Return', HostRead: 'Host read',
     HostWrite: 'Host write', HostDone: 'Completion', SubtaskCancel: 'Cancel request',
   }
@@ -1022,7 +1017,7 @@ function inspect(e) {
       (count === 1 ? 'the earlier export return.' : 'all ' + count + ' earlier export returns.'), 'quiet'))
   }
   if (activity && movable(e)) {
-    section.append(element('p', 'Drag adjacent actions together. Shift-drag moves one event. Colors estimate the effect of a move. Runtimes can break ties differently even in recorded order.', 'quiet'))
+    section.append(element('p', 'Drag a host event or use Alt+←/→ to move it one slot. Colors estimate the effect of a move. Runtimes can break ties differently even in recorded order.', 'quiet'))
   } else if (e.tag === 'ExportRet') section.append(element('p', 'Pinned · the guest determines this return.', 'quiet'))
   if (e.chains.length > 1) {
     section.append(element('p', (e.tag === 'ExportRet' ? 'Hands off ' : 'Also ordered on ') + e.chains.slice(1).join(', '), 'quiet'))
@@ -1091,7 +1086,8 @@ document.addEventListener('keydown', event => {
     event.preventDefault()
     const delta = event.key === 'ArrowLeft' ? -1 : 1
     if (event.altKey && movable(selected)) {
-      const w = windowFor(order, selected, event.shiftKey)
+      if (event.shiftKey) return
+      const w = windowFor(order, selected)
       move(w, w.first + delta)
       return
     }

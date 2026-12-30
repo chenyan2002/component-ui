@@ -35,6 +35,23 @@ export interface Prepared {
   component: Uint8Array,
   sites: Array<HookSite>,
 }
+export type SetChange = SetChangeCreated | SetChangeJoined | SetChangeDropped;
+export interface SetChangeCreated {
+  tag: 'created',
+  val: string,
+}
+export interface SetChangeJoined {
+  tag: 'joined',
+  val: [string, string],
+}
+export interface SetChangeDropped {
+  tag: 'dropped',
+  val: string,
+}
+export interface Delivery {
+  set: string,
+  source: string,
+}
 export interface Times {
   calledAt: bigint,
   returnedAt: bigint,
@@ -102,7 +119,7 @@ export class Session implements Disposable {
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
-  after(site: number, thread: number, a: number, b: number, c: number, value: bigint): void;
+  after(site: number, thread: number, a: number, b: number, c: number, value: bigint): SetChange | undefined;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
@@ -160,7 +177,7 @@ export class Session implements Disposable {
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
-  nextSource(): string | undefined;
+  nextDelivery(): Delivery | undefined;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
@@ -180,7 +197,7 @@ export class Session implements Disposable {
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
-  sourceOf(instance: number, handle: number): string;
+  pairLabel(instance: number, handle: number): string;
   omitTiming(): void;
   snapshot(): string;
   divergentEvent(): string | undefined;

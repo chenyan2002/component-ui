@@ -82,17 +82,18 @@ test('inspection diagnoses invalid rows and replay rejects them before execution
 test('cursor rejects an early delivery without consuming it and permits independent host reordering', t => {
   const lines = sample('streams.trace').trimEnd().split('\n');
   const cursor = own(t, Cursor.parse(lines.join('\n')));
-  for (const row of lines.slice(0, 4)) cursor.push(row);
-  assert.throws(() => cursor.push(lines[6]), /before it/);
-  assert.deepEqual(JSON.parse(cursor.next()), JSON.parse(lines[6]));
+  const first = lines.findIndex(line => line.includes('HostWrite'));
+  const delivery = lines.findIndex(line => line.includes('"WaitableSetWaitRet":'));
+  for (const row of lines.slice(0, first)) cursor.push(row);
+  assert.throws(() => cursor.push(lines[delivery]), /before it/);
+  assert.deepEqual(JSON.parse(cursor.next()), JSON.parse(lines[delivery]));
   assert.equal(cursor.pending(), cursor.nextOf({ tag: 'host', val: '#stream-1' }));
-  assert.deepEqual(JSON.parse(cursor.pending()), JSON.parse(lines[4]));
+  assert.deepEqual(JSON.parse(cursor.pending()), JSON.parse(lines[first]));
   assert.throws(() => cursor.finish(), /ended before/);
-  for (const row of lines.slice(4, 28)) cursor.push(row);
-  cursor.push(lines[30]); // The guest can see the sum before the stream drops.
-  cursor.push(lines[28]);
-  cursor.push(lines[29]);
-  for (const row of lines.slice(31)) cursor.push(row);
+  const sum = lines.findIndex(line => line.includes('"source":"#subtask-3"'));
+  const [result] = lines.splice(sum, 1);
+  lines.splice(sum - 2, 0, result); // The guest can see the sum before the stream drops.
+  for (const row of lines.slice(first)) cursor.push(row);
   assert.equal(cursor.next(), undefined);
   cursor.finish();
 });
@@ -220,9 +221,9 @@ test('pair IDs stay local and stream and future labels survive a handoff to the 
   const task = session.openExport();
   session.startExport(task, 'm.make', []);
   session.openPair(id, true, undefined);
-  // Inspecting a waitable without a binding must leave the session usable.
-  assert.throws(() => session.sourceOf(2, 5), /no live pair/);
-  const label = session.sourceOf(2, 4);
+  // Looking up an unbound pair must leave the session usable.
+  assert.throws(() => session.pairLabel(2, 5), /no live pair/);
+  const label = session.pairLabel(2, 4);
   assert.equal(label, '#stream-1');
   assert.deepEqual(session.pairBindings(), [[label, { readable: 'guest', writable: 'guest' }]]);
   session.moveReader(label, 'out');
@@ -231,7 +232,7 @@ test('pair IDs stay local and stream and future labels survive a handoff to the 
   assert.equal(session.dropEnd(label, 'writable'), 'guest');
   session.moveReader(label, 'out');
   assert.deepEqual(session.pairBindings(), [[label, { readable: 'out', writable: undefined }]]);
-  assert.equal(session.sourceOf(2, 4), label);
+  assert.equal(session.pairLabel(2, 4), label);
   session.exportRet(task, label, [label]);
   session.hostRead(label, 2);
   session.hostDone(label, 1, '[7]', 'completed');
@@ -254,9 +255,9 @@ test('two guests can use the same handle for different pairs at the same time', 
   const right = own(t, b.abi.Session.recordRun([], true));
   left.openPair(41n, true, undefined);
   right.openPair(82n, false, undefined);
-  assert.equal(left.sourceOf(1, 2), '#stream-1');
-  assert.equal(right.sourceOf(1, 2), '#future-1');
+  assert.equal(left.pairLabel(1, 2), '#stream-1');
+  assert.equal(right.pairLabel(1, 2), '#future-1');
   assert.throws(() => left.checkFree('stream-1'), /already bound/);
   right.checkFree('stream-1');
-  assert.equal(left.sourceOf(1, 2), '#stream-1');
+  assert.equal(left.pairLabel(1, 2), '#stream-1');
 });

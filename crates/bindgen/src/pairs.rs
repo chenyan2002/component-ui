@@ -31,10 +31,14 @@ impl Pairs {
     }
 
     pub fn resolve(&self, line: &mut Line) -> Result<(), String> {
+        let join = matches!(line.event, Event::WaitableJoin(_));
         let name = match &mut line.event {
+            Event::GuestReadableDrop(end)
+            | Event::GuestWritableDrop(end)
+            | Event::WaitableJoin(end) => end,
             Event::Read(copy) | Event::Write(copy) => &mut copy.end,
             Event::CancelRead(cancel) | Event::CancelWrite(cancel) => &mut cancel.end,
-            Event::WaitableSetWait(ready)
+            Event::WaitableSetWaitRet(ready)
             | Event::WaitableSetPoll(Some(ready))
             | Event::Callback(Some(ready)) => &mut ready.source,
             _ => return Ok(()),
@@ -48,7 +52,9 @@ impl Pairs {
             .ok_or_else(|| format!("no live pair for {name}"))?;
         *name = label.to_owned();
         // The current upstream DAG cursor uses 'with' for end dependencies.
-        line.with = vec![label.to_owned()];
+        if !join {
+            line.with = vec![label.to_owned()];
+        }
         Ok(())
     }
 
@@ -58,10 +64,18 @@ impl Pairs {
 
     // Only the raw name may differ. Never infer identity from the proxy's
     // 'with' list, which can omit the pair or include unrelated candidates.
-    pub fn matches_proxy_copy(&mut self, recorded: &Event, live: &Event) -> bool {
+    pub fn matches_proxy_event(&mut self, recorded: &Event, live: &Event) -> bool {
         use Event::*;
         use trace::CopyReturn::Blocked;
         let (source, label, finished) = match (recorded, live) {
+            (GuestReadableDrop(a), GuestReadableDrop(b))
+            | (GuestWritableDrop(a), GuestWritableDrop(b))
+            | (WaitableJoin(a), WaitableJoin(b)) => {
+                // An idle end can be joined or dropped without ever starting a copy.
+                return slot(a).is_some()
+                    && self.labels.values().any(|label| label == b)
+                    && self.pending_label(a).is_none_or(|pending| pending == b);
+            }
             (Read(a), Read(b)) | (Write(a), Write(b)) => {
                 let Some(key) = slot(&a.end) else {
                     return false;
@@ -79,7 +93,7 @@ impl Pairs {
             {
                 (&a.end, &b.end, !matches!(a.result, Blocked))
             }
-            (WaitableSetWait(a), WaitableSetWait(b))
+            (WaitableSetWaitRet(a), WaitableSetWaitRet(b))
             | (WaitableSetPoll(Some(a)), WaitableSetPoll(Some(b)))
             | (Callback(Some(a)), Callback(Some(b)))
                 if a.event == b.event =>

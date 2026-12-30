@@ -5,6 +5,7 @@ import type { CallRecord } from './call-record';
 import { Driver, ResultDiffers, type Stopped } from './driver';
 import { withWasiShim, type LoadedComponent } from './loader';
 import { errorText } from './log';
+import type { MockEnd } from './mock-ends';
 import type { Platform } from './platform';
 import { isEndDrop, timeline, type Point } from './trace-model';
 import { labelsOf, parseWaveValue } from './wave';
@@ -123,6 +124,9 @@ export class TraceReplay implements AnswerSource {
   private readonly replies = new Map<number, () => void>();
   private readonly callbacks = new Map<Point, () => void>();
   private readonly actions = new Map<Point, Promise<unknown>>();
+  private readonly completions = new Map<MockEnd, Point>();
+  private readonly ready = new Map<Point, () => void>();
+  private readonly returns = new Map<string, Point>();
   private starting = false;
   private readonly calls = new Map<Point, Promise<void>>();
   private wake?: () => void;
@@ -145,6 +149,7 @@ export class TraceReplay implements AnswerSource {
     const { points } = timeline(document.observations);
     for (const point of points) {
       const row = JSON.parse(point.raw);
+      if (point.tag === 'ExportRet') this.returns.set(point.side.val, point);
       const { answer } = row;
       if (options.relaxed) this.imports.add(point, row[point.tag]);
       if (answer !== undefined) {
@@ -185,6 +190,9 @@ export class TraceReplay implements AnswerSource {
     this.adapting = true;
     const { session } = this.driver.abi;
     if (session.replaying()) session.releaseSchedule();
+    for (const point of [...this.ready.keys()].sort((a, b) => a.number - b.number)) {
+      this.collect(point);
+    }
     for (const [, release] of [...this.replies].sort(([a], [b]) => a - b)) release();
     this.replies.clear();
     for (const release of this.releaseLive.splice(0)) release();
@@ -271,11 +279,13 @@ export class TraceReplay implements AnswerSource {
 
   // A failed action can happen while waiting for another chain. Wake that
   // wait immediately and keep the first error, including its source line.
+  private fail(point: Point, err: unknown) {
+    this.failure ??= replayError(point, err);
+    this.wake?.();
+  }
+
   private track<T>(point: Point, promise: Promise<T>) {
-    void promise.catch(err => {
-      this.failure ??= replayError(point, err);
-      this.wake?.();
-    });
+    void promise.catch(err => this.fail(point, err));
     return promise;
   }
 
@@ -350,18 +360,20 @@ export class TraceReplay implements AnswerSource {
     if (point.tag === 'HostReadableDrop') return abi.mocks.get(label, 'readable')?.drop();
     if (point.tag === 'HostWritableDrop') {
       const writer = abi.mocks.get(label, 'writable');
-      // A guest reader drop isn't a trace event. If we're running ahead
-      // of the guest, wait for jco to confirm an unwritten future can close.
+      // Relaxed replay can reach this action before the actual reader drop.
+      // An unwritten future writer must wait for jco's peer notification.
       if (this.adapting && writer?.type.kind === 'future' && !writer.done &&
           !abi.pairs.reader(label)?.isDropped()) return;
-      return writer?.drop();
+      return writer?.bound ? writer.drop() : undefined;
     }
     const read = point.tag === 'HostRead';
     const end = abi.mocks.get(label, read ? 'readable' : 'writable');
-    // A synchronous Ret can name the writer before jco binds the pair.
-    // Retry at the next hook instead of queuing the copy for a microtask.
+    // Export arguments and import results can name a writer before jco
+    // binds the pair. Lowering retries this before the guest can read it.
     if (!end?.bound) return;
     const body = JSON.parse(point.raw)[point.tag];
+    const done = point.spans[0]?.end;
+    if (done && !this.adapting) this.completions.set(end, done);
     if (read) return end.read(body.capacity);
     const parsed = parseWaveValue(Vec(end.type._ty), body.items, registry, ctx.mocks, 'ui');
     if (!parsed.ok) throw new Error(parsed.errors.join('; '));
@@ -385,14 +397,43 @@ export class TraceReplay implements AnswerSource {
       this.actions.set(point, this.track(point, action));
       return true;
     } catch (err) {
-      this.failure ??= replayError(point, err);
-      this.wake?.();
+      this.fail(point, err);
       return false;
     }
   }
 
   private due() {
     return this.points[this.points.length - this.driver.abi.session.remaining()];
+  }
+
+  // jco controls readiness. The host controls when it accepts the result.
+  private shouldDefer(point?: Point): point is Point {
+    const { session } = this.driver.abi;
+    if (!point || this.adapting || !session.replaying()) return false;
+    const due = this.due();
+    if (!due || point.number <= due.number) return false;
+    // A task can return a result while its callback is still waiting.
+    // Don't hide a missing synchronous guest observation behind that wait.
+    if (point.tag === 'ExportRet' && due.side.tag === 'guest' &&
+        due.side.val === point.side.val && due.tag !== 'Callback') return false;
+    if (!this.options.relaxed) return true;
+    // A relaxed guest can already have passed the requested host slot.
+    const last = this.guest[session.guestProgress() - 1];
+    return !last || last.number < due.number;
+  }
+
+  private collect(point: Point) {
+    const deliver = this.ready.get(point);
+    if (!deliver || this.failure) return false;
+    this.ready.delete(point);
+    try {
+      deliver();
+      return true;
+    } catch (err) {
+      // A trace listener may be running inside an unrelated guest operation.
+      this.fail(point, err);
+      return false;
+    }
   }
 
   // jco can run the next guest instruction before a promise continuation.
@@ -414,11 +455,23 @@ export class TraceReplay implements AnswerSource {
       for (;;) {
         const point = this.due();
         if (point?.side.tag !== 'host' || this.actions.has(point)) return;
+        if (this.collect(point)) continue;
+        if (point.tag === 'HostDone') {
+          const read = point.spans[0]?.start.tag === 'HostRead';
+          const end = this.driver.abi.mocks.get(point.side.val, read ? 'readable' : 'writable');
+          const { result } = JSON.parse(point.raw).HostDone;
+          // Leave a stream read pending for a recorded EOF. A ready copy
+          // always wins a race with cancellation.
+          if (result === 'Cancelled') end?.cancel();
+          if (!read || result !== 'Dropped') end?.collect();
+          if (this.due() !== point && !this.adapting) continue;
+          return;
+        }
         if (point.tag !== 'HostRead' && point.tag !== 'HostWrite' && !isEndDrop(point)) return;
-        // Let a waiting guest suspend first. Making a copy ready before
-        // wait can let the guest overtake the scheduled host completion.
+        // The entry hook runs just before jco checks the set. Let jco
+        // enter the wait before starting copies scheduled inside it.
         if (fromTrace && !isEndDrop(point) &&
-            this.guest[session.guestProgress()]?.tag === 'WaitableSetWait') return;
+            this.guest[session.guestProgress() - 1]?.tag === 'WaitableSetWaitStart') return;
         if (!this.tryStart(point)) return; // The end may still be crossing the WIT boundary.
         if (this.adapting) return;
       }
@@ -434,6 +487,13 @@ export class TraceReplay implements AnswerSource {
         if (!this.actions.has(point)) {
           if (this.adapting) this.pendingActions.add(point);
           this.startDue();
+          if ((point.tag === 'HostWrite' || point.tag === 'HostWritableDrop') && !this.actions.has(point) && !this.adapting) {
+            const writer = this.driver.abi.mocks.get(label, 'writable');
+            if (writer && !writer.bound) {
+              await this.until(() => this.actions.has(point) || writer.bound || this.adapting);
+              this.startDue();
+            }
+          }
         }
         if (this.failure) throw this.failure;
         const action = this.actions.get(point);
@@ -453,10 +513,10 @@ export class TraceReplay implements AnswerSource {
         const copy = start && this.actions.get(start);
         if (!copy && this.options.relaxed) return;
         if (!start || !copy) throw new Error(`No outstanding copy for ${label}`);
-        // HostDone is the recorded cancellation point. If the copy already
-        // completed, let the cursor check the real result.
-        if (JSON.parse(point.raw).HostDone.result === 'Cancelled' &&
-            (!this.options.relaxed || this.driver.abi.session.nextOnObject(label) === point.number)) {
+        // startDue can already have cancelled this operation and started
+        // its retry. Only the relaxed path needs to cancel without a cursor.
+        if (this.adapting && JSON.parse(point.raw).HostDone.result === 'Cancelled' &&
+            this.driver.abi.session.nextOnObject(label) === point.number) {
           this.driver.abi.mocks.get(label, start.tag === 'HostRead' ? 'readable' : 'writable')?.cancel();
         }
         if (await this.waitFor(copy, true)) this.actions.delete(start);
@@ -488,12 +548,27 @@ export class TraceReplay implements AnswerSource {
     abi.mocks.addEventListener('change', retryPending);
     abi.pairs.addEventListener('change', retryPending);
     abi.mocks.recordedLabels = new WeakMap();
-    abi.sets.deferCallback = resume => {
+    abi.waitForReturn = task => {
+      const point = this.returns.get(task);
+      if (!this.shouldDefer(point)) return;
+      return new Promise(resolve => this.ready.set(point, resolve));
+    };
+    // Match the actual copy to its HostDone, including when the host has
+    // both ends of one pair. Never synthesize a result for a late copy.
+    abi.mocks.deferCompletion = (end, collect) => {
+      const point = this.completions.get(end);
+      this.completions.delete(end);
+      if (!this.shouldDefer(point)) return false;
+      this.ready.set(point, collect);
+      return true;
+    };
+    abi.sets.deferCallback = (set, resume) => {
       const { session } = abi;
       if (!session.replaying() || this.due()?.side.tag !== 'host') return false;
       const index = session.guestProgress();
       const next = this.guest[index];
-      if (next?.tag !== 'Callback' || next.side.val !== this.guest[index - 1]?.side.val) return false;
+      // Tasks can share a set, and one task can wait on different sets.
+      if (next?.tag !== 'Callback' || next.set !== set || next.side.val !== this.guest[index - 1]?.side.val) return false;
       this.callbacks.set(next, resume);
       return true;
     };
@@ -527,6 +602,8 @@ export class TraceReplay implements AnswerSource {
       abi.pairs.removeEventListener('change', retryPending);
       abi.sets.deferCallback = undefined;
       abi.mocks.recordedLabels = undefined;
+      abi.waitForReturn = undefined;
+      abi.mocks.deferCompletion = undefined;
     }
   }
 

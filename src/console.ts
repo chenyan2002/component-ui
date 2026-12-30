@@ -158,7 +158,7 @@ export class ConsolePanel extends LitElement {
   @property({ attribute: false }) accessor external = false;
   private observations = consoleObservations([], []);
   // The entry whose trace menu is open.
-  @state() accessor menuFor: CallEntry | ImportEntry | undefined = undefined;
+  @state() accessor menuFor: ImportEntry | undefined = undefined;
   @state() private accessor timingFor: CallEntry | undefined = undefined;
   // Whether the console keeps its end in view as it grows: until the user scrolls up, and again
   // once they scroll back down or a new entry is added.
@@ -262,7 +262,7 @@ export class ConsolePanel extends LitElement {
     }
     if (changed.has('pinned')) {
       this.follow = !this.pinned;
-      this.content.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'center' });
+      this.content.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
     }
     this.scrollToEnd();
     // A new prompt takes the focus, so the answer can be typed right away.
@@ -294,10 +294,12 @@ export class ConsolePanel extends LitElement {
   protected render() {
     const { entries } = this.log;
     this.observations = consoleObservations(this.external ? [] : entries, this.points);
+    const digits = String(this.points[this.points.length - 1]?.sourceLine ?? 1).length;
     return html`
       ${this.renderSettings()}
       <div class="console" @scroll=${() => this.onScroll()}>
-        <div class="console-log">
+        <div class="console-log" style="--log-number-width:${digits}ch"
+          @click=${this.selectObservation}>
           ${this.traceIssue ? html`<div class="log-note">${this.traceIssue}</div>`
             : this.external && !this.points.length ? html`<div class="console-empty">No recorded events.</div>` : nothing}
           <div ?hidden=${this.external}>
@@ -311,35 +313,32 @@ export class ConsolePanel extends LitElement {
     `;
   }
 
-  // An immediate import result and its call share a row. Match by number
-  // because the live Timeline rebuilds its points as observations arrive.
-  private current(...points: (Point | undefined)[]) {
-    return this.pinned && points.some(point => point?.number === this.pinned) ? 'true' : nothing;
+  private selectObservation(event: MouseEvent) {
+    const target = event.target as Element;
+    if (target.closest('button:not(.log-line), wa-copy-button, .log-menu')) return;
+    if (event.detail && !window.getSelection()?.isCollapsed) return;
+    const row = target.closest<HTMLElement>('[data-observation]');
+    if (!row) return;
+    const point = this.points[Number(row.dataset.observation) - 1];
+    if (point) this.dispatchEvent(new CustomEvent('select-observation', { detail: point }));
   }
 
-  private side(point?: Point) {
-    if (!point) return nothing;
-    return html`<span class="log-side ${point.side.tag}">${point.side.tag} ${point.side.val}:</span>`;
-  }
-
-  private prompt(arrow: '›' | '↳', point?: Point) {
-    if (!point) return html`<span class="log-prompt">${arrow}</span>`;
-    return html`<button class="log-prompt" data-event=${point.tag}
-      title=${point.display} aria-label="Show JSONL line ${point.sourceLine}"
-      @click=${() => this.dispatchEvent(new CustomEvent('show-observation', { detail: point }))}>${arrow}</button>`;
+  // Live calls add controls to the same Display text as a file or Timeline.
+  // Direct host calls and UI actions have no trace point.
+  private renderLine(point: Point | undefined, label?: string, controls?: TemplateResult) {
+    const delivered = point?.spans.some(span => span.kind === 'call' && span.end === point);
+    return html`<div class="log-observation ${label ? 'log-call' : ''} ${delivered ? 'log-import-output' : ''}"
+      data-observation=${point?.number ?? nothing} data-event=${point?.tag ?? nothing}
+      aria-current=${point && this.pinned === point.number ? 'true' : nothing}>
+      ${point ? html`<button class="log-line ${point.side.tag}"
+        aria-label="Select timeline event on line ${point.sourceLine}">${point.sourceLine}</button>` : nothing}
+      <code>${point?.display ?? label}</code>
+      ${controls}
+    </div>`;
   }
 
   private renderObservations(points?: Point[]) {
-    return points?.map(point => {
-      const delivered = point.spans.some(span => span.kind === 'call' && span.end === point);
-      // Display already includes the side label. Style it consistently with
-      // WIT calls without repeating it in the event text.
-      const event = point.display.slice(point.display.indexOf(': ') + 2);
-      return html`<div class="log-observation" aria-current=${this.current(point)}>
-        ${this.prompt(point.tag === 'Export' ? '›' : '↳', point)}
-        ${this.side(point)} <code class=${delivered ? 'log-import-output' : ''}>${event}</code>
-      </div>`;
-    });
+    return points?.map(point => this.renderLine(point));
   }
 
   // An import the UI called directly, e.g. a host resource's static, is the call it is under, so
@@ -347,20 +346,15 @@ export class ConsolePanel extends LitElement {
   private renderImport(entry: ImportEntry, same = false, exportNs?: number) {
     const duration = importDuration(entry);
     const lines = this.observations.lines.get(entry);
-    const subtask = lines?.start.tag === 'Call' && !lines.result ? lines.start : undefined;
     return html`${this.renderObservations(lines?.before)}<div class="log-import ${entry.status}"
       data-subtask=${entry.record.traceId ?? nothing} tabindex="-1">
-      ${same ? nothing : html`<div class="log-call" aria-current=${this.current(lines?.start, lines?.result)}>
-        ${this.prompt('↳', lines?.start)}${this.side(lines?.start)}
-        <code>${entry.record.label}</code>
-        ${subtask ? html`<span class="log-subtask">${subtask.callId}</span>` : nothing}
-        ${!entry.output || subtask?.spans[0]?.end ? nothing
-          : html`<span class="log-import-output" data-event=${lines?.result?.tag ?? nothing}>= <code>${entry.output}</code></span>`}
-        ${lines?.result && !entry.output ? html`<span class="muted" data-event=${lines.result.tag}>= ()</span>` : nothing}
+      ${same ? nothing : this.renderLine(lines?.start, entry.record.label, html`
         ${renderDefault(entry)}
         ${this.renderMenu(entry)}
         ${duration === undefined ? nothing : renderRecordedDuration(duration, exportNs)}
-      </div>`}
+      `)}
+      ${lines?.result ? this.renderLine(lines.result)
+        : !same && entry.output && (!lines || entry.failed) ? html`<div class="log-import-output">${entry.output}</div>` : nothing}
       ${same ? nothing : renderFrames(entry.frames)}
 
       ${entry.note === undefined ? nothing : html`<div class="log-note">${entry.note}</div>`}
@@ -400,10 +394,10 @@ export class ConsolePanel extends LitElement {
     this.requestUpdate();
   }
 
-  private renderMenu(entry: CallEntry | ImportEntry) {
+  private renderMenu(entry: ImportEntry) {
     const start = this.observations.lines.get(entry)?.start;
     const result = start?.spans[0]?.end;
-    if (entry.kind !== 'import' || entry.record.callKind === 'constructor' || !result || !entry.output) return nothing;
+    if (entry.record.callKind === 'constructor' || !result || !entry.output) return nothing;
     const open = this.menuFor === entry;
     return html`<div class=${open ? 'log-menu open' : 'log-menu'}>
       <button class="log-menu-trigger" title="Trace actions" aria-label="Trace actions" aria-haspopup="menu" aria-expanded=${open}
@@ -437,14 +431,12 @@ export class ConsolePanel extends LitElement {
     const timingImports = exportNs === undefined ? [] : imports.filter((i) => i.record.callKind !== 'drop');
     const timingOpen = this.timingFor === entry;
     const lines = this.observations.lines.get(entry);
+    const copy = entry.output ? html`<wa-copy-button class="log-copy" .value=${entry.output}></wa-copy-button>` : undefined;
     const elapsed = entry.elapsed === undefined || (lines && lines.start.at === undefined) ? undefined : `${entry.elapsed} ms`;
     const meta = entry.record?.kind === 'export' ? elapsed
       : elapsed === undefined ? entry.time : `${entry.time} · ${elapsed}`;
     return html`${this.renderObservations(lines?.before)}<div class="log-entry ${entry.status}">
-      <div class="log-call" aria-current=${this.current(lines?.start)}>
-        ${this.prompt('›', lines?.start)}${this.side(lines?.start)}
-        <code>${entry.label}</code>
-        ${this.renderMenu(entry)}
+      ${this.renderLine(lines?.start, entry.label, html`
         ${waiting ? html`<span class="log-meta waiting">waiting for an import</span>`
           : exportNs !== undefined && timingImports.length > 0 ? html`
               <button class="log-meta log-duration log-timing-toggle" type="button" aria-expanded=${timingOpen}
@@ -457,18 +449,18 @@ export class ConsolePanel extends LitElement {
               </button>`
           : duration !== undefined ? renderRecordedDuration(duration)
           : meta === undefined ? nothing : html`<span class="log-meta">${meta}</span>`}
-      </div>
+      `)}
       ${timingOpen && exportNs !== undefined && timingImports.length > 0 ? renderImportTiming(timingImports, exportNs) : nothing}
       ${imports.length > 0
         ? html`<div class="log-imports">${imports.map((i) => this.renderImport(i, isCall(i), exportNs))}</div>`
         : nothing}
       ${this.renderObservations(lines?.beforeResult)}
-      ${!entry.output
-        ? lines?.result ? this.renderObservations([lines.result]) : nothing
-        : html`<div class="log-output" data-event=${lines?.result?.tag ?? nothing} aria-current=${this.current(lines?.result)}>
-            ${this.side(lines?.result)}
+      ${lines?.result
+        ? this.renderLine(lines.result, undefined, copy)
+        : !entry.output || (lines && !entry.failed) ? nothing
+        : html`<div class="log-output">
             <pre>${entry.output}${renderDefault(entry.imports.find(isCall))}</pre>
-            <wa-copy-button class="log-copy" .value=${entry.output}></wa-copy-button>
+            ${copy}
           </div>`}
       ${renderFrames(entry.frames)}
     </div>`;

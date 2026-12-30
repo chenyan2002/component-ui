@@ -154,10 +154,11 @@ trace-activity {
   border-left: 1px dashed var(--axis);
 }
 .lane-mark {
+  --marker: var(--guest);
   top: calc(var(--lane-center) - 12px);
   background: var(--paper);
   border: 0;
-  color: var(--guest);
+  color: var(--marker);
   border-radius: 50%;
   width: 24px;
   height: 24px;
@@ -166,14 +167,13 @@ trace-activity {
   cursor: pointer;
   font: 16px / 24px system-ui, sans-serif;
 }
-.lane-mark.host, .lane-mark.shared { color: var(--host); }
+.lane-mark.host, .lane-mark.shared { --marker: var(--host); }
 .lane-mark[data-movable] {
   cursor: grab;
   touch-action: none;
   border-bottom: 2px solid currentColor;
   border-radius: 6px;
 }
-.lane-mark[data-moving] { background: color-mix(in srgb, var(--host) 16%, var(--paper)); }
 .lane-mark[data-movable]:active { cursor: grabbing; }
 .move-band, .move-target {
   position: absolute;
@@ -197,21 +197,71 @@ trace-activity {
 }
 .move-target.blocked, .move-hint.blocked { color: var(--wa-color-danger-on-quiet); }
 .move-hint { margin-inline: 8px; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lane-mark.linked { box-shadow: inset 0 0 0 1px currentColor; }
 .lane-label.set-member {
   color: var(--guest);
   background: var(--accent);
   box-shadow: inset 0 -3px var(--guest);
 }
-.lane-mark.chosen, .lane-mark:hover {
-  background: var(--accent);
-  outline: 2px solid currentColor;
+.wait-band {
+  position: absolute;
+  inset-block: 1px;
+  background: color-mix(in srgb, var(--guest) 11%, transparent);
+  border-inline: 1px solid color-mix(in srgb, var(--guest) 35%, transparent);
 }
-.lane-mark.set-member {
+.pair-key {
+  position: absolute;
+  top: 0;
+  right: 3px;
+  font: 600 9px/7px var(--wa-font-family-code);
+  text-align: center;
+}
+.pair-key::before, .pair-key::after { display: block; }
+.pair-key::before { content: 'R'; }
+.pair-key::after { content: 'W'; }
+.pair-life {
+  position: absolute;
+  top: 0;
+  height: 7px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--axis);
+  cursor: pointer;
+  z-index: 1;
+}
+.pair-life.writer { top: 7px; }
+.pair-life::before {
+  content: '';
+  position: absolute;
+  inset: 3px 0 auto;
+  height: 2px;
+  background: currentColor;
+  opacity: .65;
+}
+.pair-life.closed::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: -1px;
+  height: 6px;
+  border-right: 2px solid;
+}
+.pair-life:hover { color: var(--guest); background: var(--accent); }
+.pair-life:hover::before { opacity: 1; }
+.lane-mark:hover, .lane-mark.set-member { background: var(--accent); }
+.lane-label.delivered { background: var(--guest); color: var(--paper); }
+.lane-mark.delivered { box-shadow: inset 0 -3px var(--guest); }
+.lane-mark.linked {
+  outline: 1px dashed var(--marker);
+  outline-offset: -1px;
+}
+.lane-mark.chosen {
+  background: var(--marker);
   color: var(--paper);
-  background: var(--guest);
-  outline-color: var(--guest);
-  outline-offset: 2px;
+}
+.lane-mark.chosen:focus-visible {
+  outline: 2px solid var(--marker);
+  outline-offset: 1px;
 }
 .lane-span {
   position: absolute;
@@ -241,34 +291,19 @@ trace-activity {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: baseline;
-  gap: 1rem;
-  border-left: 1px solid var(--rule);
-  padding-left: 12px;
-  margin-left: 8px;
-  color: var(--wa-color-text-normal);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
   overflow: auto;
   line-height: 13px;
   max-height: 26px;
   overflow-wrap: anywhere;
 }
-.activity-detail > div:first-child { flex: 1; }
-.activity-detail code {
-  background: transparent;
-  white-space: pre-wrap;
-  padding: 0;
+.activity-detail:has(*) {
+  border-left: 1px solid var(--rule);
+  padding-left: 12px;
+  margin-left: 8px;
 }
-.activity-metrics {
-  max-width: 50%;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 12px;
-  align-items: center;
-  font-size: var(--wa-font-size-xs);
-  color: var(--axis);
-}
-.activity-metrics button { color: var(--guest); padding: 0; border: 0; height: auto; line-height: inherit; }
-.activity-metrics:not(:has(*)) { display: none; }
 .json-lines {
   flex: 1;
   display: flex;
@@ -289,8 +324,6 @@ trace-activity {
 .json-numbers .invalid { color: var(--wa-color-danger-on-quiet); }
 @container (max-width: 56rem) {
   .activity-key { display: none; }
-  .activity-detail { display: block; }
-  .activity-metrics { max-width: none; }
 }
 @container (max-width: 410px) {
   trace-pane .panel-header { padding-inline: 6px; }

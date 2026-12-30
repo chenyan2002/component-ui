@@ -1,4 +1,5 @@
 import type * as runtime from '@bytecodealliance/jco-cm-runtime/runtime';
+import type { HostCopies } from './host-copies';
 import type { AbiStore } from './abi-instrument';
 import type { CopyResult, EndKind } from './obj/interfaces/local-bindgen-abi';
 import { ResultClass, TupleClass, type StreamClass, type FutureClass, type Type as WitType } from './wit';
@@ -46,8 +47,9 @@ export function forwardedReader(value: unknown) {
 
 interface Job {
   drop: boolean;
-  run(native: Reader | Writer): Promise<void>;
-  reject(reason: Error): void;
+  run(native: Reader | Writer): void;
+  resolve(result?: Completion): void;
+  reject(reason: unknown): void;
 }
 
 // Serialize only the operations on this end. In particular a writer may be
@@ -57,13 +59,13 @@ export class MockEnd {
   private running = false;
   private closed = false;
   private finished = false;
-  private complete?: (completion: Completion) => void;
   private native?: Reader | Writer;
   // Keep the latest displayed value visible alongside the open controls,
   // even if later guest events push it out of the compact history.
   lastValue?: string;
 
-  constructor(readonly label: string, readonly type: Type, readonly end: EndKind, private readonly changed: () => void) {}
+  constructor(readonly label: string, readonly type: Type, readonly end: EndKind, private readonly changed: () => void,
+    private readonly copies: HostCopies) {}
 
   get bound() { return this.native !== undefined; }
   get pending() { return this.jobs.length; }
@@ -72,18 +74,22 @@ export class MockEnd {
 
   get cancellable() {
     const end = this.native;
-    return !!this.complete && !!end && end.isCopying() && !end.hasPendingEvent() &&
+    return this.running && !this.jobs[0].drop && !!end && end.isCopying() && !end.hasPendingEvent() &&
       end.getPendingBufferMeta().componentIdx === -1;
   }
 
-  // Interrupt only the active host copy. A queued cancel would wait behind
-  // the very operation it needs to unblock. Never take a ready result here.
+  collect() {
+    return !!this.native && this.copies.collect(this.native);
+  }
+
+  // Only interrupt a blocked copy. A ready result takes precedence.
   cancel() {
     const end = this.native;
     if (!end || !this.cancellable) return false;
     const { CopyState } = end.constructor as runtime.StreamEndConstructor | runtime.FutureEndConstructor;
     end.setCopyState(CopyState.CANCELLING_COPY);
     end.cancel();
+    this.copies.collect(end);
     return true;
   }
 
@@ -109,65 +115,58 @@ export class MockEnd {
 
   completed(completion: Completion, preview?: string) {
     if (preview !== undefined) this.lastValue = preview;
-    this.complete?.(completion);
+    this.finished = completion.result === 'dropped' ||
+      (this.type.kind === 'future' && completion.result === 'completed');
+    this.finish()?.resolve(completion);
+  }
+
+  failed(reason: unknown) {
+    this.finish()?.reject(reason);
   }
 
   stop() {
     this.closed = true;
     this.native = undefined;
-    this.complete = undefined;
     // A drop initiated here releases the end synchronously inside its job.
-    if (this.running && this.jobs[0]?.drop) return;
-    for (const job of this.jobs.splice(0)) {
-      job.reject(new Error(`${this.label} is closed`));
-    }
-  }
-
-  private async start() {
-    if (this.running) return;
-    this.running = true;
-    while (this.native && this.jobs.length) {
-      await this.jobs[0].run(this.native);
-    }
+    if (this.running && this.jobs[0].drop) return;
     this.running = false;
+    for (const job of this.jobs.splice(0)) job.reject(new Error(`${this.label} is closed`));
   }
 
-  private enqueue<T>(run: (native: Reader | Writer) => Promise<T>, drop = false): Promise<T> {
-    if (this.closing) {
-      return Promise.reject(new Error(`${this.label} is closed`));
-    }
-    return new Promise<T>((resolve, reject) => {
-      this.jobs.push({
-        drop, reject,
-        run: async native => {
-          try {
-            resolve(await run(native));
-          } catch (error) {
-            reject(error);
-          } finally {
-            this.jobs.shift();
-            this.changed();
-          }
-        },
-      });
-      this.changed();
-      void this.start();
-    });
+  // Release the active slot at HostDone. Replay may start the next action
+  // before the guest continues. Already queued UI jobs run after unwinding.
+  private finish() {
+    if (!this.running) return;
+    const job = this.jobs.shift();
+    this.running = false;
+    if (this.jobs.length) queueMicrotask(() => this.start());
+    this.changed();
+    return job;
   }
 
-  // A jco write promise can resolve as soon as it has installed a buffer.
-  // Wait for the same completion the recorder sees, including partial copies.
-  private async copy(start: () => Promise<unknown>): Promise<Completion> {
-    if (this.finished) throw new Error(`${this.label} already finished`);
-    const done = new Promise<Completion>(resolve => { this.complete = resolve; });
+  private start() {
+    const job = this.jobs[0];
+    if (this.running || !this.native || !job) return;
+    this.running = true;
     try {
-      const [completion] = await Promise.all([done, start()]);
-      this.finished = completion.result === 'dropped' ||
-        (this.type.kind === 'future' && completion.result === 'completed');
-      return completion;
-    } finally {
-      this.complete = undefined;
+      if (!job.drop && this.finished) throw new Error(`${this.label} already finished`);
+      job.run(this.native);
+      if (job.drop) this.finish()?.resolve();
+    } catch (err) {
+      if (this.jobs[0] === job) this.failed(err);
+      else throw err;
     }
+  }
+
+  private enqueue(run: Job['run'], drop: true): Promise<void>;
+  private enqueue(run: Job['run']): Promise<Completion>;
+  private enqueue(run: Job['run'], drop = false): Promise<void | Completion> {
+    if (this.closing) return Promise.reject(new Error(`${this.label} is closed`));
+    return new Promise((resolve, reject) => {
+      this.jobs.push({ drop, run, resolve, reject });
+      this.changed();
+      this.start();
+    });
   }
 
   write(value: unknown): Promise<Completion> {
@@ -176,11 +175,7 @@ export class MockEnd {
       return Promise.reject(new Error('Expected a list of stream items'));
     }
     const items = this.type.kind === 'future' ? [value] : Array.from(value as ArrayLike<unknown>);
-    return this.enqueue(native => {
-      const writer = native as Writer;
-      return this.copy(() => 'hostWrite' in writer
-        ? writer.hostWrite({ value: items[0] }) : writer.writeMany(items));
-    });
+    return this.enqueue(native => this.copies.mockCopy(this.label, native, items));
   }
 
   read(capacity = 1): Promise<Completion> {
@@ -189,13 +184,7 @@ export class MockEnd {
         (this.type.kind === 'future' && capacity !== 1)) {
       return Promise.reject(new Error(`Invalid read capacity for ${this.label}`));
     }
-    return this.enqueue(native => {
-      const reader = native as Reader;
-      // jco accepts a zero-length read only with rejectLength. Use the ABI
-      // maximum so the readiness check never rejects a valid pending write.
-      return this.copy(() => 'hostRead' in reader ? reader.hostRead({})
-        : reader.read(capacity === 0 ? { count: 0, rejectLength: maxStreamLength } : capacity));
-    });
+    return this.enqueue(native => this.copies.mockCopy(this.label, native, capacity));
   }
 
   async *drain(capacity = 4096) {
@@ -209,7 +198,7 @@ export class MockEnd {
   }
 
   drop(): Promise<void> {
-    return this.enqueue(async native => {
+    return this.enqueue(native => {
       if ('hostDrop' in native) native.hostDrop();
       else {
         // A peer drop can also finish a future whose value was never requested.
@@ -221,6 +210,8 @@ export class MockEnd {
 }
 
 export class MockEnds extends EventTarget {
+  // During replay a ready copy can wait for the host to collect it.
+  deferCompletion?: (end: MockEnd, collect: () => void) => boolean;
   // Replay names new host pairs from the recorded WAVE value. Parsing an
   // invalid argument must not reserve its label in Γ.
   recordedLabels?: WeakMap<object, string>;
@@ -240,7 +231,7 @@ export class MockEnds extends EventTarget {
 
   register(label: string, type: Type, value: object) {
     if (!(value instanceof MockStream || value instanceof MockFuture)) return;
-    this.writable.set(label, new MockEnd(label, type, 'writable', this.changed));
+    this.writable.set(label, new MockEnd(label, type, 'writable', this.changed, this.abi.copies));
     this.unbound.set(label, value);
     this.changed();
   }
@@ -288,7 +279,7 @@ export class MockEnds extends EventTarget {
   accept(label: string, type: Type) {
     const reader = this.abi.pairs.reader(label);
     if (!reader || this.readable.has(label)) return;
-    const end = new MockEnd(label, type, 'readable', this.changed);
+    const end = new MockEnd(label, type, 'readable', this.changed, this.abi.copies);
     end.bind(reader);
     this.readable.set(label, end);
     this.changed();
