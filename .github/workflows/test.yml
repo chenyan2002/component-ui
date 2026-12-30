@@ -2,7 +2,7 @@ name: Test
 
 on:
   pull_request:
-  # Pushes to main run these tests through the deploy workflow, before deploying.
+  # Pushes to main and p3 run these tests before deploying.
   workflow_call:
 
 jobs:
