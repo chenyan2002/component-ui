@@ -27,6 +27,9 @@ import { observations } from '../recording';
 // The core runs headless in Node: no DOM, the same WASI as the browser, and imports that wait
 // for an answer. Built and run by `npm run test:node`.
 
+// A cold Cargo cache can require downloads. Resolve the fixtures once before test timers start.
+const proxyRoot = findProxyRoot();
+
 interface Session {
   component: LoadedComponent;
   ctx: ExportsContext;
@@ -631,7 +634,7 @@ test('host streams and futures keep their labels when lowered into the guest', a
   assert.equal(formatValue(driver.registry, WIT.ErrorContext, 7), '#error-context-1');
 });
 
-function proxyRoot() {
+function findProxyRoot() {
   const metadata = JSON.parse(execFileSync('cargo', [
     'metadata', '--manifest-path', 'crates/bindgen/Cargo.toml', '--format-version', '1',
     '--locked', '--filter-platform', 'wasm32-wasip2',
@@ -641,12 +644,12 @@ function proxyRoot() {
 }
 
 async function proxyGuest(name: string) {
-  const path = new URL(`tests/fixtures/${name}/guest.wat`, proxyRoot());
+  const path = new URL(`tests/fixtures/${name}/guest.wat`, proxyRoot);
   return loadComponent(nodePlatform, await parse(await readFile(path, 'utf8')));
 }
 
 function proxyRecording(name: string) {
-  return readFile(new URL(`crates/trace/samples/${name}.trace`, proxyRoot()), 'utf8');
+  return readFile(new URL(`crates/trace/samples/${name}.trace`, proxyRoot), 'utf8');
 }
 
 async function proxyTrace(name: string) {
