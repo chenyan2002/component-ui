@@ -6,10 +6,10 @@ use crate::{document, pairs::Pairs};
 use abi_proxy::{Error, LocalGamma, Op, Record, Runtime, Site, Writer};
 use gamma::{Elaborated, EndKind, EndPair, Gamma, Kind, Location, Place, ResourceType, Sender};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::mem::{Discriminant, discriminant};
 use std::time::Instant;
-use trace::{CopyResult, Cursor, Event, HostDone, HostRead, HostWrite, Line, Side, WaitableEvent};
+use trace::{CopyResult, Cursor, Event, HostDone, HostRead, HostWrite, Line, Side};
 
 fn gamma_err(e: gamma::Error) -> Error {
     Error(e.to_string())
@@ -96,13 +96,8 @@ impl Clock {
 }
 
 // Keep the per-object part of the DAG after releasing the global cursor.
-// A guest observation can join several chains through its 'with' field.
-fn objects(line: &Line) -> impl Iterator<Item = &String> {
-    let owner = match &line.side {
-        Side::Host(name) => Some(name),
-        Side::Guest(_) => None,
-    };
-    owner.into_iter().chain(&line.with)
+fn objects(line: &Line) -> impl Iterator<Item = &str> {
+    line.host_object().into_iter().chain(line.pairs())
 }
 
 struct Observations {
@@ -309,25 +304,15 @@ impl Session {
             for (i, line) in lines.iter().enumerate() {
                 for label in objects(line) {
                     chains
-                        .entry(label.clone())
+                        .entry(label.to_owned())
                         .or_insert_with(VecDeque::new)
                         .push_back((i as u32 + 1, discriminant(&line.event)));
                 }
-                match &line.event {
-                    Event::Ret(ret) => answers
-                        .entry(ret.subtask.clone())
+                if let Some((subtask, ret)) = line.event.subtask_result() {
+                    answers
+                        .entry(subtask.to_owned())
                         .or_default()
-                        .push_back(ret.ret.clone()),
-                    event => {
-                        if let Some(ready) = event.ready()
-                            && let WaitableEvent::Subtask(result) = &ready.event
-                        {
-                            answers
-                                .entry(ready.source.clone())
-                                .or_default()
-                                .push_back(result.ret.clone());
-                        }
-                    }
+                        .push_back(ret.map(str::to_owned));
                 }
             }
             Cursor::new(lines)
@@ -459,6 +444,12 @@ impl GuestSession for Session {
             .map_err(|e| e.to_string())
     }
 
+    fn relate_reader(&self, label: String, sender: Sender) -> Result<(), String> {
+        let name = end_name(&label).map_err(|e| e.0)?;
+        self.gamma().relate_reader(name, sender);
+        Ok(())
+    }
+
     fn elab(
         &self,
         handle: String,
@@ -542,22 +533,8 @@ impl GuestSession for Session {
         self.hook(|rt| rt.export(&task, method, args))
     }
 
-    fn export_ret(
-        &self,
-        task: String,
-        value: Option<String>,
-        handed: Vec<String>,
-    ) -> Result<(), String> {
-        self.hook(|rt| {
-            let mut seen = HashSet::new();
-            for label in &handed {
-                if !seen.insert(label) {
-                    return Err(Error(format!("repeated object {label}")));
-                }
-                rt.handed(end_name(label)?);
-            }
-            rt.export_ret(&task, value)
-        })
+    fn export_ret(&self, task: String, value: Option<String>) -> Result<(), String> {
+        self.hook(|rt| rt.export_ret(&task, value))
     }
 
     fn before(&self, site: u32, thread: u32, a: u32, b: u32, c: u32) -> Result<(), String> {
@@ -711,12 +688,12 @@ impl GuestSession for Session {
                 // A guest-created pair starts entirely inside the guest.
                 let name = gamma.open(kind.clone(), None, None).map_err(gamma_err)?;
                 gamma
-                    .attach_end(&name, &kind, EndKind::Writable)
+                    .move_end(&name, &kind, EndKind::Writable, Place::Guest)
                     .map_err(gamma_err)?;
                 name
             };
             gamma
-                .attach_end(&label, &kind, EndKind::Readable)
+                .move_end(&label, &kind, EndKind::Readable, Place::Guest)
                 .map_err(gamma_err)?;
             rt.mode_mut()
                 .trace_mut()
@@ -747,11 +724,9 @@ impl GuestSession for Session {
             if ends.readable == Some(to) {
                 return Ok(());
             }
-            match to {
-                Place::Guest => gamma.attach_end(name, &kind, EndKind::Readable),
-                Place::Out => gamma.detach_end(name, &kind, EndKind::Readable),
-            }
-            .map_err(gamma_err)
+            gamma
+                .move_end(name, &kind, EndKind::Readable, to)
+                .map_err(gamma_err)
         })
     }
 

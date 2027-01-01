@@ -217,12 +217,12 @@ test('--trace records resource methods, results and drops and checks them on rep
   const entries = observations(written);
   assert.deepEqual(entries.slice(0, 7), [
     { side: { Guest: '#task-1' }, Export: { method: 'new exports/x', args: ['5'] } },
-    { side: { Host: '#task-1' }, ExportRet: { ret: '#x-1' } },
-    { side: { Guest: '#task-2' }, Export: { method: 'exports/x.get-a', args: ['#borrow-x-1'] } },
+    { side: { Host: '#task-1' }, effects: [{ Bind: '#x-1' }], ExportRet: { ret: '#x-1' } },
+    { side: { Guest: '#task-2' }, effects: [{ Borrow: '#x-1' }], Export: { method: 'exports/x.get-a', args: ['#borrow-x-1'] } },
     { side: { Host: '#task-2' }, ExportRet: { ret: '5' } },
     { side: { Guest: '#task-3' }, Export: { method: 'exports.test-imports', args: [] } },
     { side: { Guest: '#task-3' }, Call: { subtask: '#subtask-1', method: 'new imports/y', args: ['10'] } },
-    { side: { Guest: '#task-3' }, Ret: { subtask: '#subtask-1', ret: '#y-1' } },
+    { side: { Guest: '#task-3' }, effects: [{ Bind: '#y-1' }], Ret: { subtask: '#subtask-1', ret: '#y-1' } },
   ]);
   assert.deepEqual(entries.slice(-2), [
     { side: { Host: '#task-3' }, ExportRet: { ret: 'ok' } },

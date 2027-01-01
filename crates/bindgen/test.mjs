@@ -35,7 +35,7 @@ for (const name of readdirSync(samples).filter(name => name.endsWith('.trace')))
     const { observations, skipped } = inspect(text);
     const formatted = observations.map(row => {
       assert.equal(row.raw, source[row.sourceLine - 1]);
-      return `${row.number} [${row.predecessors.join(' ')}] ${row.display}\n`;
+      return `${row.number} [${row.causal.join(' ')}] ${row.display}\n`;
     }).join('');
     assert.equal(formatted, sample(name.replace(/\.trace$/, '.txt')));
     if (name === 'skipped.trace') {
@@ -50,6 +50,40 @@ for (const name of readdirSync(samples).filter(name => name.endsWith('.trace')))
 
 const yieldLine = '{"side":{"Guest":"#task-1"},"ThreadYield":null}';
 
+test('analysis numbers causal and additional stability edges over kept observations', t => {
+  const lines = [
+    '{"side":{"Guest":"#a"},"Export":{"method":"m.run","args":[]}}',
+    '{"side":{"Host":"#s"},"HostWrite":{"items":"[1]"}}',
+    '{"side":{"Guest":"#a"},"Read":{"end":"#s","len":1,"result":{"Copied":{"count":1,"result":"Completed"}}}}',
+  ];
+  const { observations } = inspect([lines[0], 'noise', ...lines.slice(1)].join('\n'));
+  assert.deepEqual(observations.map(o => [o.sourceLine, [...o.causal], [...o.stability]]), [
+    [1, [], []], [3, [], [1]], [4, [1, 2], []],
+  ]);
+  const cursor = own(t, Cursor.parse(lines.join('\n')));
+  for (const i of [1, 0, 2]) cursor.push(lines[i]);
+  cursor.finish();
+});
+
+test('typed effects retain repeated borrows and distinguish candidates from exact ends', () => {
+  const side = { Guest: '#a' };
+  const rows = [
+    { side, effects: [{ Bind: '#x' }], Export: { method: 'run', args: ['#x'] } },
+    { side, effects: [{ Borrow: '#x' }, { Borrow: '#x' }], Call: {
+      method: 'f', subtask: '#b', args: ['#borrow-x', '#borrow-x'],
+    } },
+    ...['@0:1', '#s'].map(end => ({
+      side, effects: [{ Writable: '#candidate' }, { Readable: '#other' }],
+      Read: { end, len: 1, result: 'Blocked' },
+    })),
+  ];
+  const { observations: [, call, raw, exact] } = inspect(rows.map(row => JSON.stringify(row)).join('\n'));
+  assert.deepEqual(call.effects, [{ tag: 'borrow', val: '#x' }, { tag: 'borrow', val: '#x' }]);
+  assert.deepEqual([...call.causal], [1]);
+  assert.deepEqual(raw.pairs, ['#candidate']);
+  assert.deepEqual(exact.pairs, ['#s']);
+});
+
 test('inspection preserves u64 timing, explicit nulls and omitted fields', () => {
   const raw = '{"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-1","ret":null},"at":18446744073709551615,"overhead":9007199254740993,"called_at":9007199254740994,"returned_at":9007199254740995}';
   const { observations: [row, other] } = inspect(raw + '\r\n' + yieldLine);
@@ -57,7 +91,7 @@ test('inspection preserves u64 timing, explicit nulls and omitted fields', () =>
   assert.deepEqual([row.at, row.overhead, row.calledAt, row.returnedAt],
     [18446744073709551615n, 9007199254740993n, 9007199254740994n, 9007199254740995n]);
   assert.equal(other.at, undefined);
-  assert.deepEqual(other.with, []);
+  assert.deepEqual(other.effects, []);
   assert.deepEqual(other.side, { tag: 'guest', val: '#task-1' });
 });
 
@@ -65,8 +99,8 @@ test('inspection diagnoses invalid rows and replay rejects them before execution
   for (const invalid of [
     'stdout', '{"ThreadYield":null}', '{"side":{"Guest":"#task-1"},"Unknown":null}',
     '{"side":{"Host":"#task-1"},"ThreadYield":null}',
-    '{"side":{"Guest":"#task-1"},"with":["#a","#a"],"ThreadYield":null}',
-    '{"side":{"Host":"#a"},"with":["#a"],"HostReadableDrop":null}',
+    '{"side":{"Guest":"#task-1"},"effects":[{"Unknown":"#a"}],"ThreadYield":null}',
+    '{"side":{"Host":"#a"},"effects":["#a"],"HostReadableDrop":null}',
     '{"side":{"Guest":"#task-1"},"ThreadYield":null,"Callback":null}',
     '{"side":{"Guest":"#task-1"},"ThreadYield":null,"ThreadYield":null}',
   ]) {
@@ -126,7 +160,7 @@ test('interleaved sessions keep separate labels and preserve the accepted prefix
   assert.equal(answer, undefined);
   const prefix = recording.snapshot();
   recording.ret(id, '2', undefined);
-  recording.exportRet(task, '2', []);
+  recording.exportRet(task, '2');
   const text = recording.finish();
   assert.throws(() => recording.openExport(), /session finished/);
 
@@ -140,7 +174,7 @@ test('interleaved sessions keep separate labels and preserve the accepted prefix
   assert.equal(JSON.parse(first.divergentEvent()).Ret.ret, '3');
   assert.equal(second.divergentEvent(), undefined);
   second.ret(id, '2', undefined);
-  second.exportRet(task, '2', []);
+  second.exportRet(task, '2');
   assert.equal(second.finish(), text);
 });
 
@@ -154,7 +188,7 @@ test('replay preserves optional timing fields at full u64 precision', t => {
   const replay = own(t, Session.replay([], false, text));
   const { task, id } = begin(replay);
   replay.ret(id, '2', { calledAt: 1n, returnedAt: 2n });
-  replay.exportRet(task, '2', []);
+  replay.exportRet(task, '2');
   assert.equal(replay.finish(), text);
 });
 
@@ -233,7 +267,8 @@ test('pair IDs stay local and stream and future labels survive a handoff to the 
   session.moveReader(label, 'out');
   assert.deepEqual(session.pairBindings(), [[label, { readable: 'out', writable: undefined }]]);
   assert.equal(session.pairLabel(2, 4), label);
-  session.exportRet(task, label, [label]);
+  session.relateReader(label, 'guest');
+  session.exportRet(task, label);
   session.hostRead(label, 2);
   session.hostDone(label, 1, '[7]', 'completed');
   assert.equal(session.dropEnd(label, 'readable'), 'out');
@@ -242,9 +277,9 @@ test('pair IDs stay local and stream and future labels survive a handoff to the 
   const text = session.finish();
   assert.ok(!text.includes(String(id)));
   const { observations } = inspect(text);
-  assert.deepEqual(observations[1].with, [label]);
-  assert.deepEqual([...observations[2].predecessors], [2]);
-  assert.deepEqual([...observations[4].predecessors], [4]);
+  assert.deepEqual(observations[1].effects, [{ tag: 'readable', val: label }]);
+  assert.deepEqual([...observations[2].causal], [2]);
+  assert.deepEqual([...observations[4].causal], [4]);
 });
 
 test('two guests can use the same handle for different pairs at the same time', async t => {

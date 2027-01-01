@@ -212,7 +212,7 @@
 {"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-8","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-1","200"]},"at":255032750,"overhead":148751}
 {"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-8","ret":"ok"},"at":255162958,"overhead":95958}
 {"side":{"Guest":"#task-1"},"GuestDrop":"#request-1","at":255256416,"overhead":81375}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:5","len":33,"result":"Blocked"},"at":255407125,"overhead":80709}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Write":{"end":"@0:5","len":33,"result":"Blocked"},"at":255407125,"overhead":80709}
 {"side":{"Guest":"#task-1"},"WaitableSetPoll":null,"at":255520916,"overhead":98625}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Yield","at":255574375,"overhead":50584}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"},"at":255722208,"overhead":113833}
@@ -227,11 +227,11 @@
 {"side":{"Host":"#future-2"},"HostWritableDrop":null,"at":257085625,"overhead":47917}
 {"side":{"Guest":"#task-1"},"Callback":null,"at":257144791,"overhead":33541}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257185000,"overhead":36334}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}},"at":257225583,"overhead":33958}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Callback":{"source":"@0:5","event":{"StreamWrite":{"count":33,"result":"Completed"}}},"at":257225583,"overhead":33958}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":257278250,"overhead":35626}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":257316083,"overhead":28875}
 {"side":{"Host":"#stream-1"},"HostReadableDrop":null,"at":257374458,"overhead":30709}
-{"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}},"at":257421208,"overhead":32916}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"Callback":{"source":"@0:7","event":{"FutureWrite":"Completed"}},"at":257421208,"overhead":32916}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":257464958,"overhead":32041}
 </script>
 <script type="application/jsonl" id="stream">
@@ -248,7 +248,7 @@
 {"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-5","method":"wasi:http/types/response@0.3.2.set-status-code","args":["#borrow-response-1","200"]},"at":4497167,"overhead":37291}
 {"side":{"Guest":"#task-1"},"Ret":{"subtask":"#subtask-5","ret":"ok"},"at":4675875,"overhead":14500}
 {"side":{"Guest":"#task-1"},"GuestDrop":"#request-1","at":4704500,"overhead":15667}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Write":{"end":"@0:4","len":88,"result":"Blocked"},"at":5113917,"overhead":14918}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Write":{"end":"@0:4","len":88,"result":"Blocked"},"at":5113917,"overhead":14918}
 {"side":{"Guest":"#task-1"},"WaitableSetPoll":null,"at":5148667,"overhead":21792}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Yield","at":5162125,"overhead":11791}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"ok(#response-1)"},"at":5211792,"overhead":37667}
@@ -265,11 +265,11 @@
 {"side":{"Host":"#future-2"},"HostWritableDrop":null,"at":6928792,"overhead":12958}
 {"side":{"Guest":"#task-1"},"Callback":null,"at":6960125,"overhead":13249}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":6974458,"overhead":12625}
-{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Callback":{"source":"@0:4","event":{"StreamWrite":{"count":88,"result":"Completed"}}},"at":6992750,"overhead":13376}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#stream-1"}],"Callback":{"source":"@0:4","event":{"StreamWrite":{"count":88,"result":"Completed"}}},"at":6992750,"overhead":13376}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Wait","at":7015250,"overhead":13250}
 {"side":{"Host":"#stream-1"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":7029667,"overhead":9584}
 {"side":{"Host":"#stream-1"},"HostReadableDrop":null,"at":7063917,"overhead":9584}
-{"side":{"Guest":"#task-1"},"with":["#future-1"],"Callback":{"source":"@0:6","event":{"FutureWrite":"Completed"}},"at":7087625,"overhead":11583}
+{"side":{"Guest":"#task-1"},"effects":[{"Readable":"#future-1"}],"Callback":{"source":"@0:6","event":{"FutureWrite":"Completed"}},"at":7087625,"overhead":11583}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":7105292,"overhead":11875}
 </script>
 <script type="application/jsonl" id="overlap">
@@ -309,11 +309,11 @@
 <script type="application/jsonl" id="handoff">
 {"side":{"Guest":"#task-5"},"Export":{"method":"test:p3s/api.produce","args":["6"]},"at":2692875,"overhead":7084}
 {"side":{"Guest":"#task-5"},"Write":{"end":"@0:2","len":6,"result":"Blocked"},"at":2704625,"overhead":7583}
-{"side":{"Host":"#task-5"},"with":["#stream-5"],"ExportRet":{"ret":"#stream-5"},"at":2717917,"overhead":10959}
+{"side":{"Host":"#task-5"},"effects":[{"Readable":"#stream-5"}],"ExportRet":{"ret":"#stream-5"},"at":2717917,"overhead":10959}
 {"side":{"Host":"#stream-5"},"HostRead":{"capacity":64},"at":2727459,"overhead":5917}
 {"side":{"Host":"#stream-5"},"HostDone":{"count":6,"items":"[1, 2, 3, 4, 5, 6]","result":"Completed"},"at":2734584,"overhead":5167}
 {"side":{"Host":"#stream-5"},"HostRead":{"capacity":64},"at":2740709,"overhead":5209}
-{"side":{"Guest":"#task-5"},"with":["#stream-5"],"WaitableSetWaitRet":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}},"at":2747709,"overhead":5667}
+{"side":{"Guest":"#task-5"},"effects":[{"Readable":"#stream-5"}],"WaitableSetWaitRet":{"source":"@0:2","event":{"StreamWrite":{"count":6,"result":"Completed"}}},"at":2747709,"overhead":5667}
 {"side":{"Guest":"#task-5"},"CallbackCode":"Exit","at":2755000,"overhead":6166}
 {"side":{"Host":"#stream-5"},"HostDone":{"count":0,"items":"[]","result":"Dropped"},"at":2762250,"overhead":4542}
 {"side":{"Host":"#stream-5"},"HostReadableDrop":null,"at":2767792,"overhead":4333}
@@ -370,6 +370,7 @@ const guest = 'Guest'
 const hostEvents = ['HostWrite', 'HostRead', 'HostDone', 'HostReadableDrop', 'HostWritableDrop', 'ExportRet']
 const guestEvents = ['Export', 'HostDrop', 'Call', 'Ret', 'GuestDrop', 'GuestReadableDrop', 'GuestWritableDrop',
   'WaitableSetNew', 'WaitableJoin', 'WaitableSetDrop', 'WaitableSetWaitStart', 'WaitableSetWaitRet', 'WaitableSetPoll',
+  'TaskReturn', 'ThreadYieldStart', 'SubtaskCancelStart', 'ReadStart', 'WriteStart',
   'ThreadYield', 'Read', 'Write', 'CancelRead', 'CancelWrite', 'SubtaskCancel', 'CallbackCode', 'Callback']
 const label = s => typeof s === 'string' && s.startsWith('#')
 const colors = ['#1b55cb', '#007666', '#8040bc', '#a45009', '#b02b62']
@@ -395,7 +396,14 @@ function parse(text) {
     const tags = object(line) ? Object.keys(line).filter(k =>
       hostEvents.includes(k) || guestEvents.includes(k)) : []
     const tag = tags[0], body = line?.[tag], chain = host ?? guest
-    const ends = line?.with === undefined ? [] : line.with
+    const end = tag === 'GuestReadableDrop' || tag === 'GuestWritableDrop' ? body : body?.end ??
+      (body?.event && Object.keys(body.event).some(k => /^(Stream|Future)(Read|Write)$/.test(k)) ? body.source : undefined)
+    const effects = line?.effects ?? []
+    const ends = label(end) ? [end] : Array.isArray(effects) && [...new Set(effects.flatMap(effect => {
+      if (effect?.Readable) return [effect.Readable]
+      if (effect?.Writable && (end || tag === 'Export')) return [effect.Writable]
+      return []
+    }))]
     const valid = (host ? hostEvents : guestEvents).includes(tag) &&
       (tag !== 'HostDrop' || label(body)) &&
       (!['HostReadableDrop', 'HostWritableDrop'].includes(tag) || body === null)
@@ -615,7 +623,7 @@ function analyze(events) {
 const ret = v => v == null ? '()' : v, call = (m, a) => `${m}(${a.join(', ')})`
 const ended = r => r === 'Dropped' ? ', dropped' : r === 'Cancelled' ? ', cancelled' : ''
 const returned = r => r === 'Blocked' ? ' -> blocked' : ` -> ${r.Copied.count}${ended(r.Copied.result)}`
-const copy = (op, d) => `${d.len == null ? 'future' : 'stream'}.${op} ${d.end}${d.len == null ? '' : ' ' + d.len}${returned(d.result)}`
+const copy = (op, d) => `${d.len == null ? 'future' : 'stream'}.${op} ${d.end}${d.len == null ? '' : ' ' + d.len}${d.result === undefined ? ' start' : returned(d.result)}`
 const delivered = e => {
   const k = typeof e.event === 'string' ? e.event : Object.keys(e.event)[0], v = e.event[k]
   if (k === 'Subtask') return `${e.source} -> ${ret(v.ret)}`
@@ -637,7 +645,12 @@ const EVENTS = {
   WaitableSetWaitStart: () => 'waitable-set.wait',
   WaitableSetWaitRet: d => `waitable-set.wait -> ${delivered(d)}`,
   WaitableSetPoll: d => `waitable-set.poll -> ${d == null ? 'none' : delivered(d)}`,
+  TaskReturn: () => 'task.return',
+  ThreadYieldStart: () => 'thread.yield start',
   ThreadYield: () => 'thread.yield',
+  SubtaskCancelStart: d => `subtask.cancel ${d} start`,
+  ReadStart: d => copy('read', d),
+  WriteStart: d => copy('write', d),
   Read: d => copy('read', d),
   Write: d => copy('write', d),
   CancelRead: d => `cancel-read ${d.end}${returned(d.result)}`,

@@ -10,13 +10,14 @@ its own memory and live jco pair lookup.
 ## Shared definitions
 
 [Cargo.toml](Cargo.toml) uses the rewriter, runtime, label rules and trace
-reader from [proxy-component `1db149f`](https://github.com/chenyan2002/proxy-component/tree/1db149f46fc3267cf898983d7c018e521c4bb9d5).
+reader from the sibling `../proxy-component` checkout. The local build
+requires its Γ reader transfer API and support for writes converted at completion.
 Run `npm run build:bindgen` at the repository root to sync [wit/deps](wit/deps)
 from Cargo's checkout, then build and transpile the component into [src/obj](../../src/obj).
 The tests check that both WIT files match the checkout.
 
 - `proxy:util/gamma-types` defines resource ownership, senders and elaborated
-  handles. `proxy:recorder/types@0.1.0` defines trace sides and copy results.
+  handles. `proxy:recorder/types@0.1.0` defines trace sides, effects and copy results.
   [wit-bindgen](src/lib.rs) maps these directly to `gamma::types` and `trace::types`.
 - The local session methods return recoverable errors for invalid user input.
   They access the same Γ as the ABI hooks. Each label prefix has its own
@@ -36,7 +37,7 @@ import { createBindgen } from './crates/bindgen/index.mjs';
 const { trace: { inspect, Cursor } } = await createBindgen();
 const { observations, skipped } = inspect(text);
 for (const row of observations) {
-  console.log(row.number, row.sourceLine, row.display, row.predecessors);
+  console.log(row.number, row.sourceLine, row.display, row.causal, row.stability);
 }
 ```
 
@@ -45,6 +46,12 @@ predecessors start at one. `sourceLine` counts physical lines, including
 those reported in `skipped`. Keep `text` for repairs and `row.raw` for lossless
 reordering. The timing fields `at`, `overhead`, `calledAt` and `returnedAt` are
 optional `bigint` values in nanoseconds.
+
+`trace::analyze` supplies two disjoint predecessor lists. The cursor uses
+`causal`. The union of `causal` and `stability` gives the conservative order
+for preserving guest observations. `effects` preserves the typed resource and
+pair effects in source order. `pairs` contains the additional replay chains
+from `Line::pairs()`. An exact guest end supersedes raw-handle candidates.
 
 `Cursor.parse(text)` and `Session.replay` reject malformed nonblank lines.
 The cursor's `next()`, `nextOf(side)` and `pending()` return JSON strings or
@@ -70,7 +77,7 @@ try {
   const task = session.openExport();
   session.startExport(task, 'm.run', ['1']);
   const value = await guest.run(1);
-  session.exportRet(task, String(value), []);
+  session.exportRet(task, String(value));
   console.log(session.finish());
 } finally {
   session[Symbol.dispose]();
@@ -78,7 +85,13 @@ try {
 ```
 
 The example assumes a numeric argument and return. Pass WAVE strings at WIT
-boundaries. For replay, use `Session.replay(sites, true, text)` and a fresh
+boundaries. Walk the transferred value in WIT order, calling `relate` for
+resources and `relateReader(label, sender)` for stream and future readers.
+The recorder saves both kinds of effects until result delivery. For host writes,
+relate only the accepted prefix immediately before `hostDone`. `openPair` and
+`moveReader` update live locations independently of this walk.
+
+For replay, use `Session.replay(sites, true, text)` and a fresh
 guest. Each session owns its labels, calls, pair bindings and cursor.
 By default, `replay` and `replayPrefix` enforce JSONL order across independent chains.
 The session checks the next scheduled side before the cursor validates the
@@ -95,8 +108,8 @@ drop labels and export results. If an event no longer matches the cursor,
 the session switches to live recording with its existing bindings.
 `releaseSchedule()` lets the scheduler make the same switch when it cannot
 make progress. In relaxed mode `nextOnObject(label)` continues tracking the
-one-based observation number on each host object's chain, including `with`
-events. A changed operation ends reuse on that chain. The host supplies any
+one-based observation number on each host object's chain, including guest
+operations on that pair. A changed operation ends reuse on that chain. The host supplies any
 remaining answers and missing inputs.
 
 - Wrap a guest resource destructor in `startResourceDrop(handle)` and

@@ -1,5 +1,4 @@
 import type { Observation } from './obj/interfaces/local-bindgen-trace';
-import { labelsOf } from './wave';
 
 export function duration(ns: bigint): string {
   if (ns < 1000n) return ns + ' ns';
@@ -32,9 +31,10 @@ export interface Point extends Observation {
   set?: string;
   member?: string;
   source?: string;
-  // Only a named end confirmed by the object chain identifies a pair.
+  // A raw guest handle never establishes identity, even with one candidate.
   pair?: string;
-  // Additional lanes for this column, including pairs passed in WAVE values.
+  // Actual transfers, separate from candidate pairs on raw guest operations.
+  handoffs: string[];
   shared: string[];
   // The task, subtask or resource of a corresponding WIT log entry.
   callId?: string;
@@ -115,32 +115,17 @@ export function timeline(observations: Observation[]) {
     }
   }
 
-  // A trace may rename the pairs. Learn their labels from the whole recording
-  // so an operation (even a final drop) identifies a handle in an earlier value.
-  const pairs = new Set<string>();
-  const events = observations.map(observation => {
-    // Only read event shape and string identities from JSON. All clocks are
-    // u64s supplied directly by Rust, including timestamps past 2^53.
+  let guestIndex = 0;
+  for (const observation of observations) {
     const raw = JSON.parse(observation.raw);
     const tag = Object.keys(raw).find(key => /^[A-Z]/.test(key))!;
-    for (const label of observation.with) pairs.add(label);
-    if (observation.side.tag === 'host' && tag !== 'ExportRet') pairs.add(observation.side.val);
-    return { observation, tag, body: raw[tag], set: raw.set };
-  });
-  let guestIndex = 0;
-  for (const { observation, tag, body, set } of events) {
-    // Passing an end is visible on its lane without adding a DAG dependency
-    // or changing the candidate ends used to match blocked operations.
-    const shared = new Set(observation.with);
-    const values = body?.args ?? [body?.ret ?? body?.event?.Subtask?.ret ?? body?.result?.Returned?.ret ?? body?.items];
-    for (const value of values) {
-      if (typeof value !== 'string' || !value.includes('#')) continue;
-      for (const id of labelsOf(value)) {
-        const label = '#' + id;
-        // Fresh labels are recognizable even before the first operation.
-        if (pairs.has(label) || /^(stream|future)-\d+$/.test(id)) shared.add(label);
-      }
-    }
+    const body = raw[tag];
+    const set = raw.set;
+    const delivery = tag === 'Export' || tag === 'ExportRet' || tag === 'Call' || tag === 'Ret' ||
+      tag === 'HostDone' || body?.event?.Subtask || body?.result?.Returned;
+    const handoffs = delivery ? observation.effects.flatMap(({ tag, val }) =>
+      tag === 'readable' || tag === 'writable' ? [val] : []) : [];
+    const shared = new Set([...observation.pairs, ...handoffs]);
     const name = observation.side.val;
     shared.delete(name);
     const elapsed = first !== undefined && observation.at !== undefined && observation.at >= first
@@ -148,19 +133,17 @@ export function timeline(observations: Observation[]) {
     const caption = tag === 'CallbackCode' ? body
       : tag === 'WaitableJoin' && !set ? 'Detach' : eventLabels[tag] ?? tag;
     const end = tag === 'GuestReadableDrop' || tag === 'GuestWritableDrop' ? body : body?.end;
-    const pair = end?.startsWith('#') && observation.with.length === 1 && observation.with[0] === end ? end : undefined;
-    const point: Point = { ...observation, tag, set, pair, shared: [...shared], caption, elapsed, spans: [], successors: [] };
+    const pair = end?.startsWith('#') ? end : undefined;
+    const point: Point = { ...observation, tag, set, pair, handoffs, shared: [...shared], caption, elapsed, spans: [], successors: [] };
     if (tag === 'WaitableJoin' || tag === 'GuestReadableDrop' || tag === 'GuestWritableDrop') point.member = body;
-    for (const n of point.predecessors) points[n - 1]?.successors.push(point.number);
+    for (const n of point.causal) points[n - 1]?.successors.push(point.number);
     if (point.side.tag === 'guest') point.guestIndex = guestIndex++;
     points.push(point);
     lane(name).marks.push(point);
     for (const label of shared) {
       const row = lane(label);
       row.marks.push(point);
-      // "with" can list candidates for a raw handle. Even one candidate
-      // does not identify the end. A WAVE transfer does identify the pair.
-      if (label === pair || !point.with.includes(label)) row.ends ??= { start: point };
+      if (label === pair || handoffs.includes(label)) row.ends ??= { start: point };
     }
     const label = point.side.tag === 'host' && tag !== 'ExportRet' ? name : pair;
     if (label) {

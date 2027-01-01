@@ -31,11 +31,11 @@ impl Pairs {
     }
 
     pub fn resolve(&self, line: &mut Line) -> Result<(), String> {
-        let join = matches!(line.event, Event::WaitableJoin(_));
         let name = match &mut line.event {
             Event::GuestReadableDrop(end)
             | Event::GuestWritableDrop(end)
             | Event::WaitableJoin(end) => end,
+            Event::ReadStart(copy) | Event::WriteStart(copy) => &mut copy.end,
             Event::Read(copy) | Event::Write(copy) => &mut copy.end,
             Event::CancelRead(cancel) | Event::CancelWrite(cancel) => &mut cancel.end,
             Event::WaitableSetWaitRet(ready)
@@ -51,10 +51,10 @@ impl Pairs {
             .and_then(|(i, h)| self.label(i, h))
             .ok_or_else(|| format!("no live pair for {name}"))?;
         *name = label.to_owned();
-        // The current upstream DAG cursor uses 'with' for end dependencies.
-        if !join {
-            line.with = vec![label.to_owned()];
-        }
+        // An exact guest end supersedes raw-handle candidates. Keep any
+        // independent resource effects on the same observation.
+        line.effects
+            .retain(|e| !matches!(e, trace::Effect::Readable(_) | trace::Effect::Writable(_)));
         Ok(())
     }
 
@@ -63,7 +63,7 @@ impl Pairs {
     }
 
     // Only the raw name may differ. Never infer identity from the proxy's
-    // 'with' list, which can omit the pair or include unrelated candidates.
+    // candidate list, which can omit the pair or include unrelated candidates.
     pub fn matches_proxy_event(&mut self, recorded: &Event, live: &Event) -> bool {
         use Event::*;
         use trace::CopyReturn::Blocked;
@@ -75,6 +75,11 @@ impl Pairs {
                 return slot(a).is_some()
                     && self.labels.values().any(|label| label == b)
                     && self.pending_label(a).is_none_or(|pending| pending == b);
+            }
+            (ReadStart(a), ReadStart(b)) | (WriteStart(a), WriteStart(b)) => {
+                return a.len == b.len
+                    && slot(&a.end).is_some()
+                    && self.pending_label(&a.end).is_none();
             }
             (Read(a), Read(b)) | (Write(a), Write(b)) => {
                 let Some(key) = slot(&a.end) else {

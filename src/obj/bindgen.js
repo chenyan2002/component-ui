@@ -4392,16 +4392,16 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
 					throw err;
 				}
-				let variant17;
+				let variant26;
 				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
 					case 0:
-						var len13 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true);
-						var base13 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
-						if (base13 < 0 || len13 < 0 || len13 > 2236962 || base13 > memory0.buffer.byteLength || len13 > Math.floor((memory0.buffer.byteLength - base13) / 120)) throw new WebAssemblyRuntimeError("wasm trap: out of bounds memory access");
-						if (base13 % 8 !== 0) throw new TypeError(`list pointer [${base13}] is not aligned to 8`);
-						var result13 = [];
-						for (let i = 0; i < len13; i++) {
-							const base = base13 + i * 120;
+						var len22 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true);
+						var base22 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
+						if (base22 < 0 || len22 < 0 || len22 > 1973790 || base22 > memory0.buffer.byteLength || len22 > Math.floor((memory0.buffer.byteLength - base22) / 136)) throw new WebAssemblyRuntimeError("wasm trap: out of bounds memory access");
+						if (base22 % 8 !== 0) throw new TypeError(`list pointer [${base22}] is not aligned to 8`);
+						var result22 = [];
+						for (let i = 0; i < len22; i++) {
+							const base = base22 + i * 136;
 							var ptr1 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 8, true) >>> 0;
 							var len1 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 12, true) >>> 0;
 							var buffer1 = memory0.buffer;
@@ -4436,117 +4436,197 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 									break;
 								default: throw new TypeError("invalid variant discriminant for Side");
 							}
-							var len7 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 40, true);
-							var base7 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 36, true) >>> 0;
-							if (base7 < 0 || len7 < 0 || len7 > 33554431 || base7 > memory0.buffer.byteLength || len7 > Math.floor((memory0.buffer.byteLength - base7) / 8)) throw new WebAssemblyRuntimeError("wasm trap: out of bounds memory access");
-							if (base7 % 4 !== 0) throw new TypeError(`list pointer [${base7}] is not aligned to 4`);
-							var result7 = [];
-							for (let i = 0; i < len7; i++) {
-								const base = base7 + i * 8;
-								var ptr6 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 0, true) >>> 0;
-								var len6 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 4, true) >>> 0;
-								var buffer6 = memory0.buffer;
-								if (ptr6 + len6 * 1 > buffer6.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
-								var result6 = _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer6, ptr6, len6));
-								result7.push(result6);
+							var len13 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 40, true);
+							var base13 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 36, true) >>> 0;
+							if (base13 < 0 || len13 < 0 || len13 > 22369621 || base13 > memory0.buffer.byteLength || len13 > Math.floor((memory0.buffer.byteLength - base13) / 12)) throw new WebAssemblyRuntimeError("wasm trap: out of bounds memory access");
+							if (base13 % 4 !== 0) throw new TypeError(`list pointer [${base13}] is not aligned to 4`);
+							var result13 = [];
+							for (let i = 0; i < len13; i++) {
+								const base = base13 + i * 12;
+								let variant12;
+								switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(base + 0, true)) {
+									case 0:
+										var ptr6 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 4, true) >>> 0;
+										var len6 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 8, true) >>> 0;
+										var buffer6 = memory0.buffer;
+										if (ptr6 + len6 * 1 > buffer6.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+										variant12 = {
+											tag: "bind",
+											val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer6, ptr6, len6))
+										};
+										break;
+									case 1:
+										var ptr7 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 4, true) >>> 0;
+										var len7 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 8, true) >>> 0;
+										var buffer7 = memory0.buffer;
+										if (ptr7 + len7 * 1 > buffer7.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+										variant12 = {
+											tag: "lend",
+											val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer7, ptr7, len7))
+										};
+										break;
+									case 2:
+										var ptr8 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 4, true) >>> 0;
+										var len8 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 8, true) >>> 0;
+										var buffer8 = memory0.buffer;
+										if (ptr8 + len8 * 1 > buffer8.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+										variant12 = {
+											tag: "move",
+											val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer8, ptr8, len8))
+										};
+										break;
+									case 3:
+										var ptr9 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 4, true) >>> 0;
+										var len9 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 8, true) >>> 0;
+										var buffer9 = memory0.buffer;
+										if (ptr9 + len9 * 1 > buffer9.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+										variant12 = {
+											tag: "borrow",
+											val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer9, ptr9, len9))
+										};
+										break;
+									case 4:
+										var ptr10 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 4, true) >>> 0;
+										var len10 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 8, true) >>> 0;
+										var buffer10 = memory0.buffer;
+										if (ptr10 + len10 * 1 > buffer10.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+										variant12 = {
+											tag: "readable",
+											val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer10, ptr10, len10))
+										};
+										break;
+									case 5:
+										var ptr11 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 4, true) >>> 0;
+										var len11 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 8, true) >>> 0;
+										var buffer11 = memory0.buffer;
+										if (ptr11 + len11 * 1 > buffer11.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+										variant12 = {
+											tag: "writable",
+											val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer11, ptr11, len11))
+										};
+										break;
+									default: throw new TypeError("invalid variant discriminant for Effect");
+								}
+								result13.push(variant12);
 							}
-							var ptr8 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 44, true) >>> 0;
-							var len8 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 48, true);
-							if (ptr8 < 0 || len8 < 0 || len8 > 67108863 || ptr8 > memory0.buffer.byteLength || len8 > Math.floor((memory0.buffer.byteLength - ptr8) / 4)) throw new WebAssemblyRuntimeError("wasm trap: out of bounds memory access");
-							if (ptr8 % 4 !== 0) throw new TypeError(`list pointer [${ptr8}] is not aligned to 4`);
-							var result8 = new Uint32Array(memory0.buffer, ptr8, len8).slice();
-							let variant9;
-							switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(base + 56, true)) {
-								case 0:
-									variant9 = void 0;
-									break;
-								case 1:
-									variant9 = BigInt.asUintN(64, BigInt(dataView(_jcoDataViewCacheContext, memory0).getBigInt64(base + 64, true)));
-									break;
-								default: throw new TypeError("invalid variant discriminant for option");
+							var len15 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 48, true);
+							var base15 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 44, true) >>> 0;
+							if (base15 < 0 || len15 < 0 || len15 > 33554431 || base15 > memory0.buffer.byteLength || len15 > Math.floor((memory0.buffer.byteLength - base15) / 8)) throw new WebAssemblyRuntimeError("wasm trap: out of bounds memory access");
+							if (base15 % 4 !== 0) throw new TypeError(`list pointer [${base15}] is not aligned to 4`);
+							var result15 = [];
+							for (let i = 0; i < len15; i++) {
+								const base = base15 + i * 8;
+								var ptr14 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 0, true) >>> 0;
+								var len14 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 4, true) >>> 0;
+								var buffer14 = memory0.buffer;
+								if (ptr14 + len14 * 1 > buffer14.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+								var result14 = _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer14, ptr14, len14));
+								result15.push(result14);
 							}
-							let variant10;
+							var ptr16 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 52, true) >>> 0;
+							var len16 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 56, true);
+							if (ptr16 < 0 || len16 < 0 || len16 > 67108863 || ptr16 > memory0.buffer.byteLength || len16 > Math.floor((memory0.buffer.byteLength - ptr16) / 4)) throw new WebAssemblyRuntimeError("wasm trap: out of bounds memory access");
+							if (ptr16 % 4 !== 0) throw new TypeError(`list pointer [${ptr16}] is not aligned to 4`);
+							var result16 = new Uint32Array(memory0.buffer, ptr16, len16).slice();
+							var ptr17 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 60, true) >>> 0;
+							var len17 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 64, true);
+							if (ptr17 < 0 || len17 < 0 || len17 > 67108863 || ptr17 > memory0.buffer.byteLength || len17 > Math.floor((memory0.buffer.byteLength - ptr17) / 4)) throw new WebAssemblyRuntimeError("wasm trap: out of bounds memory access");
+							if (ptr17 % 4 !== 0) throw new TypeError(`list pointer [${ptr17}] is not aligned to 4`);
+							var result17 = new Uint32Array(memory0.buffer, ptr17, len17).slice();
+							let variant18;
 							switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(base + 72, true)) {
 								case 0:
-									variant10 = void 0;
+									variant18 = void 0;
 									break;
 								case 1:
-									variant10 = BigInt.asUintN(64, BigInt(dataView(_jcoDataViewCacheContext, memory0).getBigInt64(base + 80, true)));
+									variant18 = BigInt.asUintN(64, BigInt(dataView(_jcoDataViewCacheContext, memory0).getBigInt64(base + 80, true)));
 									break;
 								default: throw new TypeError("invalid variant discriminant for option");
 							}
-							let variant11;
+							let variant19;
 							switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(base + 88, true)) {
 								case 0:
-									variant11 = void 0;
+									variant19 = void 0;
 									break;
 								case 1:
-									variant11 = BigInt.asUintN(64, BigInt(dataView(_jcoDataViewCacheContext, memory0).getBigInt64(base + 96, true)));
+									variant19 = BigInt.asUintN(64, BigInt(dataView(_jcoDataViewCacheContext, memory0).getBigInt64(base + 96, true)));
 									break;
 								default: throw new TypeError("invalid variant discriminant for option");
 							}
-							let variant12;
+							let variant20;
 							switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(base + 104, true)) {
 								case 0:
-									variant12 = void 0;
+									variant20 = void 0;
 									break;
 								case 1:
-									variant12 = BigInt.asUintN(64, BigInt(dataView(_jcoDataViewCacheContext, memory0).getBigInt64(base + 112, true)));
+									variant20 = BigInt.asUintN(64, BigInt(dataView(_jcoDataViewCacheContext, memory0).getBigInt64(base + 112, true)));
 									break;
 								default: throw new TypeError("invalid variant discriminant for option");
 							}
-							result13.push({
+							let variant21;
+							switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(base + 120, true)) {
+								case 0:
+									variant21 = void 0;
+									break;
+								case 1:
+									variant21 = BigInt.asUintN(64, BigInt(dataView(_jcoDataViewCacheContext, memory0).getBigInt64(base + 128, true)));
+									break;
+								default: throw new TypeError("invalid variant discriminant for option");
+							}
+							result22.push({
 								number: dataView(_jcoDataViewCacheContext, memory0).getInt32(base + 0, true) >>> 0,
 								sourceLine: dataView(_jcoDataViewCacheContext, memory0).getInt32(base + 4, true) >>> 0,
 								raw: result1,
 								display: result2,
 								side: variant5,
-								with: result7,
-								predecessors: result8,
-								at: variant9,
-								overhead: variant10,
-								calledAt: variant11,
-								returnedAt: variant12
+								effects: result13,
+								pairs: result15,
+								causal: result16,
+								stability: result17,
+								at: variant18,
+								overhead: variant19,
+								calledAt: variant20,
+								returnedAt: variant21
 							});
 						}
-						var len15 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 16, true);
-						var base15 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 12, true) >>> 0;
-						if (base15 < 0 || len15 < 0 || len15 > 22369621 || base15 > memory0.buffer.byteLength || len15 > Math.floor((memory0.buffer.byteLength - base15) / 12)) throw new WebAssemblyRuntimeError("wasm trap: out of bounds memory access");
-						if (base15 % 4 !== 0) throw new TypeError(`list pointer [${base15}] is not aligned to 4`);
-						var result15 = [];
-						for (let i = 0; i < len15; i++) {
-							const base = base15 + i * 12;
-							var ptr14 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 4, true) >>> 0;
-							var len14 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 8, true) >>> 0;
-							var buffer14 = memory0.buffer;
-							if (ptr14 + len14 * 1 > buffer14.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
-							var result14 = _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer14, ptr14, len14));
-							result15.push({
+						var len24 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 16, true);
+						var base24 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 12, true) >>> 0;
+						if (base24 < 0 || len24 < 0 || len24 > 22369621 || base24 > memory0.buffer.byteLength || len24 > Math.floor((memory0.buffer.byteLength - base24) / 12)) throw new WebAssemblyRuntimeError("wasm trap: out of bounds memory access");
+						if (base24 % 4 !== 0) throw new TypeError(`list pointer [${base24}] is not aligned to 4`);
+						var result24 = [];
+						for (let i = 0; i < len24; i++) {
+							const base = base24 + i * 12;
+							var ptr23 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 4, true) >>> 0;
+							var len23 = dataView(_jcoDataViewCacheContext, memory0).getUint32(base + 8, true) >>> 0;
+							var buffer23 = memory0.buffer;
+							if (ptr23 + len23 * 1 > buffer23.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+							var result23 = _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer23, ptr23, len23));
+							result24.push({
 								sourceLine: dataView(_jcoDataViewCacheContext, memory0).getInt32(base + 0, true) >>> 0,
-								message: result14
+								message: result23
 							});
 						}
-						variant17 = {
+						variant26 = {
 							tag: "ok",
 							val: {
-								observations: result13,
-								skipped: result15
+								observations: result22,
+								skipped: result24
 							}
 						};
 						break;
 					case 1:
-						var ptr16 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
-						var len16 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
-						var buffer16 = memory0.buffer;
-						if (ptr16 + len16 * 1 > buffer16.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
-						variant17 = {
+						var ptr25 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
+						var len25 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
+						var buffer25 = memory0.buffer;
+						if (ptr25 + len25 * 1 > buffer25.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+						variant26 = {
 							tag: "err",
-							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer16, ptr16, len16))
+							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer25, ptr25, len25))
 						};
 						break;
 					default: throw new TypeError("invalid variant discriminant for expected");
 				}
-				const retCopy = variant17;
+				const retCopy = variant26;
 				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
 				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
 				try {
@@ -4948,6 +5028,75 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
 				try {
 					postReturn0(ret);
+				} catch (err) {
+					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
+					throw err;
+				}
+				if (typeof retCopy === "object" && retCopy.tag === "err") throw new ComponentError(retCopy.val);
+				return retCopy.val;
+			} finally {
+				_jcoSyncCallFailure = callerFailure;
+			}
+		};
+		let abiMethodSessionRelateReader;
+		Session.prototype.relateReader = function relateReader(arg1, arg2) {
+			const callerFailure = _jcoSyncCallFailure;
+			_jcoSyncCallFailure = null;
+			try {
+				getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).throwIfTrapped();
+				if (!(this instanceof Session)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle1 = this[symbolRscHandle];
+				if (!handle1 || !(handleTable7[handle1 * 2 + 1] >= T_OWN)) throw new TypeError("Resource error: Not a valid \"Session\" resource.");
+				var handle0 = handleTable7[handle1 * 2 + 1] - T_OWN;
+				var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, arg1, realloc0, memory0);
+				var ptr2 = encodeRes.ptr;
+				var len2 = encodeRes.len;
+				var val3 = arg2;
+				let enum3;
+				switch (val3) {
+					case "host":
+						enum3 = 0;
+						break;
+					case "guest":
+						enum3 = 1;
+						break;
+					default:
+						if (arg2 instanceof Error) console.error(arg2);
+						throw new TypeError(`"${val3}" is not one of the cases of sender`);
+				}
+				let ret;
+				try {
+					ret = abiMethodSessionRelateReader(handle0, ptr2, len2, enum3);
+				} catch (err) {
+					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
+					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
+					throw err;
+				}
+				let variant5;
+				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
+					case 0:
+						variant5 = {
+							tag: "ok",
+							val: void 0
+						};
+						break;
+					case 1:
+						var ptr4 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
+						var len4 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
+						var buffer4 = memory0.buffer;
+						if (ptr4 + len4 * 1 > buffer4.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+						variant5 = {
+							tag: "err",
+							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer4, ptr4, len4))
+						};
+						break;
+					default: throw new TypeError("invalid variant discriminant for expected");
+				}
+				const retCopy = variant5;
+				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
+				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
+				try {
+					postReturn1(ret);
 				} catch (err) {
 					err = _postReturnTrap(_jcoComponentPostReturnTrapContext, 0, err);
 					throw err;
@@ -5771,7 +5920,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 			}
 		};
 		let abiMethodSessionExportRet;
-		Session.prototype.exportRet = function exportRet(arg1, arg2, arg3) {
+		Session.prototype.exportRet = function exportRet(arg1, arg2) {
 			const callerFailure = _jcoSyncCallFailure;
 			_jcoSyncCallFailure = null;
 			try {
@@ -5799,54 +5948,35 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 					variant4_1 = ptr3;
 					variant4_2 = len3;
 				}
-				var vec6 = arg3;
-				var len6 = vec6.length;
-				var result6 = realloc0(0, 0, 4, len6 * 8);
-				result6 >>>= 0;
-				if (result6 % 4 !== 0) throw new WebAssemblyRuntimeError("realloc return: result not aligned");
-				{
-					const remaining = memory0.buffer.byteLength - result6;
-					if (remaining < 0 || len6 > Math.floor(remaining / 8)) throw new WebAssemblyRuntimeError("realloc return: beyond end of memory");
-				}
-				if (result6 < 0 || len6 < 0 || len6 > 33554431 || result6 > memory0.buffer.byteLength || len6 > Math.floor((memory0.buffer.byteLength - result6) / 8)) throw new WebAssemblyRuntimeError("wasm trap: out of bounds memory access");
-				for (let i = 0; i < len6; i++) {
-					const e = vec6[i];
-					const base = result6 + i * 8;
-					var encodeRes = _utf8AllocateAndEncode(TEXT_ENCODER_UTF8, e, realloc0, memory0);
-					var ptr5 = encodeRes.ptr;
-					var len5 = encodeRes.len;
-					dataView(_jcoDataViewCacheContext, memory0).setUint32(base + 4, len5, true);
-					dataView(_jcoDataViewCacheContext, memory0).setUint32(base + 0, ptr5, true);
-				}
 				let ret;
 				try {
-					ret = abiMethodSessionExportRet(handle0, ptr2, len2, variant4_0, variant4_1, variant4_2, result6, len6);
+					ret = abiMethodSessionExportRet(handle0, ptr2, len2, variant4_0, variant4_1, variant4_2);
 				} catch (err) {
 					if (typeof WebAssembly.Exception === "function" && err instanceof WebAssembly.Exception) err = new WebAssemblyRuntimeError("wasm trap: uncaught exception propagated out of component", { cause: err });
 					getOrCreateAsyncState(_jcoComponentStateLookupContext, 0).markTrapped(err);
 					throw err;
 				}
-				let variant8;
+				let variant6;
 				switch (dataView(_jcoDataViewCacheContext, memory0).getUint8(ret >>> 0, true)) {
 					case 0:
-						variant8 = {
+						variant6 = {
 							tag: "ok",
 							val: void 0
 						};
 						break;
 					case 1:
-						var ptr7 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
-						var len7 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
-						var buffer7 = memory0.buffer;
-						if (ptr7 + len7 * 1 > buffer7.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
-						variant8 = {
+						var ptr5 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 4, true) >>> 0;
+						var len5 = dataView(_jcoDataViewCacheContext, memory0).getUint32((ret >>> 0) + 8, true) >>> 0;
+						var buffer5 = memory0.buffer;
+						if (ptr5 + len5 * 1 > buffer5.byteLength) throw new WebAssemblyRuntimeError("string pointer/length out of bounds of memory");
+						variant6 = {
 							tag: "err",
-							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer7, ptr7, len7))
+							val: _decodeUtf8(WebAssemblyRuntimeError, TEXT_DECODER_UTF8, new Uint8Array(buffer5, ptr5, len5))
 						};
 						break;
 					default: throw new TypeError("invalid variant discriminant for expected");
 				}
-				const retCopy = variant8;
+				const retCopy = variant6;
 				if (_jcoSyncCallFailure !== null) throw _jcoSyncCallFailure.error;
 				if (STORE_TRAP.stopped) throw STORE_TRAP.error;
 				try {
@@ -8128,6 +8258,7 @@ export function instantiate(getCoreModule, imports, instantiateCore, options) {
 		abiStaticSessionRecordRun = exports1["local:bindgen/abi#[static]session.record-run"];
 		abiStaticSessionReplay = exports1["local:bindgen/abi#[static]session.replay"];
 		abiMethodSessionRelate = exports1["local:bindgen/abi#[method]session.relate"];
+		abiMethodSessionRelateReader = exports1["local:bindgen/abi#[method]session.relate-reader"];
 		abiMethodSessionElab = exports1["local:bindgen/abi#[method]session.elab"];
 		abiMethodSessionAttach = exports1["local:bindgen/abi#[method]session.attach"];
 		abiMethodSessionTake = exports1["local:bindgen/abi#[method]session.take"];

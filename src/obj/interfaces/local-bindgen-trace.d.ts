@@ -4,14 +4,17 @@
  */
 export function inspect(text: string): Document;
 export type Side = import('./proxy-recorder-types.js').Side;
+export type Effect = import('./proxy-recorder-types.js').Effect;
 export interface Observation {
   number: number,
   sourceLine: number,
   raw: string,
   display: string,
   side: Side,
-  "with": Array<string>,
-  predecessors: Uint32Array,
+  effects: Array<Effect>,
+  pairs: Array<string>,
+  causal: Uint32Array,
+  stability: Uint32Array,
   at?: bigint,
   overhead?: bigint,
   calledAt?: bigint,

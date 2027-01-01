@@ -5,7 +5,7 @@ import { TRAP } from './answering';
 import { LogEntry } from './log';
 import { ImportObserver, isThenable, MOCK } from './import-observer';
 import { MockFactory } from './draft';
-import { argHandles, ownedHandles, ResourceRegistry, returnedType, thrownPayload, thrownType } from './resources';
+import { argHandles, type OwnedHandle, ownedHandles, ResourceRegistry, returnedType, thrownPayload, thrownType } from './resources';
 import { formatHandle, formatResult, formatThrown, formatValue, labelsOf, sameShape } from './wave';
 
 export interface ExportsContext {
@@ -145,7 +145,7 @@ async function run(
     handles.unshift([target.resource, args[0], true]);
   }
   for (const [resource, obj] of handles) {
-    if (MOCK in obj && !registry.instanceOf(obj)) {
+    if (resource instanceof WIT.ResourceClass && MOCK in obj && !registry.instanceOf(obj)) {
       registry.hold(resource, obj, 'new mock');
     }
   }
@@ -165,9 +165,10 @@ async function run(
   if (toHost) {
     // The host takes the owned host objects; the guest isn't involved. What it returns is the
     // UI's, and the new host objects take the file's labels, if any.
-    registry.gaveHost(handles.filter(([_, __, borrow]) => !borrow).map(([_, obj]) => obj), fate);
+    registry.gaveHost(handles.filter(([type, , borrow]) => type instanceof WIT.ResourceClass && !borrow).map(([_, obj]) => obj), fate);
     return settle(ctx, target, func, () => ctx.host.callDirect(invoke), entry, check, (owned) => (labels) => {
       owned.forEach(([resource, obj], i) => {
+        if (!(resource instanceof WIT.ResourceClass)) return;
         if (labels?.[i] !== undefined && !registry.instanceOf(obj)) {
           registry.name(obj, labels[i]);
         }
@@ -200,7 +201,7 @@ async function run(
 // among it cross to the UI, as `relate` relates them, with the file's labels if any.
 async function settle(
   ctx: ExportsContext, target: CallTarget, func: WIT.FuncClass, invoke: () => any, entry: LogEntry, check: ResultCheck,
-  relate: (owned: Array<[WIT.ResourceClass, object]>) => (labels?: string[]) => void,
+  relate: (owned: OwnedHandle[]) => (labels?: string[]) => void,
   task?: ReturnType<AbiStore['startExport']>,
 ): Promise<string | undefined> {
   const { registry } = ctx;
@@ -247,7 +248,7 @@ function resultType(target: CallTarget, func: WIT.FuncClass): WIT.Type | undefin
 }
 
 // The handles a call returned, which the UI gets.
-function returnedHandles(target: CallTarget, func: WIT.FuncClass, result: any): Array<[WIT.ResourceClass, object]> {
+function returnedHandles(target: CallTarget, func: WIT.FuncClass, result: any): OwnedHandle[] {
   if (target.type === 'constructor') {
     return [[target.resource, result]];
   }
@@ -275,7 +276,7 @@ class ResultCheck {
   // `relate` relates with the file's labels, if the rest of the value is the file's (Γ checks
   // them), and `log` logs. Why it isn't the file's result.
   public returned(
-    value: any, owned: Array<[WIT.ResourceClass, object]>, relate: (labels?: string[]) => void, log: () => void,
+    value: any, owned: OwnedHandle[], relate: (labels?: string[]) => void, log: () => void,
   ): string | undefined {
     const { registry, type, expected } = this;
     let why: string | undefined;

@@ -10,11 +10,12 @@
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetPoll":{"source":"@0:1","event":{"StreamRead":{"count":1,"result":"Completed"}}},"at":1958625,"overhead":6917}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetPoll":{"source":"@0:3","event":{"StreamRead":{"count":1,"result":"Completed"}}},"at":1967583,"overhead":7750}
 {"side":{"Guest":"#task-1"},"WaitableJoin":"@0:1","at":1967583,"overhead":0}
-{"side":{"Guest":"#task-1"},"with":["@0:1"],"GuestReadableDrop":"@0:1","at":1967583,"overhead":0}
-{"side":{"Guest":"#task-1"},"with":["@0:2"],"GuestWritableDrop":"@0:2","at":1967583,"overhead":0}
+{"side":{"Guest":"#task-1"},"GuestReadableDrop":"@0:1","at":1967583,"overhead":0}
+{"side":{"Guest":"#task-1"},"GuestWritableDrop":"@0:2","at":1967583,"overhead":0}
 {"side":{"Guest":"#task-1"},"WaitableJoin":"@0:3","at":1967583,"overhead":0}
-{"side":{"Guest":"#task-1"},"with":["@0:3"],"GuestReadableDrop":"@0:3","at":1967583,"overhead":0}
-{"side":{"Guest":"#task-1"},"with":["@0:4"],"GuestWritableDrop":"@0:4","at":1967583,"overhead":0}
+{"side":{"Guest":"#task-1"},"GuestReadableDrop":"@0:3","at":1967583,"overhead":0}
+{"side":{"Guest":"#task-1"},"GuestWritableDrop":"@0:4","at":1967583,"overhead":0}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetDrop":null,"at":1967583,"overhead":0}
+{"side":{"Guest":"#task-1"},"TaskReturn":null,"at":1967583,"overhead":0}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":1978166,"overhead":6208}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"12"},"at":1993500,"overhead":12501}

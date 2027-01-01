@@ -4,7 +4,7 @@ import * as WIT from './wit';
 import type { Answer } from './answering';
 import { CallRecord, Callee, describeCall, describeDrop, importKey } from './call-record';
 import { ImportLog } from './log';
-import { dispose, Instance, ownedHandles, ResourceRegistry, returnedType, thrownPayload, thrownType } from './resources';
+import { argHandles, dispose, Instance, ownedHandles, ResourceRegistry, returnedType, thrownPayload, thrownType } from './resources';
 import { formatHandle, formatResult, formatThrown } from './wave';
 
 // Who answers an import call the host's own code runs: the user's JavaScript, or the WASI shim.
@@ -254,8 +254,9 @@ export class ImportObserver {
     session.beginWork();
     try {
       record = describeCall(registry, 'import', callee, func, key, args);
-      const owned = func._args.flatMap(([_, type], i) => ownedHandles(type, args[i]));
-      if (owned.length) registry.moved(owned, `moved into ${record.label}`);
+      const handles = argHandles(func, args);
+      if (callee.callKind === 'method') handles.unshift([callee.resource, callee.self as object, true]);
+      registry.moved(handles, `moved into ${record.label}`);
       if (abi.active) [id, answer] = session.call(record.callee, record.args);
     } finally {
       calledAt = session.endWork();

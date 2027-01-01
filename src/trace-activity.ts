@@ -379,9 +379,9 @@ export class TraceActivity extends LitElement {
         const own = p.side.val === lane.label;
         const draggable = own && !this.issue && movable(p);
         const moving = range && p.number === range.start + 1;
-        const linked = current?.predecessors.includes(p.number) || current?.successors.includes(p.number);
+        const linked = current?.causal.includes(p.number) || current?.successors.includes(p.number);
         const shared = own && p.shared.length ? [y, ...p.shared.map(label => rows.get(label)!)] : [];
-        const transfer = !own && !p.with.includes(lane.label);
+        const transfer = !own && p.handoffs.includes(lane.label);
         const member = p.tag === 'Call' ? p.callId : p.member && members.get(p.member) === p ? p.member : undefined;
         const x = this.x(p);
         const title = `L${p.sourceLine} · ${transfer ? 'Transferred ' + lane.label + ' · ' : ''}${p.display}` +

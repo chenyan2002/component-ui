@@ -81,9 +81,9 @@ test('lent bindings end with the export call, and contexts are independent', () 
   g.relate(counter, 2, true, 'host', 'borrow-d', second);
   g.startExport(second, 'second', ['#borrow-d']);
   assert.equal(errorOf(() => g.relate(counter, 1, false, 'guest', 'c', undefined)), "#c is lent; it can't be moved or dropped");
-  g.exportRet(first, undefined, []);
+  g.exportRet(first, undefined);
   assert.deepEqual(g.bindings(), [{ label: 'd', ty: counter, id: 2, scope: second }]);
-  g.exportRet(second, undefined, []);
+  g.exportRet(second, undefined);
   g.finish();
   assert.deepEqual(g.bindings(), []);
   const other = abi.Session.recordRun([], false);

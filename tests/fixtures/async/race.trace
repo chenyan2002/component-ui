@@ -12,5 +12,6 @@
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetWaitRet":{"source":"#subtask-2","event":{"Subtask":{"ret":"1020"}}},"at":811667,"overhead":10792,"called_at":249667,"returned_at":803333}
 {"side":{"Guest":"#task-1"},"WaitableJoin":"#subtask-2","at":823958,"overhead":11166}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetDrop":null,"at":832667,"overhead":6916}
+{"side":{"Guest":"#task-1"},"TaskReturn":null,"at":832667,"overhead":0}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":839792,"overhead":5833}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"10101020"},"at":855250,"overhead":7666}

@@ -17,5 +17,6 @@
 {"side":{"Guest":"#task-1"},"GuestReadableDrop":"@0:3","at":1939958,"overhead":5166}
 {"side":{"Guest":"#task-1"},"GuestWritableDrop":"@0:4","at":1945416,"overhead":4916}
 {"side":{"Guest":"#task-1"},"set":"#set-1","WaitableSetDrop":null,"at":1951708,"overhead":5000}
+{"side":{"Guest":"#task-1"},"TaskReturn":null,"at":1951708,"overhead":0}
 {"side":{"Guest":"#task-1"},"CallbackCode":"Exit","at":1958916,"overhead":5375}
 {"side":{"Host":"#task-1"},"ExportRet":{"ret":"12"},"at":1973500,"overhead":11792}

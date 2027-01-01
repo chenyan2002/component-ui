@@ -5,7 +5,6 @@ use serde::{
     de::{self, IgnoredAny, MapAccess, Visitor},
 };
 use std::cell::RefCell;
-use std::collections::HashSet;
 use trace::{Event, Line, Side};
 
 // Check the envelope before serde picks the first flattened enum variant.
@@ -57,16 +56,6 @@ fn decode(raw: &str) -> Result<Line, String> {
     if host != matches!(line.side, Side::Host(_)) {
         return Err("event does not belong to this side".into());
     }
-    // Visiting a chain twice would make the observation its own predecessor.
-    let mut objects = HashSet::new();
-    if let Side::Host(name) = &line.side {
-        objects.insert(name);
-    }
-    for name in &line.with {
-        if !objects.insert(name) {
-            return Err(format!("repeated object {name}"));
-        }
-    }
     Ok(line)
 }
 
@@ -117,28 +106,30 @@ pub fn inspect(text: &str) -> Result<Document, String> {
             None => "empty trace".into(),
         });
     }
-    let deps = trace::predecessors(&lines);
+    fn numbers(mut indices: Vec<usize>) -> Vec<u32> {
+        indices.sort_unstable();
+        indices.into_iter().map(|i| i as u32 + 1).collect()
+    }
+    let deps = trace::analyze(&lines);
     let observations = lines
         .into_iter()
         .zip(sources)
         .zip(deps)
         .enumerate()
-        .map(|(i, ((line, (source_line, raw)), mut preds))| {
-            preds.sort_unstable();
-            preds.dedup();
-            Observation {
-                number: i as u32 + 1,
-                source_line,
-                raw: raw.to_owned(),
-                display: line.to_string(),
-                side: line.side,
-                with: line.with,
-                predecessors: preds.into_iter().map(|p| p as u32 + 1).collect(),
-                at: line.at,
-                overhead: line.overhead,
-                called_at: line.called_at,
-                returned_at: line.returned_at,
-            }
+        .map(|(i, ((line, (source_line, raw)), deps))| Observation {
+            pairs: line.pairs().map(str::to_owned).collect(),
+            number: i as u32 + 1,
+            source_line,
+            raw: raw.to_owned(),
+            display: line.to_string(),
+            side: line.side,
+            effects: line.effects,
+            causal: numbers(deps.causal),
+            stability: numbers(deps.stability),
+            at: line.at,
+            overhead: line.overhead,
+            called_at: line.called_at,
+            returned_at: line.returned_at,
         })
         .collect();
     Ok(Document {

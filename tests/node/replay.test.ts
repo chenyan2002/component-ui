@@ -37,7 +37,7 @@ test('relaxed replay waits for actual data when a read is scheduled before the g
   const component = await loadComponent(nodePlatform, readFileSync('public/wasi_http_p3.wasm'));
   const original = observations(fixture('http.trace'));
   const moved = original.slice();
-  moved.splice(19, 0, ...moved.splice(28, 2));
+  moved.splice(20, 0, ...moved.splice(29, 2));
   const actual = await relaxedReplay(t, component, moved);
   const write = actual.findIndex(r => r.Write?.len === 88);
   assert.ok(write >= 0 && write < actual.findIndex(r => r.HostDone?.count === 88));
@@ -46,9 +46,9 @@ test('relaxed replay waits for actual data when a read is scheduled before the g
 
 test('relaxed replay can use a recorded write needed before the expected export return', async t => {
   const actual = await relaxedReplay(t, await guest('copies'), [
-    { side: { Guest: '#task-1' }, Export: { method: 'test:mock/api.take', args: ['#stream-1', '#future-1'] } },
+    { side: { Guest: '#task-1' }, effects: [{ Writable: '#stream-1' }, { Writable: '#future-1' }], Export: { method: 'test:mock/api.take', args: ['#stream-1', '#future-1'] } },
     { side: { Guest: '#task-1' }, WaitableSetPoll: null },
-    { side: { Guest: '#task-1' }, with: ['#future-1'], Read: { end: '#future-1', len: null, result: 'Blocked' } },
+    { side: { Guest: '#task-1' }, Read: { end: '#future-1', len: null, result: 'Blocked' } },
     { side: { Host: '#task-1' }, ExportRet: { ret: '1' } },
     { side: { Host: '#future-1' }, HostWrite: { items: '[0]' } },
     { side: { Host: '#future-1' }, HostDone: { count: 1, result: 'Completed' } },
@@ -62,10 +62,11 @@ test('cancel, retry and drop mock ends before the guest continues', async () => 
   const future = { Host: '#future-1' };
   const stream = { Host: '#stream-1' };
   const rows = [
-    { side: { Guest: '#task-1' }, Export: { method: 'test:mock/api.pass-future', args: ['#future-1'] } },
+    { side: { Guest: '#task-1' }, effects: [{ Writable: '#future-1' }], Export: { method: 'test:mock/api.pass-future', args: ['#future-1'] } },
+    { side: { Guest: '#task-1' }, TaskReturn: null },
     { side: { Guest: '#task-1' }, CallbackCode: 'Exit' },
-    { side: { Host: '#task-1' }, with: ['#future-1'], ExportRet: { ret: '#future-1' } },
-    { side: { Guest: '#task-2' }, Export: { method: 'test:mock/api.pass-stream', args: ['#stream-1'] } },
+    { side: { Host: '#task-1' }, effects: [{ Readable: '#future-1' }], ExportRet: { ret: '#future-1' } },
+    { side: { Guest: '#task-2' }, effects: [{ Writable: '#stream-1' }], Export: { method: 'test:mock/api.pass-stream', args: ['#stream-1'] } },
     // No promise continuation between this export and CallbackCode::Exit.
     { side: future, HostRead: { capacity: 1 } },
     { side: future, HostDone: { count: 0, items: '[]', result: 'Cancelled' } },
@@ -78,8 +79,9 @@ test('cancel, retry and drop mock ends before the guest continues', async () => 
     { side: stream, HostWrite: { items: '[7]' } },
     { side: stream, HostDone: { count: 0, items: null, result: 'Cancelled' } },
     { side: stream, HostWritableDrop: null },
+    { side: { Guest: '#task-2' }, TaskReturn: null },
     { side: { Guest: '#task-2' }, CallbackCode: 'Exit' },
-    { side: { Host: '#task-2' }, with: ['#stream-1'], ExportRet: { ret: '#stream-1' } },
+    { side: { Host: '#task-2' }, effects: [{ Readable: '#stream-1' }], ExportRet: { ret: '#stream-1' } },
     { side: stream, HostReadableDrop: null },
   ];
   const text = rows.map(row => JSON.stringify(row)).join('\n');
@@ -129,7 +131,7 @@ test('JSONL replays browser HTTP reads during a constructor and drops after the 
   const result = await replayTrace(nodePlatform, component, text);
   assert.equal(result.trim(), text.trim());
   await assert.rejects(replayTrace(nodePlatform, component, text.replace('routes: GET', 'changed: GET')), /HostDone/);
-  await assert.rejects(replayTrace(nodePlatform, component, text + 'invalid\n'), /L33/);
+  await assert.rejects(replayTrace(nodePlatform, component, text + 'invalid\n'), /L34/);
   await assert.rejects(replayTrace(nodePlatform, component, ''), /empty trace/);
   const partial = text.replace(/^.*"HostDone".*\n/m, '');
   await assert.rejects(replayTrace(nodePlatform, component, partial), /L13: Missing HostDone for #future-1/);
@@ -141,8 +143,8 @@ test('replay collects ready copies and export results in the selected order', as
   // The guest has already offered the future. Start the host read in the
   // same guest turn, then collect the stream on either side of its callback.
   const moves = [
-    [13, 1, 18], [12, 2, 17], [12, 2, 18], [12, 2, 20],
-    [28, 1, 21], [28, 1, 23], [28, 2, 21], [28, 2, 22], [28, 2, 23], [28, 2, 27],
+    [13, 1, 18], [12, 2, 17], [12, 2, 18], [12, 2, 21],
+    [29, 1, 22], [29, 1, 24], [29, 2, 22], [29, 2, 23], [29, 2, 24], [29, 2, 28],
   ];
   for (const [start, count, slot] of moves) {
     const lines = original.slice();
@@ -162,17 +164,17 @@ test('strict replay checks guest order and the bytes of a scheduled stream compl
   const rows = observations(fixture('http.trace'));
   const move = (slot: number) => {
     const edited = rows.slice();
-    edited.splice(slot, 0, ...edited.splice(28, 2));
+    edited.splice(slot, 0, ...edited.splice(29, 2));
     return edited.map(row => JSON.stringify(row)).join('\n');
   };
-  await assert.rejects(replayTrace(nodePlatform, component, move(19)), /L20: schedule mismatch/);
-  await assert.rejects(replayTrace(nodePlatform, component, move(23).replace('routes: GET', 'edited: GET')), /L24: .*HostDone/);
+  await assert.rejects(replayTrace(nodePlatform, component, move(20)), /L21: schedule mismatch/);
+  await assert.rejects(replayTrace(nodePlatform, component, move(24).replace('routes: GET', 'edited: GET')), /L25: .*HostDone/);
   // Collect before the guest closes its writer. jco still reports all
   // 88 bytes but the pending read now completes without EOF.
-  const beforeClose = move(20).replace('"result":"Dropped"', '"result":"Completed"');
+  const beforeClose = move(21).replace('"result":"Dropped"', '"result":"Completed"');
   assert.equal((await replayTrace(nodePlatform, component, beforeClose)).trim(), beforeClose);
-  const afterClose = move(23).replace('"result":"Dropped"', '"result":"Completed"');
-  await assert.rejects(replayTrace(nodePlatform, component, afterClose), /L24: .*HostDone/);
+  const afterClose = move(24).replace('"result":"Dropped"', '"result":"Completed"');
+  await assert.rejects(replayTrace(nodePlatform, component, afterClose), /L25: .*HostDone/);
 });
 
 test('JSONL answers pending calls by subtask in the recorded delivery order', async () => {

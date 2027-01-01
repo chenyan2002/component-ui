@@ -65,28 +65,28 @@ test('replay the browser HTTP recording including both reads and all host drops'
   await result.locator('.log-line').click();
   await expect(chosen).toHaveAttribute('data-line', '3');
   await expect(page.getByRole('tab', { name: 'Console' })).toHaveAttribute('aria-selected', 'true');
-  await page.locator('.lane-mark[data-line="28"]').click();
+  await page.locator('.lane-mark[data-line="29"]').click();
   await expect(pinned).toContainText('ok(#response-1)');
   await expect(pinned).toBeInViewport();
   await page.getByRole('button', { name: 'Follow' }).click();
   await expect(pinned).toHaveCount(0);
   await expect(last).toBeInViewport();
   await last.locator('code').click();
-  await expect(chosen).toHaveAttribute('data-line', '32');
+  await expect(chosen).toHaveAttribute('data-line', '33');
   await expect(chosen).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Follow' })).toHaveAttribute('aria-pressed', 'false');
   await page.locator('[data-event="ExportRet"] code').click();
-  await expect(chosen).toHaveAttribute('data-line', '28');
+  await expect(chosen).toHaveAttribute('data-line', '29');
   await page.locator('.log-entry > .log-call code').click();
   await expect(chosen).toHaveAttribute('data-line', '1');
   await expect(chosen).toBeInViewport();
 
   // A live recording can be edited and replayed without opening a file.
-  await page.locator('.lane-mark.host[data-line="32"]').click();
+  await page.locator('.lane-mark.host[data-line="33"]').click();
   await expect(page.locator('.move-band.stable')).toBeVisible();
   await expect(page.locator('.move-band.conditional')).toHaveCount(0);
   // The guest drops the reader at L18. Its writer can follow immediately.
-  for (let line = 31; line >= 19; line--) {
+  for (let line = 32; line >= 19; line--) {
     await page.keyboard.press('Alt+ArrowLeft');
     await expect(page.locator(`.lane-mark.host[data-line="${line}"]`)).toBeFocused();
     if (line === 19) await expect(page.locator('.move-key')).toContainText('Stable');
@@ -95,7 +95,7 @@ test('replay the browser HTTP recording including both reads and all host drops'
   await expect(page.locator('.move-hint')).toContainText('Blocked');
   await expect(page.locator('.lane-mark.chosen')).toHaveAttribute('data-line', '19');
   await page.getByText('Reset order').click();
-  await expect(page.locator('.lane-mark.host[data-line="32"]')).toBeFocused();
+  await expect(page.locator('.lane-mark.host[data-line="33"]')).toBeFocused();
   await page.keyboard.press('Alt+ArrowLeft');
   await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Edited order');
   await page.locator('#tab-JSONL').click();
@@ -135,7 +135,7 @@ test('a mock future writer can attempt a write after the guest drops its reader'
 test('relaxed replay leaves an out-of-order future write to the resource table', async ({ page }) => {
   await uploadFixture(page, 'async/copies.wat');
   await openRecording(page, [
-    { side: { Guest: '#task-1' }, Export: { method: 'test:mock/api.take', args: ['#stream-1', '#future-1'] } },
+    { side: { Guest: '#task-1' }, effects: [{ Writable: '#stream-1' }, { Writable: '#future-1' }], Export: { method: 'test:mock/api.take', args: ['#stream-1', '#future-1'] } },
     // The actual guest reads instead of polling. Don't reuse this value or the later drop.
     { side: { Guest: '#task-1' }, WaitableSetPoll: null },
     { side: { Host: '#future-1' }, HostWrite: { items: '[1]' } },
@@ -169,33 +169,33 @@ test('drag one host event, reject blocked drops and undo the schedule', async ({
   await openConsole(page);
   const graph = page.locator('trace-activity');
   const mark = (line: number) => graph.locator(`.lane-mark:not(.shared)[data-line="${line}"]`);
-  await mark(23).click();
+  await mark(24).click();
   await expect(graph.locator('.wait-band')).toHaveCount(1);
   await expect(graph.locator('.set-summary')).toContainText('#set-1 · 1 member · delivered #future-1');
   await expect(graph.locator('.lane-label.delivered')).toHaveText('#future-1');
   await expect(graph.locator('.activity-detail')).not.toContainText('Ready ·');
-  await expect(mark(22)).toHaveCSS('outline-style', 'dashed');
-  await expect(mark(24)).toHaveCSS('outline-style', 'dashed');
-  await expect(mark(23)).not.toHaveCSS('outline-style', 'dashed');
-  await mark(22).click();
-  await expect(mark(22)).toHaveClass(/chosen/);
+  await expect(mark(23)).toHaveCSS('outline-style', 'dashed');
+  await expect(mark(25)).toHaveCSS('outline-style', 'dashed');
+  await expect(mark(24)).not.toHaveCSS('outline-style', 'dashed');
+  await mark(23).click();
+  await expect(mark(23)).toHaveClass(/chosen/);
   await expect(graph.locator('.lane-label.set-member')).toHaveText('#future-1');
   await expect(graph.locator('.delivered')).toHaveCount(0);
   const future = graph.locator('.activity-row').filter({ has: page.getByText('#future-2', { exact: true }) });
-  await expect(future.locator('.pair-life.writer')).toHaveAttribute('title', /First seen at L15 · host drop at L32/);
+  await expect(future.locator('.pair-life.writer')).toHaveAttribute('title', /First seen at L15 · host drop at L33/);
   const reader = future.locator('.pair-life.reader');
   await expect(reader).toHaveAttribute('title', /First seen at L15 · guest drop at L18/);
   await reader.click();
   await expect(mark(18)).toHaveClass(/chosen/);
-  await mark(32).click();
+  await mark(33).click();
   await expect(graph.locator('.move-key')).toContainText('Stable · Guest reader closed at L18');
   await expect(graph.locator('.move-band.conditional')).toHaveCount(0);
   await page.keyboard.press('Alt+ArrowLeft');
-  await expect(mark(31)).toBeFocused();
-  await graph.getByText('Undo move').click();
   await expect(mark(32)).toBeFocused();
+  await graph.getByText('Undo move').click();
+  await expect(mark(33)).toBeFocused();
   await expect(mark(11)).not.toHaveAttribute('data-movable');
-  await expect(mark(28)).not.toHaveAttribute('data-movable');
+  await expect(mark(29)).not.toHaveAttribute('data-movable');
   await expect(mark(13)).toHaveAttribute('data-movable');
   await mark(13).click();
   await expect(graph.locator('.move-key')).toContainText('Drag ◆ or Alt+←/→');
@@ -251,12 +251,12 @@ test('drag one host event, reject blocked drops and undo the schedule', async ({
 
   // Start the read after the request drop, immediately before the guest write.
   await mark(12).click();
-  for (let i = 13; i <= 19; i++) {
+  for (let i = 13; i <= 20; i++) {
     await page.keyboard.press('Alt+ArrowRight');
     await expect(mark(i)).toBeFocused();
   }
-  await expect(mark(19)).toHaveAttribute('title', /#stream-1: read/);
-  await expect(mark(20)).toHaveAttribute('title', /stream.write/);
+  await expect(mark(20)).toHaveAttribute('title', /#stream-1: read/);
+  await expect(mark(21)).toHaveAttribute('title', /stream.write/);
   const [, moved] = await download(page, 'trace-export');
   await page.locator('#tab-JSONL').click();
   await page.locator('.trace-run').click();
@@ -267,7 +267,7 @@ test('drag one host event, reject blocked drops and undo the schedule', async ({
 test('Timeline marks a move across a missed poll as conditional', async ({ page }) => {
   await loadExample(page, 'calculator.wasm');
   const text = [
-    '{"side":{"Guest":"#task-1"},"Export":{"method":"m.run","args":["#stream-1"]}}',
+    '{"side":{"Guest":"#task-1"},"effects":[{"Writable":"#stream-1"}],"Export":{"method":"m.run","args":["#stream-1"]}}',
     '{"side":{"Guest":"#task-1"},"WaitableSetPoll":null}',
     '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1]"}}',
   ].join('\n');
@@ -360,7 +360,7 @@ test('a pending resource method survives a JSONL round trip', async ({ page }) =
 test('replay updates import arguments and guest drops by default and remembers opting out', async ({ page }) => {
   await loadExample(page, 'wasi_http_p3.wasm');
   const text = readFileSync('tests/fixtures/async/http.trace', 'utf8');
-  const edited = text.replace('#request-1', '#req');
+  const edited = text.replace('"args":["#request-1"]', '"args":["#req"]').replace('"Bind":"#request-1"', '"Bind":"#req"');
   await openRecording(page, edited);
   await page.locator('.trace-run').click();
   await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
@@ -415,33 +415,33 @@ test('a divergent Timeline replay ends all three views at the observed event', a
   await openConsole(page);
   // A read collected before the guest exits must still check the actual bytes.
   const mark = (line: number) => page.locator(`.lane-mark.host[data-line="${line}"]`);
-  await mark(29).click();
-  for (const line of [28, 27]) {
+  await mark(30).click();
+  for (const line of [29, 28]) {
     await page.keyboard.press('Alt+ArrowLeft');
     await expect(mark(line)).toBeFocused();
   }
   await page.locator('.trace-run').click();
-  await expect(page.locator('.trace-problem')).toContainText('L27:');
+  await expect(page.locator('.trace-problem')).toContainText('L28:');
   await expect(page.locator('.trace-problem')).toContainText('HostDone');
   await expect(page.locator('#tab-Console')).toHaveAttribute('aria-selected', 'true');
   const rows = page.locator('.console-log > .log-observation');
-  await expect(rows).toHaveCount(27);
+  await expect(rows).toHaveCount(28);
   await expect(rows.last()).toContainText('routes: GET');
   await expect(rows.last()).toBeInViewport();
   await expect(page.locator('.console-log [aria-current="true"]')).toHaveCount(0);
   await expect(page.locator('.console-log')).not.toContainText('ok(#response-1)');
-  await expect(mark(27)).toBeInViewport();
-  await expect(page.locator('.lane-mark[data-line="28"]')).toHaveCount(0);
+  await expect(mark(28)).toBeInViewport();
+  await expect(page.locator('.lane-mark[data-line="29"]')).toHaveCount(0);
   await page.locator('#tab-JSONL').click();
   const text = await page.locator('.json-editor').inputValue();
   const events = observations(text, false);
-  expect(events).toHaveLength(27);
+  expect(events).toHaveLength(28);
   expect(events.at(-1).HostDone.items).toContain('routes: GET');
   expect((await download(page, 'trace-export'))[1]).toBe(text);
   await openConsole(page);
-  await expect(rows).toHaveCount(27);
+  await expect(rows).toHaveCount(28);
   await page.getByRole('button', { name: 'Show input' }).click();
-  await expect(rows).toHaveCount(32);
+  await expect(rows).toHaveCount(33);
   const dialog = await consoleSettings(page);
   await dialog.locator('.console-ignore-args [part="control"]').click();
   await dialog.getByRole('button', { name: 'Close' }).click();
@@ -449,10 +449,10 @@ test('a divergent Timeline replay ends all three views at the observed event', a
   await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
   const replayed = observations((await download(page, 'trace-export'))[1], false);
   await expect(page.locator('.replay-warning')).toHaveCount(0);
-  expect(replayed).toHaveLength(32);
-  expect(replayed[26].HostDone.items).toContain('routes: GET');
+  expect(replayed).toHaveLength(33);
+  expect(replayed[27].HostDone.items).toContain('routes: GET');
   // After the payload mismatch relaxed replay can close the reader later.
-  expect(replayed.slice(27)).toContainEqual({ side: { Host: '#stream-1' }, HostReadableDrop: null });
+  expect(replayed.slice(28)).toContainEqual({ side: { Host: '#stream-1' }, HostReadableDrop: null });
   expect(replayed.filter(row => row.side.Guest)).toEqual(observations(trace).filter(row => row.side.Guest));
 });
 
@@ -572,7 +572,7 @@ test('open a JSONL document independently of the live run', async ({ page }) => 
   const buffer = Buffer.from([
     '{"side":{"Guest":"#task-1"},"Export":{"method":"test.run","args":[]},"at":9007199254740993}',
     'invalid line',
-    '{"side":{"Guest":"#task-1"},"with":["#stream-1"],"Read":{"end":"#stream-1","len":1,"result":"Blocked"},"at":9007199254740994}',
+    '{"side":{"Guest":"#task-1"},"Read":{"end":"#stream-1","len":1,"result":"Blocked"},"at":9007199254740994}',
     '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[42]"},"at":9007199254740996}',
   ].join('\n'));
   await pane.locator('input[type=file]').setInputFiles({ name: 'test.jsonl', mimeType: 'application/jsonl', buffer });

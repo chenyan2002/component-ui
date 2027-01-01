@@ -77,6 +77,10 @@ export class Session implements Disposable {
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
+  relateReader(label: string, sender: Sender): void;
+  /**
+  * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
+  */
   elab(handle: string, ty: ResourceType, isBorrow: boolean, scope: string | undefined): Elaborated;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
@@ -111,7 +115,7 @@ export class Session implements Disposable {
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
-  exportRet(task: string, value: string | undefined, handed: Array<string>): void;
+  exportRet(task: string, value: string | undefined): void;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */

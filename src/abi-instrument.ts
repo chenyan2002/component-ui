@@ -60,10 +60,14 @@ export class AbiStore extends EventTarget {
         const site = sites[index];
         // Future writes finish in jco's transfer callback. A blocked
         // stream write reports the copied prefix after the guest read.
-        if (site.op === 'future.read') this.copies.afterRead(ids?.tables.get(site.instance)?.get(handle));
+        if (site.op === 'future.read' || site.op === 'future.read-sync') {
+          this.copies.afterRead(ids?.tables.get(site.instance)?.get(handle));
+        }
         const change = session.after(...args);
         if (change) this.sets.apply(change, site.instance, handle, result);
-        if (site.op === 'stream.read') this.copies.afterRead(ids?.tables.get(site.instance)?.get(handle));
+        if (site.op === 'stream.read' || site.op === 'stream.read-sync') {
+          this.copies.afterRead(ids?.tables.get(site.instance)?.get(handle));
+        }
         this.notify();
       },
       event: (...args: Parameters<Session['event']>) => {
@@ -113,15 +117,12 @@ export class AbiStore extends EventTarget {
 
   // Readers handed to an export caller or a mocked import are controlled
   // by the UI. A JavaScript implementation manages its own readers.
-  mockLabels(handed?: string[]) {
+  mockLabels() {
     return {
       idOf: (obj: unknown) => this.registry.idOf(obj),
       asyncHandleId: (type: AsyncHandle, value: object | number) => {
         const label = this.asyncHandleId(type, value);
-        if (type.kind !== 'error-context') {
-          this.mocks.accept('#' + label, type);
-          handed?.push('#' + label);
-        }
+        if (type.kind !== 'error-context') this.mocks.accept('#' + label, type);
         return label;
       },
     };
@@ -133,11 +134,10 @@ export class AbiStore extends EventTarget {
   startExport(id: string, method: string, args: string[]) {
     this.session.startExport(id, method, args);
     this.notify();
-    const handed: string[] = [];
-    const labels = this.mockLabels(handed);
+    const labels = this.mockLabels();
     const returned = (value?: string) => {
       if (this.stopped) return;
-      this.session.exportRet(id, value, handed);
+      this.session.exportRet(id, value);
       this.notify();
     };
     return { labels, returned, ready: () => this.waitForReturn?.('#' + id) };

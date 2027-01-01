@@ -48,7 +48,7 @@ function stableRanks(points: readonly Point[]) {
     for (let i = call.number; i < points.length; i++) {
       const read = points[i];
       if (read.tag !== 'HostRead' || !call.shared.includes(read.side.val) ||
-          read.predecessors.length || read.successors.length !== 1) break;
+          read.causal.some(n => n !== call.number) || read.successors.length !== 1) break;
       const next = points[read.successors[0] - 1];
       if (next.tag !== 'Write' || next.pair !== read.side.val) break;
       intervals[i] = { low: call.number + 1, high: call.number + 1, reason: 'Independent initial reads' };
@@ -69,7 +69,7 @@ function stableRanks(points: readonly Point[]) {
       if (p.number <= tail) continue;
       const result = prior?.tag === 'HostDone' && prior.spans.length ? JSON.parse(prior.raw).HostDone.result : undefined;
       // Only a resolved label proves which future reader the guest closed.
-      const closed = p.tag === 'HostWritableDrop' && p.predecessors.some(n => {
+      const closed = p.tag === 'HostWritableDrop' && p.causal.some(n => {
         const drop = points[n - 1];
         return drop.tag === 'GuestReadableDrop' && drop.pair === p.side.val;
       });
@@ -86,7 +86,7 @@ function stableRanks(points: readonly Point[]) {
   let limit = points.length;
   for (let i = points.length - 1; i >= 0; i--) {
     const p = points[i];
-    for (const name of p.shared) if (!p.with.includes(name)) handoffs.set(name, i);
+    for (const name of p.handoffs) handoffs.set(name, i);
     if (p.side.tag !== 'guest') continue;
     if (boundaries.has(p.tag)) limit = i;
     for (const action of afterClose(points, p)) {
@@ -111,7 +111,7 @@ export class TraceSchedule {
         pinned = point;
       } else {
         const name = point.side.val;
-        const after = [...point.predecessors];
+        const after = [...point.causal];
         const bounds: Bounds = { after, before: [...point.successors] };
         this.bounds.set(point, bounds);
         if (!started.has(name)) {
@@ -119,7 +119,7 @@ export class TraceSchedule {
           // Guard both directions when the payload can itself move.
           const handoff = transfers.get(name);
           const transfer = handoff ?? (after.length ? undefined : pinned);
-          if (transfer) {
+          if (transfer && !after.includes(transfer.number)) {
             after.push(transfer.number);
             this.bounds.get(transfer)?.before.push(point.number);
           }
@@ -130,9 +130,9 @@ export class TraceSchedule {
           transfers.delete(name);
         }
       }
-      // A candidate in "with" alone is not a transfer.
-      for (const label of point.shared) {
-        if (!point.with.includes(label) && !transfers.has(label)) transfers.set(label, point);
+      // A candidate effect alone is not a transfer.
+      for (const label of point.handoffs) {
+        if (!transfers.has(label)) transfers.set(label, point);
       }
     }
 
@@ -188,7 +188,7 @@ export class TraceSchedule {
         const bound = rest[earlier ? min - 1 : max];
         if (!bound) return 'Blocked · Outside trace';
         const label = selected.side.val;
-        if (earlier && bound.shared.includes(label) && !bound.with.includes(label)) {
+        if (earlier && bound.handoffs.includes(label)) {
           return `Blocked · ${label} handed over at ${line(bound)}`;
         }
         if (earlier && bound.pair === label && (bound.tag === 'GuestReadableDrop' || bound.tag === 'GuestWritableDrop')) {

@@ -1,7 +1,7 @@
 package local:bindgen;
 
 interface trace {
-    use proxy:recorder/types@0.1.0.{side};
+    use proxy:recorder/types@0.1.0.{side, effect};
     record observation {
         /// Dense number, starting at one. Predecessors use this numbering.
         number: u32,
@@ -9,8 +9,13 @@ interface trace {
         raw: string,
         display: string,
         side: side,
-        %with: list<string>,
-        predecessors: list<u32>,
+        effects: list<effect>,
+        /// Additional pair chains used by the upstream cursor.
+        pairs: list<string>,
+        /// Required by replay.
+        causal: list<u32>,
+        /// Additional predecessors for a stable schedule.
+        stability: list<u32>,
         at: option<u64>,
         overhead: option<u64>,
         called-at: option<u64>,

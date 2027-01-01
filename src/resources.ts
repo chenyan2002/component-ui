@@ -65,6 +65,9 @@ export function undroppable(instance: Instance): string | undefined {
   return callable(instance) ? undefined : 'only the guest holds it';
 }
 
+export type OwnedHandle = [WIT.ResourceClass | WIT.StreamClass | WIT.FutureClass, object];
+type ArgumentHandle = [...OwnedHandle, boolean];
+
 // The resource instances of one component instance, as Γ labels them. Γ
 // binds a label to each resource the guest holds of the host's, and to each the host holds of
 // the guest's; the rules apply where values cross between the UI or the host and the guest.
@@ -169,11 +172,25 @@ export class ResourceRegistry extends EventTarget {
     return instance;
   }
 
+  // Relate readers and resources in WIT order. A reader can be lifted or
+  // lowered at a different time, or simply displayed without being sent.
+  private *resourceHandles(handles: (ArgumentHandle | OwnedHandle)[], sender: Sender) {
+    for (const [index, [type, obj, borrow = false]] of handles.entries()) {
+      if (type instanceof WIT.ResourceClass) {
+        yield [type, obj, borrow, index] as const;
+      } else {
+        const label = this.asyncHandleId?.(type, obj);
+        if (!label) throw new Error(`Unbound ${type.name}`);
+        this.gamma.relateReader('#' + label, sender);
+      }
+    }
+  }
+
   // The UI calls an export, `call`, with `handles` among its arguments, including a method's
   // `self`: owned host objects are the guest's now, and owned guest resources move back to it.
   // Borrowed host objects are lent to the guest until the call returns.
-  public sent(handles: Array<[WIT.ResourceClass, object, boolean]>, call: string, task: string) {
-    for (const [resource, obj, borrow] of handles) {
+  public sent(handles: ArgumentHandle[], call: string, task: string) {
+    for (const [resource, obj, borrow] of this.resourceHandles(handles, 'host')) {
       const instance = this.relate(resource, obj, borrow, 'host', 'new mock', undefined, task);
       if (!borrow) {
         instance.ui = false;
@@ -191,8 +208,8 @@ export class ResourceRegistry extends EventTarget {
   // An export returned `owned` to the UI, or threw them in an `err`: the guest's resources are
   // new instances, and host objects are the UI's now. With `labels`, those a recording has
   // for them, in order, Γ checks them (see `relate`).
-  public returned(owned: Array<[WIT.ResourceClass, object]>, origin: string, labels?: string[]) {
-    owned.forEach(([resource, obj], i) => {
+  public returned(owned: OwnedHandle[], origin: string, labels?: string[]) {
+    for (const [resource, obj, , i] of this.resourceHandles(owned, 'guest')) {
       const expected = labels?.[i];
       const known = this.byObj.has(obj);
       if (this.imported.has(resource) && !known) {
@@ -201,7 +218,7 @@ export class ResourceRegistry extends EventTarget {
           this.name(obj, expected);
         }
         this.hold(resource, obj, origin);
-        return;
+        continue;
       }
       const instance = this.relate(resource, obj, false, 'guest', origin, expected);
       instance.ui = instance.host;
@@ -209,23 +226,22 @@ export class ResourceRegistry extends EventTarget {
         instance.history.push(`returned by ${origin}`);
       }
       this.update(instance);
-    });
+    }
   }
 
-  // The guest called an import with `owned` among its arguments, which it gives up.
-  public moved(owned: Array<[WIT.ResourceClass, object]>, fate: string) {
-    for (const [resource, obj] of owned) {
-      // Not a host object the guest got where the registry didn't see it.
-      if (this.byObj.has(obj)) {
-        this.update(this.relate(resource, obj, false, 'guest', ''), ['moved', fate]);
-      }
+  // Import arguments can include borrows, including a method's receiver.
+  public moved(handles: ArgumentHandle[], fate: string) {
+    for (const [resource, obj, borrow] of this.resourceHandles(handles, 'guest')) {
+      if (!this.byObj.has(obj)) continue;
+      const instance = this.relate(resource, obj, borrow, 'guest', '');
+      if (!borrow) this.update(instance, ['moved', fate]);
     }
   }
 
   // An import returned `owned` to the guest, or threw them in an `err`, e.g. the stream
   // `get-stdout` returns. One the UI held is the guest's now.
-  public acquired(owned: Array<[WIT.ResourceClass, object]>, origin: string) {
-    for (const [resource, obj] of owned) {
+  public acquired(owned: OwnedHandle[], origin: string) {
+    for (const [resource, obj] of this.resourceHandles(owned, 'host')) {
       const known = this.byObj.has(obj);
       const instance = this.relate(resource, obj, false, 'host', origin);
       if (known) {
@@ -603,14 +619,17 @@ function isHandle(value: unknown): value is object {
 
 // Collects the owned handles, and optionally the borrowed ones, inside a JS value of the given type.
 class Handles extends WIT.Visitor<any, void> {
-  // Each handle's resource and object, and whether it is a borrow.
-  public readonly found: Array<[WIT.ResourceClass, object, boolean]> = [];
+  // Preserve the position of every reader, including those mixed with resources.
+  public readonly found: ArgumentHandle[] = [];
 
   constructor(private readonly borrows: boolean) {
     super();
   }
 
   public visitType<T>(_t: WIT.Type<T>, _v: any): void {}
+  public visitAsyncHandle(t: WIT.AsyncHandle, v: any): void {
+    if (t.kind !== 'error-context' && isHandle(v)) this.found.push([t, v, false]);
+  }
   public visitOwned(t: WIT.OwnedClass, _ty: WIT.Type, v: any): void {
     if (isHandle(v)) {
       this.found.push([t.resource, v, false]);
@@ -656,14 +675,14 @@ class Handles extends WIT.Visitor<any, void> {
   }
 }
 
-export function ownedHandles(t: WIT.Type, value: any): Array<[WIT.ResourceClass, object]> {
+export function ownedHandles(t: WIT.Type, value: any): OwnedHandle[] {
   const visitor = new Handles(false);
   t.accept(visitor, value);
   return visitor.found.map(([resource, obj]) => [resource, obj]);
 }
 
 // The owned and borrowed handles in the arguments of a call, and whether each is a borrow.
-export function argHandles(func: WIT.FuncClass, args: any[]): Array<[WIT.ResourceClass, object, boolean]> {
+export function argHandles(func: WIT.FuncClass, args: any[]): ArgumentHandle[] {
   const visitor = new Handles(true);
   func._args.forEach(([_, type], i) => type.accept(visitor, args[i]));
   return visitor.found;

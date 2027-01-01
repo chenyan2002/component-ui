@@ -44,6 +44,8 @@ interface abi {
         // The UI and the ABI hooks share this session's live labels. A lend
         // belongs to the task returned by open-export until export-ret.
         relate: func(ty: resource-type, id: u32, is-borrow: bool, sender: sender, expected: option<string>, scope: option<string>) -> result<string, string>;
+        /// A reader in a transferred WIT value. Its live location changes separately.
+        relate-reader: func(label: string, sender: sender) -> result<_, string>;
         elab: func(handle: string, ty: resource-type, is-borrow: bool, scope: option<string>) -> result<elaborated, string>;
         attach: func(label: string, ty: resource-type, id: u32) -> result<_, string>;
         take: func(handle: string) -> result<tuple<resource-type, u32>, string>;
@@ -60,7 +62,7 @@ interface abi {
         guest-drop: func(handle: string) -> result<_, string>;
         open-export: func() -> result<string, string>;
         start-export: func(task: string, method: string, args: list<string>) -> result<_, string>;
-        export-ret: func(task: string, value: option<string>, handed: list<string>) -> result<_, string>;
+        export-ret: func(task: string, value: option<string>) -> result<_, string>;
         before: func(site: u32, thread: u32, a: u32, b: u32, c: u32) -> result<_, string>;
         after: func(site: u32, thread: u32, a: u32, b: u32, c: u32, value: u64) -> result<option<set-change>, string>;
         event: func(site: u32, thread: u32, set: u32, code: u32, payload: list<tuple<u32, u32>>) -> result<_, string>;

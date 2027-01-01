@@ -68,13 +68,12 @@ export class HostCopies {
       // Name offered resources now. Only the prefix reported by HostDone
       // changes owner, since a reader may take fewer items than offered.
       const owned = ownedHandles(list, values);
-      if (owned.length) {
-        for (const [resource, obj] of owned) {
-          if (!registry.idOf(obj)) registry.hold(resource, obj, label);
-        }
+      for (const [type, obj] of owned) {
+        if (type instanceof WIT.ResourceClass && !registry.idOf(obj)) registry.hold(type, obj, label);
       }
+      const items = formatValue(registry, list, values);
       if (owned.length || this.abi.mocks.get(label, 'writable')) this.pending.set(label, values.slice());
-      session.hostWrite(label, formatValue(registry, list, values));
+      session.hostWrite(label, items);
     });
   }
 

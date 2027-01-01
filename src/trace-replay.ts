@@ -386,7 +386,7 @@ export class TraceReplay implements AnswerSource {
     try {
       if (this.options.relaxed) {
         const { session } = this.driver.abi;
-        for (const label of [point.side.val, ...point.with]) {
+        for (const label of [point.side.val, ...point.pairs]) {
           const next = session.nextOnObject(label);
           if (next === undefined || next > point.number) this.pendingActions.delete(point);
           if (next !== point.number) return false;
