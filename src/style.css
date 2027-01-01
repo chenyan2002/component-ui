@@ -68,6 +68,12 @@ pre {
 .toolbar select {
   width: 13rem;
 }
+@media (max-width: 64rem) {
+  .app-header { padding-inline: var(--wa-space-s); }
+  .toolbar { gap: var(--wa-space-xs); }
+  .toolbar select { width: 10rem; }
+  .brand:has(#componentName) .brand-title { display: none; }
+}
 
 /* Welcome / empty state */
 .welcome {
@@ -105,24 +111,48 @@ pre {
 .workspace {
   flex: 1;
   min-height: 0;
-  --min: 10rem;
-  --max: calc(100% - 8rem);
+  grid-auto-columns: minmax(0, 1fr);
+  --min: min(35%, 12rem);
+  --max: calc(100% - min(50%, 16rem));
 }
-.workspace-top {
+.workspace-top,
+.console-split {
   height: 100%;
   min-height: 0;
+  min-width: 0;
 }
-.top-split {
-  height: 100%;
-  --min: 24rem;
-  --max: calc(100% - 18rem);
+.workspace-top {
+  grid-auto-rows: minmax(0, 1fr);
+  --min: min(45%, 24rem);
+  --max: calc(100% - min(40%, 20rem));
 }
-/* The resource pane is collapsed until there are resources to show. */
-.top-split.no-resources {
+.workspace-top[disabled] {
   --max: 100%;
+  --divider-width: 0px;
 }
-.top-split.no-resources::part(divider) {
+.workspace-top[disabled]::part(divider) {
   display: none;
+}
+.console-split {
+  grid-auto-columns: minmax(0, 1fr);
+  --divider-width: 4px;
+  --min: min(40%, 5.5rem);
+  --max: calc(100% - min(40%, 8rem));
+}
+.console-split::part(divider) { background: transparent; }
+.console-split[disabled] {
+  display: flex;
+  flex-direction: column;
+}
+.console-split[disabled]::part(divider) { display: none; }
+.activity-toggle { margin-inline-end: var(--wa-space-s); }
+#console-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  flex: 1;
 }
 .pane {
   height: 100%;
@@ -179,11 +209,13 @@ pre {
 }
 .exports-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--wa-space-s);
 }
 .exports-toolbar wa-input {
-  flex: 1;
+  flex: 1 1 8rem;
+  min-width: 0;
 }
 /* While searching, the sections without a function to show. */
 .exports.searching :is(wa-details, .func-grid):not(:has(func-card:not([hidden]))) {
@@ -207,7 +239,7 @@ pre {
 }
 .section-summary code,
 .signature,
-.log-call code,
+.log-observation code,
 .resource-table code {
   background: none;
   padding: 0;
@@ -428,10 +460,6 @@ wa-radio-group.result wa-radio[value='err']:state(checked) {
 }
 
 /* Resource table and console */
-.console-pane {
-  overflow: hidden;
-  background: var(--wa-color-surface-raised);
-}
 .resource-pane {
   overflow: hidden;
   background: var(--wa-color-surface-raised);
@@ -444,98 +472,41 @@ trace-pane {
   height: 100%;
   min-height: 0;
 }
-/* The trace beside the console, collapsed until it is opened. */
-.console-split {
-  height: 100%;
-  --min: 20rem;
-  --max: calc(100% - 16rem);
-}
-.console-split.no-trace {
-  --max: 100%;
-}
-.console-split.no-trace::part(divider) {
-  display: none;
-}
+console-panel { flex: 1; overflow: hidden; }
 trace-pane {
-  border-left: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  background: var(--wa-color-surface-raised);
+  border-top: var(--wa-border-width-s) solid var(--wa-color-surface-border);
 }
-/* The text over bands that mark its lines, beside a gutter numbering them, all at one line height. */
-.trace-editor {
-  --trace-line: 1.25rem;
-  --trace-pad: var(--wa-space-xs);
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  font-family: var(--wa-font-family-code);
-  font-size: var(--wa-font-size-s);
-  line-height: var(--trace-line);
-}
-.trace-gutter {
-  overflow: hidden;
-  flex-shrink: 0;
-  min-width: 3ch;
-  padding: var(--trace-pad) var(--wa-space-xs);
-  text-align: right;
-  color: var(--wa-color-text-quiet);
-  border-right: var(--wa-border-width-s) solid var(--wa-color-surface-border);
-  user-select: none;
-}
-.trace-rows > div,
-.trace-bands > div {
-  height: var(--trace-line);
-}
-.trace-body {
-  position: relative;
+.json-editor {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-}
-.trace-bands {
-  position: absolute;
-  top: var(--trace-pad);
-  left: 0;
-  right: 0;
-  pointer-events: none;
-}
-.trace-text {
-  position: relative;
-  width: 100%;
-  height: 100%;
   resize: none;
-  border: none;
-  outline: none;
-  padding: var(--trace-pad) var(--wa-space-m);
-  background: transparent;
-  color: inherit;
+  min-height: 0;
+  padding: var(--wa-space-s) var(--wa-space-m);
   font: inherit;
-  line-height: var(--trace-line);
-  white-space: pre;
+  color: inherit;
+  background: var(--paper);
+  border: none;
 }
-/* The lines the run hasn't got to, the hole it waits at, and the line that doesn't parse. */
-.trace-bands > .ahead {
-  background: var(--wa-color-neutral-fill-quiet);
-}
-.trace-rows > .ahead {
-  opacity: 0.5;
-}
-.trace-bands > .hole {
-  background: var(--wa-color-warning-fill-quiet);
-}
-.trace-rows > .hole {
-  color: var(--wa-color-warning-on-quiet);
-  font-weight: var(--wa-font-weight-semibold);
-}
-.trace-bands > .error {
-  background: var(--wa-color-danger-fill-quiet);
-}
-.trace-rows > .error {
-  color: var(--wa-color-danger-on-quiet);
-  font-weight: var(--wa-font-weight-semibold);
-}
+.json-editor:focus { outline: 1px solid var(--guest); outline-offset: -1px; }
 .trace-edited {
   font-size: var(--wa-font-size-xs);
 }
+.replay-warning {
+  display: flex;
+  align-items: center;
+  gap: var(--wa-space-xs);
+  padding-inline: var(--wa-space-m) var(--wa-space-xs);
+  color: var(--wa-color-warning-on-quiet);
+  background: var(--wa-color-warning-fill-quiet);
+  font-size: var(--wa-font-size-s);
+  overflow-wrap: anywhere;
+}
+.replay-warning wa-button { margin-left: auto; }
 .trace-problem {
+  max-height: 30%;
+  overflow: auto;
+  overflow-wrap: anywhere;
   padding: var(--wa-space-xs) var(--wa-space-m);
   border-top: var(--wa-border-width-s) solid var(--wa-color-surface-border);
   color: var(--wa-color-danger-on-quiet);
@@ -566,11 +537,17 @@ trace-pane {
   color: var(--wa-color-text-quiet);
   font-family: var(--wa-font-family-body);
 }
+.console-log [aria-current="true"] {
+  background: var(--accent);
+  outline: 1px solid var(--guest);
+  border-radius: var(--wa-border-radius-s);
+}
 .log-entry {
   padding: var(--wa-space-s) var(--wa-space-m);
   border-bottom: var(--wa-border-width-s) solid var(--wa-color-surface-border);
   border-left: 3px solid transparent;
 }
+.console-split .log-entry:last-child { border-bottom: none; }
 .log-entry.ok {
   border-left-color: var(--wa-color-success-border-loud);
 }
@@ -602,18 +579,39 @@ trace-pane {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.log-call {
+.log-line {
+  all: unset;
+  flex: none;
+  width: var(--log-number-width);
+  text-align: right;
+  font-size: var(--wa-font-size-xs);
+  color: var(--guest);
+}
+.log-line.host { color: var(--host); }
+.console-log [data-observation] {
+  cursor: pointer;
+}
+.console-log div[data-observation]:hover:not([aria-current="true"]) {
+  background: var(--wa-color-neutral-fill-quiet);
+}
+.log-line:focus-visible { outline: 1px solid currentColor; }
+.log-observation {
   display: flex;
   align-items: baseline;
   gap: var(--wa-space-xs);
-}
-.log-call code {
-  flex: 1;
   overflow-wrap: anywhere;
 }
-.log-prompt {
-  color: var(--wa-color-brand-on-quiet);
-  font-weight: var(--wa-font-weight-bold);
+.log-observation code {
+  white-space: pre-wrap;
+  min-width: 0;
+}
+.log-entry > .log-observation code { flex: 1; }
+.console-log > .log-observation {
+  padding: var(--wa-space-3xs) var(--wa-space-m);
+  border-left: 3px solid transparent;
+}
+.log-entry > .log-observation:not(:first-child) {
+  margin-top: var(--wa-space-2xs);
 }
 .log-meta {
   flex-shrink: 0;
@@ -795,24 +793,23 @@ trace-pane {
   flex-direction: column;
   gap: var(--wa-space-2xs);
   margin-top: var(--wa-space-2xs);
-  padding-left: var(--wa-space-m);
 }
 .log-import.error .log-import-output,
 .log-import.error code {
   color: var(--wa-color-danger-on-quiet);
 }
-.log-import .log-call code {
-  flex: 0 1 auto;
+.log-import .log-call {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.log-import .log-call > code {
+  max-width: calc(100% - 2rem);
 }
 .log-import-output {
   min-inline-size: 0;
-  max-width: 50%;
+  max-width: 100%;
   overflow-wrap: anywhere;
   color: var(--wa-color-text-quiet);
-}
-.log-import-output code {
-  background: none;
-  padding: 0;
 }
 .log-meta.waiting {
   color: var(--wa-color-warning-on-quiet);
@@ -829,6 +826,13 @@ trace-pane {
   background: var(--wa-color-surface-default);
   border: var(--wa-border-width-s) solid var(--wa-color-warning-border-normal);
   border-radius: var(--wa-border-radius-m);
+}
+.import-prompt:has(> .field.short) {
+  flex-flow: row wrap;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding-block: var(--wa-space-xs);
 }
 .log-output {
   display: flex;
@@ -888,8 +892,137 @@ trace-pane {
 .resource-row {
   animation: row-highlight 1.5s ease-out;
 }
-.resource-row.dead > td:not(.row-actions) {
+.resource-table .dead > td:not(.row-actions, .pair-history) {
   opacity: 0.6;
+}
+.pair-row td:first-child {
+  width: 34%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.waitable-sets td.set-members {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.set-members > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--wa-space-s);
+}
+.set-members button.instance-id {
+  height: auto;
+}
+.set-members > div + div {
+  margin-top: var(--wa-space-2xs);
+}
+.set-members span {
+  font-size: var(--wa-font-size-xs);
+  white-space: nowrap;
+}
+.member-ready {
+  color: var(--wa-color-success-on-quiet);
+}
+.set-toggle, .set-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wa-space-2xs);
+  font: inherit;
+  height: auto;
+  padding: 0;
+  border: none;
+  color: var(--wa-color-brand-on-quiet);
+  background: none;
+  cursor: pointer;
+}
+.set-link:hover, .set-toggle:hover {
+  text-decoration: underline;
+}
+resource-table .panel-title {
+  flex-wrap: wrap;
+}
+.pair-row:focus, .log-import:focus {
+  outline: 2px solid var(--wa-color-brand-border-loud);
+  outline-offset: -2px;
+}
+.pair-table td.pair-history {
+  width: 30%;
+  min-width: 8rem;
+  scroll-margin-top: 2rem;
+  white-space: normal;
+  font-size: var(--wa-font-size-xs);
+  line-height: 1.5;
+}
+.pair-history ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pair-history li {
+  margin: 0;
+}
+.pair-history li:not(:last-child), .dead .pair-history li {
+  color: var(--wa-color-text-quiet);
+}
+.pair-history code,
+.host-value code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--wa-color-text-normal);
+  max-height: 6rem;
+  overflow: auto;
+}
+.pair-history:has(button[aria-expanded="false"]) code {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  max-width: 0;
+  min-width: 100%;
+}
+.pair-history button,
+.host-toggle {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--wa-color-brand-on-quiet);
+  cursor: pointer;
+}
+.host-toggle {
+  font-size: var(--wa-font-size-xs);
+  margin-left: var(--wa-space-2xs);
+}
+.pair-history button:hover,
+.host-toggle:hover {
+  text-decoration: underline;
+}
+.host-actions td {
+  max-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--wa-color-surface-lowered);
+}
+.host-form {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--wa-space-xs);
+}
+.host-form > .field:not(.short),
+.host-value {
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+.host-form > .field.short {
+  max-width: 100%;
+}
+.host-form > wa-number-input {
+  width: 8rem;
+}
+.host-form .muted {
+  align-self: center;
+  font-size: var(--wa-font-size-xs);
 }
 @keyframes row-highlight {
   from {

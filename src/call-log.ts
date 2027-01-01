@@ -5,8 +5,7 @@ import { errorText, ImportLog, ImportPrompt, LogEntry } from './log';
 import { Instance } from './resources';
 
 // The log of what a component instance did: the calls made to it, the imports it called during
-// them, and its output, in order. The UI's console shows it, and the CLI prints it and writes it
-// as an answers file.
+// them, and its output, in order. The UI's console shows it, and the CLI prints it.
 
 type Status = 'pending' | 'ok' | 'error';
 
@@ -37,7 +36,7 @@ export interface ImportEntry extends Entry, Ending {
   // Prompting for the result, until it is answered.
   prompt?: ImportPrompt;
   // How it was answered, if it was mocked: with a value, or by trapping the guest. `by` is the
-  // answer if it wasn't the user's, e.g. `default`, or an answers file's line with its comments.
+  // answer if it wasn't the user's, e.g. `default`, or a recorded delivery.
   answered?: { trapped: boolean; by?: Answer };
 }
 
@@ -75,7 +74,7 @@ export function isOwnCall(call: CallEntry, entry: ImportEntry): boolean {
   return call.record?.kind === 'host' && entry.record.label === call.record.label;
 }
 
-// The value an answered import returned, as an answers file writes it; undefined unless it was
+// The value an answered import returned, in WAVE; undefined unless it was
 // answered and returned. Its new mocks show by the labels Γ bound them to, which a replay binds.
 export function answeredValue(entry: ImportEntry): string | undefined {
   return entry.answered && !entry.answered.trapped && entry.status === 'ok' ? entry.output : undefined;
@@ -107,11 +106,6 @@ export class CallLog {
   // The current component instance's part of the log.
   public current(): LogItem[] {
     return this.entries.filter((e) => e.seq >= this.since);
-  }
-
-  public recordedCalls(): Array<CallEntry & { record: CallRecord }> {
-    return this.current().filter((entry): entry is CallEntry & { record: CallRecord } =>
-      entry.kind === 'call' && entry.record !== undefined);
   }
 
   // The imports the current component instance called, in order, under calls or not.

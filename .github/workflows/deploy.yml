@@ -4,36 +4,42 @@ on:
   push:
     branches:
       - main
+      - p3
 
-# Read-only by default; only the deploy job can push.
+# Only deployment jobs can push to gh-pages.
 permissions:
   contents: read
 
 jobs:
   test:
+    if: ${{ !github.event.deleted }}
     uses: ./.github/workflows/test.yml
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
     # The deploy action pushes to the gh-pages branch with the workflow's GITHUB_TOKEN.
     permissions:
       contents: write
-    # Never push to gh-pages from two runs at once; a newer deploy waits for the current one.
-    concurrency:
+    # Both sites share the same gh-pages branch.
+    concurrency: &pages-lock
       group: deploy
       cancel-in-progress: false
     steps:
-      - name: Checkout code
+      - &checkout
+        name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Setup Node.js
+      - &setup-node
+        name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
 
-      - name: Install dependencies
+      - &install
+        name: Install dependencies
         run: npm ci
 
       - name: Build project
@@ -45,3 +51,27 @@ jobs:
           branch: gh-pages
           single-commit: true
           folder: dist
+          clean-exclude: p3/
+
+  deploy-p3:
+    if: github.ref == 'refs/heads/p3'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: *pages-lock
+    steps:
+      - *checkout
+      - *setup-node
+      - *install
+
+      - name: Build p3 preview
+        run: npm run build -- --base /component-ui/p3/
+
+      - name: Publish p3 preview
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          branch: gh-pages
+          folder: dist
+          target-folder: p3
+          force: false

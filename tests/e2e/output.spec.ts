@@ -59,7 +59,7 @@ test('without the WASI shim, WASI imports are mocked like any other, and the con
   await arg(greet, 0).locator('input').fill('Ada');
   await call(greet);
   const entry = callEntry(page, 'greet("Ada")');
-  await expect(entry.locator('.log-import .log-call code').first()).toHaveText('wasi:cli/stdout@0.2.9.get-stdout()');
+  await expect(entry.locator('.log-import .log-call code').first()).toHaveText('#task-1: #subtask-1 = wasi:cli/stdout@0.2.9.get-stdout()');
   await expect(importPrompt(page)).toBeVisible();
   await expect(streamEntries(page, 'stdout')).toHaveCount(0);
 

@@ -1,0 +1,112 @@
+package local:bindgen;
+
+interface pairs {
+    /// Live lookup in this store. Only streams and futures have a pair ID.
+    pair-id: func(instance: u32, handle: u32) -> option<u64>;
+}
+
+interface abi {
+    use proxy:recorder/types@0.1.0.{copy-result};
+    use proxy:util/gamma-types.{resource-type, sender, elaborated, end-kind, end-pair, place};
+    use gamma.{binding};
+
+    enum site-kind { canonical, entry, callback, post-return }
+    record hook-site {
+        offset: u64,
+        kind: site-kind,
+        op: string,
+        functions: list<string>,
+        instance: u32,
+        definition: u32,
+    }
+    record prepared {
+        component: list<u8>,
+        /// Site IDs are zero-based positions in this list.
+        sites: list<hook-site>,
+    }
+    prepare: func(component: list<u8>) -> result<prepared, string>;
+
+    /// Labels assigned by the recorder for live jco objects. jco removes
+    /// members directly on detach, reassignment or implicit drop.
+    variant set-change {
+        created(string),
+        joined(tuple<string, string>),
+        dropped(string),
+    }
+
+    enum replay-mode { live, checking, released }
+    record delivery { set: string, source: string }
+    record times { called-at: u64, returned-at: u64 }
+    /// One execution. All hook methods are synchronous. Pass task and
+    /// subtask IDs back unchanged. Stream and future labels include the WAVE '#'.
+    resource session {
+        record-run: static func(sites: list<hook-site>, use-pairs: bool) -> result<session, string>;
+        replay: static func(sites: list<hook-site>, use-pairs: bool, text: string) -> result<session, string>;
+        // The UI and the ABI hooks share this session's live labels. A lend
+        // belongs to the task returned by open-export until export-ret.
+        relate: func(ty: resource-type, id: u32, is-borrow: bool, sender: sender, expected: option<string>, scope: option<string>) -> result<string, string>;
+        /// A reader in a transferred WIT value. Its live location changes separately.
+        relate-reader: func(label: string, sender: sender) -> result<_, string>;
+        elab: func(handle: string, ty: resource-type, is-borrow: bool, scope: option<string>) -> result<elaborated, string>;
+        attach: func(label: string, ty: resource-type, id: u32) -> result<_, string>;
+        take: func(handle: string) -> result<tuple<resource-type, u32>, string>;
+        label-of: func(ty: resource-type, id: u32) -> option<string>;
+        choices: func(ty: resource-type, is-borrow: bool, used: list<string>) -> list<string>;
+        bindings: func() -> list<binding>;
+        check-free: func(label: string) -> result<_, string>;
+        end-scope: func(task: string);
+
+        /// Bracket synchronous conversion work outside the Rust hooks. The
+        /// returned nanosecond readings also delimit calls into the host.
+        begin-work: func() -> u64;
+        end-work: func() -> u64;
+        guest-drop: func(handle: string) -> result<_, string>;
+        open-export: func() -> result<string, string>;
+        start-export: func(task: string, method: string, args: list<string>) -> result<_, string>;
+        export-ret: func(task: string, value: option<string>) -> result<_, string>;
+        before: func(site: u32, thread: u32, a: u32, b: u32, c: u32) -> result<_, string>;
+        after: func(site: u32, thread: u32, a: u32, b: u32, c: u32, value: u64) -> result<option<set-change>, string>;
+        event: func(site: u32, thread: u32, set: u32, code: u32, payload: list<tuple<u32, u32>>) -> result<_, string>;
+        call: func(method: string, args: list<string>) -> result<string, string>;
+        ret: func(subtask: string, value: option<string>, timing: option<times>) -> result<_, string>;
+        host-label: func(is-stream: bool, recorded: option<string>) -> result<string, string>;
+        open-pair: func(id: u64, is-stream: bool, label: option<string>) -> result<string, string>;
+        /// Live pair locations in Γ. A missing end has been dropped.
+        pair-bindings: func() -> list<tuple<string, end-pair>>;
+        move-reader: func(label: string, to: place) -> result<_, string>;
+        /// Return the last holder before Γ forgets the end.
+        drop-end: func(label: string, end: end-kind) -> result<place, string>;
+        host-write: func(label: string, items: string) -> result<_, string>;
+        host-read: func(label: string, capacity: u32) -> result<_, string>;
+        host-done: func(label: string, count: u32, items: option<string>, status: copy-result) -> result<_, string>;
+        /// A guest resource destructor can call imports in its own task.
+        start-resource-drop: func(handle: string) -> result<_, string>;
+        end-resource-drop: func() -> result<_, string>;
+        /// Record which end of a stream or future the host dropped.
+        host-end-drop: func(label: string, end: end-kind) -> result<_, string>;
+        /// Next observation on this object after relaxed replay releases the cursor.
+        /// Absent once the chain has ended or diverged.
+        next-on-object: func(label: string) -> option<u32>;
+        next-delivery: func() -> result<option<delivery>, string>;
+        /// Check exactly this prefix, then keep recording on the same instance.
+        replay-prefix: static func(sites: list<hook-site>, use-pairs: bool, text: string) -> result<session, string>;
+        replay-state: func() -> replay-mode;
+        /// Allow independent chains to move. Continue recording if the guest diverges.
+        relax-replay: func();
+        /// Hand pending operations to live mocks on the same instance.
+        release-schedule: func();
+        /// Verify a complete recording and release the cursor for further calls.
+        resume: func() -> result<_, string>;
+        /// One-based number of the earliest outstanding observation on the active cursor.
+        next-scheduled: func() -> option<u32>;
+        /// Accepted observations on the single guest chain, excluding independent host completions.
+        guest-progress: func() -> result<u32, string>;
+        pair-label: func(instance: u32, handle: u32) -> result<string, string>;
+        /// Discard timing for live observations, preserving any replayed prefix.
+        omit-timing: func();
+        snapshot: func() -> string;
+        /// Actual event rejected by replay, kept apart from the accepted snapshot.
+        divergent-event: func() -> option<string>;
+        finish: func() -> result<string, string>;
+    }
+}

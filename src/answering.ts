@@ -5,36 +5,23 @@ import { errorText, ImportPrompt } from './log';
 import { describeInstance, Instance, ResourceRegistry } from './resources';
 import { parseWave } from './wave';
 
-// Answering the mocked imports, as the CLI does from its answers file, and both the CLI and
-// the UI do by the happy path, at the level of `--defaults` or of the console's choice.
-
 // `happy` answers by the happy path where there is an obvious answer; `none` never does.
 export type DefaultsLevel = 'none' | 'happy';
 export const DEFAULTS_LEVELS: DefaultsLevel[] = ['none', 'happy'];
 
-// An answer to an import other than the user's: a value in WAVE, or none to trap the guest, or a
-// hole, to answer later, which stops the run; or for a function without a result, `none`, as it
-// returns nothing. `source` is where it came from, e.g. `answers.txt:3` or `default`. The log
-// keeps it with the import it answered.
+// WAVE result of a mock or recorded import. A missing value with none=false
+// represents a requested trap. A void import uses none=true.
 export interface Answer {
   source: string;
+  // JSONL replay can hold a reply until its recorded delivery.
+  ready?: Promise<void>;
   value?: string;
-  hole?: boolean;
   none?: boolean;
-  // The host's own code that answered, if it did: the user's JavaScript or the WASI shim, which
-  // answer again in a replay, so that the answer can't be asked for.
-  host?: 'javascript' | 'wasi';
-  // What the answers file wrote along with it: the comments before it and after it.
-  comments?: string[];
-  comment?: string;
   durationNs?: number;
 }
 
-// An answer or a call's result that traps, or failed, as answers files write it.
+// An inline answer requesting a trap.
 export const TRAP = '!trap';
-
-// What a divergence error asks the user to do.
-export const RESTART = 'The guest\'s calls changed here, e.g. after an earlier answer was edited: remove this line and the ones after it, and run again';
 
 // The instances of a resource, e.g. `instances of x: #x-1 (from new exports/x(5))`, each
 // described as in the UI's instance picker; `mock` when a new label is a new mock.
@@ -56,17 +43,8 @@ export interface AnswerContext {
 // `type` is what the answer is of, if not the function's result, e.g. a constructor's resource.
 export interface AnswerSource {
   answer(record: CallRecord, func: WIT.FuncClass, context: AnswerContext, type?: WIT.Type): Answer | undefined;
-  // For a call the host's own code answers, the WASI shim or the user's JavaScript, which returns a
-  // value: the answer recorded of it, if any, as a replay. Throws where the run differs.
-  recorded?(record: CallRecord, func: WIT.FuncClass): Answer | undefined;
-  // The guest dropped its handle on a host object: the line recorded of it, if any. Throws where
-  // the run differs.
-  dropped?(record: CallRecord): Answer | undefined;
-  // The run differs from an answer it already gave, in a way the source doesn't check itself, e.g.
-  // the value isn't of the type, or the shim gave the guest other handles than recorded. Says
-  // whether the source goes on without its answers, as a live script does, rather than the run
-  // stopping.
-  diverged?(reason: string): boolean;
+  // A guest resource drop has no answer but can end a sequence of methods.
+  dropped?(label: string): void;
 }
 
 // What the happy path can know of the resources an answer could return.

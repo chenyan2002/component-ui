@@ -1,7 +1,8 @@
+import { observations } from '../recording';
 import { expect, Page, test } from '@playwright/test';
 import {
   answerImport, applyImports, arg, call, callEntry, choices, choose, chosen, expectCall, funcCard, importPrompt, loadExample,
-  picker, row, rows, saveTrace, setDefaults,
+  picker, row, rows, download, setDefaults,
 } from './helpers';
 
 // Loads the resource example with `stub` as the implementation of its `imports` interface,
@@ -42,7 +43,7 @@ test('a missing host resource is mocked, and its calls are mocked', async ({ pag
     await newMock(prompt);
   });
   const add = entry.locator('.log-import', { hasText: 'imports/y.add(#y-1, 10)' });
-  await expect(add.locator('.log-import-output')).toHaveText('= #y-2');
+  await expect(add.locator('.log-import-output code')).toHaveText('#task-1: #subtask-5 -> #y-2');
   await answerImport(page, 'imports/y.get-a(#borrow-y-2)', s32('30'));
   await answerImport(page, 'imports/y.get-a(#borrow-y-3)', s32('1'));
   await answerImport(page, 'imports/y.get-a(#borrow-y-4)', s32('2'));
@@ -56,10 +57,12 @@ test('a missing host resource is mocked, and its calls are mocked', async ({ pag
   await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
   await expect(funcCard(page, 'consume').locator('wa-button', { hasText: 'Call' })).not.toHaveAttribute('disabled');
 
-  await expect(entry.locator('.log-import').first().locator('.log-call')).toHaveText(/new imports\/y\(10\)\s*=\s*#y-1/);
-  await expect(entry.locator('.log-import', { hasText: 'imports/y.set-a(#borrow-y-1, 20)' }).locator('.log-import-output')).toHaveCount(0);
+  await expect(entry.locator('.log-import').first().locator('.log-observation code')).toHaveText([
+    '#task-1: #subtask-1 = new imports/y(10)', '#task-1: #subtask-1 -> #y-1',
+  ]);
+  await expect(entry.locator('.log-import', { hasText: 'imports/y.set-a(#borrow-y-1, 20)' }).locator('.log-import-output code')).toHaveText('#task-1: #subtask-3 -> ()');
   // The guest drops the mock it got from `add`, which the console shows where it happened.
-  await expect(entry.locator('.log-import .log-call code', { hasText: /^drop #y-2$/ })).toHaveCount(1);
+  await expect(entry.locator('.log-import .log-call code', { hasText: /^#task-1: drop #y-2$/ })).toHaveCount(1);
   await expect(row(page, 'y-2').locator('.instance-type')).toHaveText('y · mock');
   await expect(rows(page).locator('wa-tag'))
     .toHaveText(['moved', 'dropped', 'moved', 'moved', 'dropped', 'dropped']);
@@ -112,7 +115,7 @@ test('mock host resources stand in for the arguments a host would create', async
     await expect(chosen(picker(prompt))).toHaveText('New mock fields');
   });
   // Items are added and removed one by one. A `list<u8>` is typed as text, sent as UTF-8, or as hex.
-  await answerImport(page, 'wasi:http/types/fields@0.2.3.entries(#borrow-fields-3)', async (prompt) => {
+  await answerImport(page, 'wasi:http/types/fields@0.2.3.entries(#borrow-fields-1)', async (prompt) => {
     const add = prompt.locator('wa-button', { hasText: 'Add item' });
     await add.click();
     await add.click();
@@ -134,7 +137,7 @@ test('mock host resources stand in for the arguments a host would create', async
     await expect(chosen(picker(prompt))).toHaveText('hex');
     await bytes.fill('0x68,0x69');
   });
-  await expect(page.locator('.log-import').filter({ hasText: 'fields@0.2.3.entries(' }).locator('.log-import-output code')).toHaveText('[("x-id", b"hi")]');
+  await expect(page.locator('.log-import').filter({ hasText: 'fields@0.2.3.entries(' }).locator('.log-import-output code')).toHaveText('#task-1: #subtask-2 -> [("x-id", b"hi")]');
   await answerImport(page, 'wasi:http/types/incoming-request@0.2.3.method(#borrow-incoming-request-1)', (prompt) => choose(picker(prompt), 'get'));
   await answerImport(page, 'wasi:http/types/incoming-request@0.2.3.scheme(#borrow-incoming-request-1)');
   await answerImport(page, 'wasi:http/types/incoming-request@0.2.3.authority(#borrow-incoming-request-1)');
@@ -143,21 +146,21 @@ test('mock host resources stand in for the arguments a host would create', async
     await prompt.locator('wa-input input').fill('/');
   });
   await answerImport(page, 'wasi:http/types/incoming-request@0.2.3.consume(#borrow-incoming-request-1)', selectMock('incoming-body'));
-  await answerImport(page, 'wasi:http/types/incoming-body@0.2.3.stream(#borrow-incoming-body-4)', selectMock('input-stream'));
+  await answerImport(page, 'wasi:http/types/incoming-body@0.2.3.stream(#borrow-incoming-body-1)', selectMock('input-stream'));
 
   // The guest builds a real response with the shim, and hands it to the mock outparam: the
   // host can't handle a mock, so that call shows in the console, with the response it sends.
-  await expectCall(page, 'wasi:http/incoming-handler@0.2.3.handle(#incoming-request-1, #response-outparam-2)', 'ok', '');
-  const set = callEntry(page, 'wasi:http/incoming-handler@0.2.3.handle(#incoming-request-1, #response-outparam-2)')
-    .locator('.log-import', { hasText: 'wasi:http/types/response-outparam@0.2.3.set(#response-outparam-2' });
-  await expect(set.locator('.log-call')).toContainText('#outgoing-response-7');
+  await expectCall(page, 'wasi:http/incoming-handler@0.2.3.handle(#incoming-request-1, #response-outparam-1)', 'ok', '');
+  const set = callEntry(page, 'wasi:http/incoming-handler@0.2.3.handle(#incoming-request-1, #response-outparam-1)')
+    .locator('.log-import', { hasText: 'wasi:http/types/response-outparam@0.2.3.set(#response-outparam-1' });
+  await expect(set.locator('.log-call')).toContainText('#outgoing-response-1');
   await expect(set.locator('.log-output pre')).toHaveText('HTTP 200\ncontent-length: 30\n\nHello, wasi:http/proxy world!\n');
   await expect(row(page, 'incoming-request-1').locator('.instance-type')).toHaveText('incoming-request · mock');
-  await expect(row(page, 'response-outparam-2').locator('wa-tag')).toHaveText('moved');
-  await expect(row(page, 'outgoing-response-7').locator('.instance-type')).toHaveText('outgoing-response · host');
+  await expect(row(page, 'response-outparam-1').locator('wa-tag')).toHaveText('moved');
+  await expect(row(page, 'outgoing-response-1').locator('.instance-type')).toHaveText('outgoing-response · host');
 });
 
-test('Save writes the console as an answers file the CLI replays, with the happy path\'s answers marked', async ({ page }) => {
+test('Export captures defaults and a pending import in a resumable recording', async ({ page }) => {
   await loadResource(page);
   await call(funcCard(page, 'test-imports'));
   // An s32 has no happy path, so it needs an answer.
@@ -165,31 +168,27 @@ test('Save writes the console as an answers file the CLI replays, with the happy
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('20'));
   // A y does, as the CLI's default does: a new mock, under a fresh label.
   const add = callEntry(page, 'exports.test-imports()').locator('.log-import', { hasText: 'imports/y.add(#y-1, 10)' });
-  await expect(add.locator('.log-import-output')).toHaveText('= #y-2');
+  await expect(add.locator('.log-import-output code')).toHaveText('#task-1: #subtask-5 -> #y-2');
   await expect(add.locator('.log-default')).toHaveText('// default');
   // The guest waits on the next import, which the file has as an answer still to give.
   await expect(importPrompt(page)).toBeVisible();
-  const [name, text] = await saveTrace(page);
-  expect(name).toBe('resource.answers.txt');
-  expect(text.split('\n').slice(2)).toEqual([
-    '> exports.test-imports()',
-    'new imports/y(10) = #y-1',
-    'imports/y.get-a(#borrow-y-1) = 10',
-    'imports/y.set-a(#borrow-y-1, 20)',
-    'imports/y.get-a(#borrow-y-1) = 20',
-    'imports/y.add(#y-1, 10) = #y-2  // default',
-    'imports/y.get-a(#borrow-y-2) = ?  // expects s32',
-    '',
-  ]);
-  expect(text).toMatch(/^\/\/! saved from component-ui's console; replay with: component-ui call resource\.wasm --answers resource\.answers\.txt$/m);
+  const [name, text] = await download(page, 'trace-export');
+  expect(name).toBe('resource.jsonl');
+  const events = observations(text, false);
+  expect(events.filter(event => event.Ret).map(event => event.Ret.ret)).toEqual(['#y-1', '10', null, '20', '#y-2']);
+  expect(events.at(-1).Call.args).toEqual(['#borrow-y-2']);
+  await page.locator('#tab-JSONL').click();
   // The trace pane's Clear empties the console and starts a new instance, so the guest no longer
   // waits, and the next run starts over, as a saved one does.
   await page.locator('trace-pane wa-button.trace-clear').click();
+  await page.locator('.trace-tabs button', { hasText: 'Console' }).click();
   await expect(page.locator('console-panel .console-empty')).toBeVisible();
   await expect(importPrompt(page)).toHaveCount(0);
   await expect(row(page, 'y-2')).toHaveCount(0);
   await call(funcCard(page, 'test-imports'));
   await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
-  const [, again] = await saveTrace(page);
-  expect(again.split('\n').slice(2, 5)).toEqual(['> exports.test-imports()', 'new imports/y(10) = #y-1', 'imports/y.get-a(#borrow-y-1) = 10']);
+  const [, again] = await download(page, 'trace-export');
+  const next = observations(again, false);
+  expect(next.at(-1).answer).toBe('?');
+  expect(next.slice(0, -1)).toEqual(events.slice(0, next.length - 1));
 });

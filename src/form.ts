@@ -47,6 +47,7 @@ function subform(content: Rendered[], { nested = true, flow = false } = {}): Ren
 function isShort(t: IDL.Type): boolean {
   return isNumber(t) || t instanceof IDL.BoolClass || t instanceof IDL.CharClass || t instanceof IDL.StringClass
     || t instanceof IDL.EnumClass || t instanceof IDL.ResourceClass || t instanceof IDL.OwnedClass || t instanceof IDL.BorrowClass
+    || t instanceof IDL.StreamClass || t instanceof IDL.FutureClass
     || (t instanceof IDL.VariantClass && Object.values(t._fields).every((ty) => ty instanceof IDL.NullClass));
 }
 
@@ -155,6 +156,22 @@ class Render extends IDL.Visitor<RenderData, Rendered> {
   }
   public visitResource(t: IDL.ResourceClass, data: RenderData): Rendered {
     return this.handle(t, data, false);
+  }
+  public visitAsyncHandle(t: IDL.AsyncHandle, data: RenderData): Rendered {
+    const { d, ctx } = data;
+    if (t.kind === 'error-context' || !ctx.registry.mockEnds) return this.visitType<unknown>(t, data);
+    const draft = d as TextDraft;
+    const labels = ctx.registry.mockEnds.choices(t);
+    const selected = draft.text.replace(/^#/, '') || NEW_MOCK;
+    const create = `New mock ${t.kind}`;
+    return html`<wa-select size="s" class=${controlClass(d)} placeholder="Select a reader…"
+      title="Pass the reader to the guest. A new mock gives you the writer in Resources."
+      style=${selectWidth([create, ...labels])}
+      .value=${live(selected === NEW_MOCK || labels.includes('#' + selected) ? selected : '')}
+      @change=${(e: Event) => editText(draft, inputValue(e), ctx)}>
+      <wa-option value=${NEW_MOCK}>${create}</wa-option>
+      ${labels.map(label => html`<wa-option value=${label.slice(1)}>${label}</wa-option>`)}
+    </wa-select>`;
   }
   public visitBorrow(t: IDL.BorrowClass, _ty: IDL.Type, data: RenderData): Rendered {
     return this.handle(t.resource, data, true);

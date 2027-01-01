@@ -1,15 +1,15 @@
+import { observations } from '../recording';
 import { expect, Page, test } from '@playwright/test';
 import {
-  applyImports, arg, call, callEntries, choices, choose, expectCall, fate, funcCard, loadExample, picker, resource, row, rows, saveTrace, Y,
+  applyImports, arg, call, callEntries, choices, choose, expectCall, fate, funcCard, loadExample, openSection, picker, resource, row, rows, download, Y,
 } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await loadExample(page, 'resource.wasm');
-  await expect(page.locator('.resource-pane')).toBeVisible();
+  await expect(page.locator('.resource-pane')).toBeHidden();
   // Resource sections start collapsed.
   for (const section of await page.locator('wa-details.resource').all()) {
-    await expect(section).not.toHaveAttribute('open');
-    await section.locator('.section-summary').click();
+    await openSection(section);
   }
 });
 
@@ -26,6 +26,13 @@ async function construct(page: Page, resourceName: string, value: string) {
 test('owned arguments are moved and returned resources get fresh labels', async ({ page }) => {
   await construct(page, 'x', '5');
   await expectCall(page, 'new exports/x(5)', 'ok', '#x-1');
+  const pane = page.locator('.resource-pane');
+  await expect(pane).toBeVisible();
+  const forms = (await page.locator('.component-pane').boundingBox())!;
+  const table = (await pane.boundingBox())!;
+  expect(table.y).toBeCloseTo(forms.y);
+  expect(table.x).toBeGreaterThanOrEqual(forms.x + forms.width);
+  await expect(pane).toContainText('x-1');
 
   // The picker lists live instances only.
   const add = funcCard(resource(page, 'x'), 'add');
@@ -89,52 +96,53 @@ test('borrowed arguments stay live, and Drop runs the destructor', async ({ page
   // The component counts destructor calls.
   const numDropped = funcCard(resource(page, 'z'), 'num-dropped');
   await call(numDropped);
-  const before = Number(await page.locator('.log-entry').last().locator('.log-output pre').textContent());
+  const count = callEntries(page).last().locator('[data-event="ExportRet"] code');
+  const before = Number((await count.innerText()).split(': ')[1]);
   await row(page, 'z-1').locator('wa-button', { hasText: 'Drop' }).click();
-  await expectCall(page, 'drop #z-1', 'ok', 'dropped');
+  await expect(callEntries(page).last().locator('[data-event="HostDrop"] code')).toHaveText(/^#task-\d+: drop #z-1$/);
   await expect(row(page, 'z-1').locator('wa-tag')).toHaveText('dropped');
   await call(numDropped);
-  await expect(page.locator('.log-entry').last().locator('.log-output pre')).toHaveText(`${before + 1}`);
+  await expect(count).toHaveText(new RegExp(`^host #task-\\d+: ${before + 1}$`));
 
   await row(page, 'z-1').locator('wa-button', { hasText: 'Dismiss' }).click();
   await expect(row(page, 'z-1')).toHaveCount(0);
 });
 
-test('labels are numbered across resources, and Clear ended removes ended rows', async ({ page }) => {
+test('labels are numbered per resource name, and Clear ended removes ended rows', async ({ page }) => {
   await construct(page, 'x', '5');
   await row(page, 'x-1').locator('wa-button', { hasText: 'Drop' }).click();
-  await expectCall(page, 'drop #x-1', 'ok', 'dropped');
-  // Labels are never reused, whatever the resource.
+  await expect(callEntries(page).last().locator('[data-event="HostDrop"] code')).toHaveText(/^#task-\d+: drop #x-1$/);
+  // The first z gets its own number even after the guest dropped an x.
   await construct(page, 'z', '2');
-  await expectCall(page, 'new exports/z(2)', 'ok', '#z-2');
+  await expectCall(page, 'new exports/z(2)', 'ok', '#z-1');
   await expect(row(page, 'x-1').locator('wa-tag')).toHaveText('dropped');
 
   // The id opens the instance's methods; picking one selects it as `self`, expanding its section.
   await resource(page, 'z').locator('.section-summary').click();
   await expect(resource(page, 'z')).not.toHaveAttribute('open');
-  await row(page, 'z-2').locator('button.instance-id').click();
+  await row(page, 'z-1').locator('button.instance-id').click();
   await page.locator('wa-dropdown-item', { hasText: 'get-a' }).click();
   const getA = funcCard(resource(page, 'z'), 'get-a');
   await expect(getA).toBeInViewport();
-  await expect(picker(arg(getA, 0))).toHaveJSProperty('value', 'z-2');
+  await expect(picker(arg(getA, 0))).toHaveJSProperty('value', 'z-1');
   await call(getA);
-  await expectCall(page, 'exports/z.get-a(#borrow-z-2)', 'ok', '2');
+  await expectCall(page, 'exports/z.get-a(#borrow-z-1)', 'ok', '2');
 
   // A method hidden by the search of the exports clears the search to show its card.
   const search = page.locator('.exports-toolbar wa-input input');
   await search.fill('num-dropped');
   await expect(getA).toBeHidden();
-  await row(page, 'z-2').locator('button.instance-id').click();
+  await row(page, 'z-1').locator('button.instance-id').click();
   await page.locator('wa-dropdown-item', { hasText: 'get-a' }).click();
   await expect(search).toHaveValue('');
   await expect(getA).toBeInViewport();
 
   await construct(page, 'z', '3');
-  await row(page, 'z-3').locator('wa-button', { hasText: 'Drop' }).click();
+  await row(page, 'z-2').locator('wa-button', { hasText: 'Drop' }).click();
   await expect(page.locator('resource-table .panel-title')).toContainText('1 bound · 2 ended');
   await page.locator('resource-table wa-button', { hasText: 'Clear ended' }).click();
   await expect(rows(page)).toHaveCount(1);
-  await expect(row(page, 'z-2')).toBeVisible();
+  await expect(row(page, 'z-1')).toBeVisible();
 });
 
 test('resources the host hands to the guest are tracked until the guest drops or moves them, and Save records them', async ({ page }) => {
@@ -149,16 +157,10 @@ test('resources the host hands to the guest are tracked until the guest drops or
   await expect(fate(row(page, 'y-2'))).toHaveText('→ dropped by the guest');
   // Save records the answers of imports implemented in JavaScript, so the CLI replays them
   // without it.
-  const [, text] = await saveTrace(page);
-  expect(text).toMatch(/^\/\/! imports implemented in JavaScript: imports$/m);
-  expect(text.split('\n').slice(2, 8)).toEqual([
-    '> exports.test-imports() = ok',
-    'new imports/y(10) = #y-1',
-    'imports/y.get-a(#borrow-y-1) = 10',
-    'imports/y.set-a(#borrow-y-1, 20)',
-    'imports/y.get-a(#borrow-y-1) = 20',
-    'imports/y.add(#y-1, 10) = #y-2',
-  ]);
+  const [, text] = await download(page, 'trace-export');
+  const recording = observations(text);
+  expect(recording.filter(row => row.Ret).slice(0, 5).map(row => row.Ret.ret)).toEqual(['#y-1', '10', null, '20', '#y-2']);
+  expect(recording.at(-1).ExportRet.ret).toBe('ok');
 });
 
 test('Random picks a live instance for a resource argument', async ({ page }) => {

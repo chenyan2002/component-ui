@@ -1,249 +1,482 @@
+import { jsonl, observations } from '../recording';
 import { expect, Locator, Page, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import type { ConsolePanel } from '../../src/console';
 import {
-  answerImport, applyImports, call, callEntries, callEntry, consoleSettings, download, expectCall, funcCard, importPrompt, loadExample,
-  uploadFixture, Y,
+  answerImport, call, choose, consoleSettings, download, expectCall, funcCard, importPrompt, loadExample, openConsole, picker, strictReplay, uploadFixture,
 } from './helpers';
-
-// The trace pane: the run as an answers file, which follows the console, and which Run replays
-// on a new instance, as the CLI's --answers does, going on live where the run leaves it.
-
-function trace(page: Page): Locator {
-  return page.locator('trace-pane textarea');
-}
-
-async function openTrace(page: Page) {
-  await page.locator('console-panel .trace-toggle').click();
-  await expect(trace(page)).toBeVisible();
-}
-
-async function runTrace(page: Page, text?: string) {
-  if (text !== undefined) {
-    await trace(page).fill(text);
-  }
-  await page.locator('trace-pane .trace-run').click();
-}
-
-// The lines of a trace, without those written anew for each run, e.g. its header.
-function body(text: string): string {
-  return text.replace(/^\/\/!.*\n/gm, '');
-}
 
 const s32 = (value: string) => async (prompt: Locator) => {
   await expect(prompt.locator('.sig-type').first()).toHaveText('s32');
   await prompt.locator('input').fill(value);
 };
 
-// The resource example's test-imports, with Y in JavaScript, as the trace pane writes it.
-async function record(page: Page): Promise<string> {
-  await loadExample(page, 'resource.wasm');
-  await applyImports(page, { imports: Y });
-  await openTrace(page);
-  await call(funcCard(page, 'test-imports'));
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  await expect(trace(page)).toHaveValue(/^> exports\.test-imports\(\) = ok\nnew imports\/y\(10\) = #y-1\n/m);
-  const text = await trace(page).inputValue();
-  expect(text).toMatch(/^\/\/! imports implemented in JavaScript: imports$/m);
-  expect(text).toMatch(/^imports\/y\.set-a\(#borrow-y-1, 20\)$/m);
-  return text;
-}
+const http = readFileSync('tests/fixtures/async/http.trace', 'utf8');
+const calc = jsonl([
+  { side: { Guest: '#task-1' }, Export: { method: 'docs:calculator/calculate@0.1.0.eval-expression', args: ['add', '1', '2'] } },
+  { side: { Guest: '#task-1' }, Call: { method: 'docs:adder/add@0.1.0.add', args: ['1', '2'], subtask: '#subtask-1' } },
+  { side: { Guest: '#task-1' }, Ret: { subtask: '#subtask-1', ret: '3' } },
+  { side: { Host: '#task-1' }, ExportRet: { ret: '3' } },
+]);
 
-// A notice in the console that the run differs from the trace, which takes its new results.
-function leftNotice(page: Page): Locator {
-  return callEntries(page).filter({ has: page.locator('.log-call code', { hasText: /^the trace is updated with the new results/ }) });
-}
-
-test('the trace follows the run, and replays as it is, whoever answers the imports', async ({ page }) => {
-  const recorded = await record(page);
-  // Other JavaScript restarts the component, which replays the trace: here with mocks for Y,
-  // which take the trace's answers, so nothing prompts.
-  await applyImports(page, { imports: '// none' });
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  await expect(importPrompt(page)).toHaveCount(0);
-  await expect(trace(page)).toHaveValue(/^\/\/! imports implemented in JavaScript: none$/m);
-  expect(body(await trace(page).inputValue())).toBe(body(recorded));
-  // A trace pasted into a new session replays the same.
-  await page.reload();
-  await loadExample(page, 'resource.wasm');
-  await openTrace(page);
-  await expect(trace(page)).toHaveValue(/^\/\/! saved from component-ui's console; replay with: component-ui call resource\.wasm --answers /);
-  await runTrace(page, recorded);
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  expect(body(await trace(page).inputValue())).toBe(body(recorded));
-  await expect(leftNotice(page)).toHaveCount(0);
-});
-
-test('a hole asks in the console, and the replay goes on with the trace', async ({ page }) => {
-  const recorded = await record(page);
-  await page.reload();
-  await loadExample(page, 'resource.wasm');
-  await openTrace(page);
-  await runTrace(page, recorded.replace('imports/y.get-a(#borrow-y-1) = 10', 'imports/y.get-a(#borrow-y-1) = ?'));
-  await expect(callEntry(page, 'exports.test-imports()').locator('.log-meta')).toHaveText('waiting for an import');
-  // The lines after the hole are still the trace's, while the guest waits.
-  await expect(trace(page)).toHaveValue(/^imports\/y\.get-a\(#borrow-y-1\) = \? {2}\/\/ expects s32\nimports\/y\.set-a\(#borrow-y-1, 20\)$/m);
-  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
-  // The rest of the trace answers the rest, and the hole is filled in.
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  await expect(importPrompt(page)).toHaveCount(0);
-  expect(body(await trace(page).inputValue())).toBe(body(recorded));
-  await expect(leftNotice(page)).toHaveCount(0);
-});
-
-test('a run that leaves the trace goes on live, and Undo restores the trace after Run or Clear', async ({ page }) => {
-  const recorded = await record(page);
-  // Without the guest's first set-a, its line is the next get-a's.
-  const edited = recorded.replace(/^imports\/y\.set-a\(#borrow-y-1, 20\)\n/m, '');
-  const line = edited.split('\n').findIndex((l) => l === 'imports/y.get-a(#borrow-y-1) = 20') + 1;
-  await runTrace(page, edited);
-  // The JavaScript answers past it, and the call returns.
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  const notice = leftNotice(page);
-  await expect(notice.locator('.log-call code')).toHaveText(`the trace is updated with the new results after line ${line - 1}`);
-  await expect(notice.locator('.log-output pre')).toContainText(
-    `trace:${line}: the answer is for imports/y.get-a, but the guest called imports/y.set-a(#borrow-y-1, 20)`);
-  // The trace is the run, as the JavaScript answered it.
-  expect(body(await trace(page).inputValue())).toBe(body(recorded));
-
-  // Undo brings the lines the run dropped back, as the trace before the edit.
-  await page.locator('trace-pane .trace-undo').click();
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  await expect(leftNotice(page)).toHaveCount(0);
-  await expect(trace(page)).toHaveValue(recorded);
-  await expect(page.locator('trace-pane .trace-undo')).toHaveAttribute('disabled');
-  // Clear starts over with an empty trace, which Undo goes back from.
-  await page.locator('trace-pane .trace-clear').click();
-  await expect(page.locator('console-panel .console-empty')).toBeVisible();
-  await expect(trace(page)).toHaveValue(/^(\/\/!.*\n)*$/);
-  await page.locator('trace-pane .trace-undo').click();
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  await expect(trace(page)).toHaveValue(recorded);
-});
-
-test('by default, a replay in the browser ignores the arguments of imports, and the trace takes the guest\'s', async ({ page }) => {
-  const recorded = await record(page);
-  const edited = recorded.replace('imports/y.set-a(#borrow-y-1, 20)', 'imports/y.set-a(#borrow-y-1, 99)');
-  const ignoreArgs = async (check: boolean) => {
-    const dialog = await consoleSettings(page);
-    const toggle = dialog.locator('wa-switch.console-ignore-args');
-    await expect(toggle).toHaveJSProperty('checked', !check);
-    await toggle.locator('[part="control"]').click();
-    await expect(toggle).toHaveJSProperty('checked', check);
-    await dialog.getByRole('button', { name: 'Close' }).click();
-    await expect(dialog).not.toHaveAttribute('open');
-  };
-  // Ignored by default: the line answers the call, and the trace has the guest's arguments.
-  await runTrace(page, edited);
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  await expect(leftNotice(page)).toHaveCount(0);
-  expect(body(await trace(page).inputValue())).toBe(body(recorded));
-  // Checked, the call with other arguments leaves the trace.
-  await ignoreArgs(false);
-  await runTrace(page, edited);
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  await expect(leftNotice(page).locator('.log-output pre')).toContainText(
-    'the answer is for imports/y.set-a(#borrow-y-1, 99), but the guest called imports/y.set-a(#borrow-y-1, 20)');
-  // The choice is kept, until it is changed back.
-  await page.reload();
-  await loadExample(page, 'resource.wasm');
-  await ignoreArgs(true);
-});
-
-test('an edited trace waits for Run, and Revert follows the run again', async ({ page }) => {
-  const recorded = await record(page);
-  await trace(page).fill(`${recorded}nonsense\n`);
-  await expect(page.locator('trace-pane .trace-edited')).toBeVisible();
-  await expect(page.locator('trace-pane .trace-problem')).toContainText(/^trace:\d+: Expected `import\(args\) = value`/);
-  await expect(page.locator('trace-pane .trace-run')).toHaveAttribute('disabled');
-  await page.locator('trace-pane wa-button', { hasText: 'Revert' }).click();
-  await expect(page.locator('trace-pane .trace-edited')).toHaveCount(0);
-  await expect(page.locator('trace-pane .trace-problem')).toHaveCount(0);
-  await expect(trace(page)).toHaveValue(recorded);
-  // An edit that isn't run yet leaves the run's trace as it is, and the forms call as before.
-  await trace(page).fill('> exports.test-imports()\n');
-  await call(funcCard(page, 'test-imports'));
-  await expect(callEntries(page).filter({ hasText: 'exports.test-imports()' })).toHaveCount(2);
-  await expect(trace(page)).toHaveValue('> exports.test-imports()\n');
-  await page.locator('trace-pane wa-button', { hasText: 'Revert' }).click();
-  await expect(trace(page)).toHaveValue(/(^> exports\.test-imports\(\) = ok$[\s\S]*){2}/m);
-});
-
-test('a proxy-component trace, pasted or opened, reads as its answers file, and exports as it was', async ({ page }) => {
-  // Its tests/fixtures/proxy-run, as the CLI's tests replay it.
-  const lend = readFileSync('tests/fixtures/proxy-run/lend.trace', 'utf8');
-  const importTimes = [0, 100_000, 100_001];
-  const record = readFileSync('tests/fixtures/proxy-run/record.trace', 'utf8')
-    .replace(/("ImportRet":\{[^}]+?"ret":null)\}\}/g, (line, body) => {
-      const time = importTimes.shift();
-      return time === undefined ? line : `${body},"time":${time}}}`;
-    })
-    .replace(/("ImportRet":\{[^}]+?"ret":"#counter-1")\}\}/, '$1,"time":199950}}')
-    .replace(/("ImportRet":\{[^}]+?"ret":"#counter-2")\}\}/, '$1,"time":60000}}')
-    .replace(/("ImportRet":\{[^}]+?"ret":"#counter-3")\}\}/, '$1,"time":50000}}')
-    .replace(/("ExportRet":\{[^}]+)\}\}/, '$1,"time":1459708}}');
-  await uploadFixture(page, 'proxy-run/guest.wasm');
-  await openTrace(page);
-  await trace(page).fill(lend);
-  await expect(trace(page)).toHaveValue(/^\/\/! converted from a proxy-component trace\n> test:guest\/api@0\.1\.0\.run\(\{x: 2, y: 0, label: none\}, #borrow-c\) = \[7, 0, 0, 0\]\n/);
-  await runTrace(page);
-  await expect(page.locator('trace-pane .trace-edited')).toHaveCount(0);
-  await expect(callEntries(page).filter({ hasText: 'test:guest/api@0.1.0.run' })).toHaveCount(2);
-  await expect(leftNotice(page)).toHaveCount(0);
-  await expect(importPrompt(page)).toHaveCount(0);
-  const log = page.locator('.console-log');
-  await expect(log.locator('.log-entry > .log-call .log-meta')).toHaveText([/^\d+ ms$/, /^\d+ ms$/]);
-  // Written by hand, with a `none` field that WAVE leaves out.
-  const [name, exported] = await download(page, 'trace-export');
-  expect(name).toBe('guest.jsonl');
-  expect(exported).toBe(lend.replace(/, label: none/g, ''));
-  // A recording with durations, opened from a file.
+async function openRecording(page: Page, text = calc) {
   await page.locator('trace-pane input[type=file]').setInputFiles({
-    name: 'record.trace', mimeType: 'text/plain', buffer: Buffer.from(record),
+    name: 'run.jsonl', mimeType: 'application/jsonl', buffer: Buffer.from(text),
   });
-  await expect(trace(page)).toHaveValue(/^\/\/! converted from a proxy-component trace\n/);
-  await runTrace(page);
-  await expect(leftNotice(page)).toHaveCount(0);
-  const exportDuration = log.locator('.log-entry > .log-call > .log-duration');
-  const importDurations = log.locator('.log-import > .log-call > .log-duration');
-  await expect(exportDuration).toHaveText('1.46 ms');
-  await expect(importDurations).toHaveText([
-    '199.95 µs', '60 µs', '50 µs', '0 µs', '100 µs', '100 µs',
+  await expect(page.locator('.trace-run')).toBeEnabled();
+}
+
+test('replay the browser HTTP recording including both reads and all host drops', async ({ page }) => {
+  await loadExample(page, 'wasi_http_p3.wasm');
+  await openRecording(page, http);
+  await expect(page.locator('.trace-tabs button')).toHaveText(['Console', 'JSONL']);
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.console-log')).toContainText('ok(#response-1)');
+  await expect(page.locator('.trace-file')).toHaveCount(0);
+  await expect(importPrompt(page)).toHaveCount(0);
+  const [, actual] = await download(page, 'trace-export');
+  expect(actual.trim()).toEqual(http.trim());
+
+  const pinned = page.locator('.console-log [aria-current="true"]');
+  const first = page.locator('.lane-mark[data-line="1"]');
+  const last = page.locator('.log-observation').last();
+  await expect(last).toBeInViewport();
+  await first.click();
+  await expect(pinned).toContainText('wasi:http/handler');
+  await expect(pinned).toBeInViewport();
+  await expect(last).not.toBeInViewport();
+  await page.keyboard.press('ArrowRight');
+  await expect(pinned).toHaveAttribute('data-event', 'Call');
+  const firstCall = page.locator('.log-import').first();
+  const request = firstCall.locator('[data-event="Call"]');
+  const result = firstCall.locator('[data-event="Ret"]');
+  await expect(firstCall.locator('.log-line')).toHaveText(['2', '3']);
+  await expect(request.locator('code')).toHaveText('#task-1: #subtask-1 = wasi:http/types/request@0.3.2.get-method(#borrow-request-1)');
+  await page.keyboard.press('ArrowRight');
+  await expect(pinned).toHaveAttribute('data-event', 'Ret');
+  await expect(pinned.locator('code')).toHaveText('#task-1: #subtask-1 -> get');
+  const chosen = page.locator('.lane-mark.chosen:not(.shared)');
+  await request.locator('code').click();
+  await expect(chosen).toHaveAttribute('data-line', '2');
+  await result.locator('code').click();
+  await expect(chosen).toHaveAttribute('data-line', '3');
+  await request.locator('.log-line').press('Enter');
+  await expect(chosen).toHaveAttribute('data-line', '2');
+  await result.locator('.log-line').click();
+  await expect(chosen).toHaveAttribute('data-line', '3');
+  await expect(page.getByRole('tab', { name: 'Console' })).toHaveAttribute('aria-selected', 'true');
+  await page.locator('.lane-mark[data-line="29"]').click();
+  await expect(pinned).toContainText('ok(#response-1)');
+  await expect(pinned).toBeInViewport();
+  await page.getByRole('button', { name: 'Follow' }).click();
+  await expect(pinned).toHaveCount(0);
+  await expect(last).toBeInViewport();
+  await last.locator('code').click();
+  await expect(chosen).toHaveAttribute('data-line', '33');
+  await expect(chosen).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Follow' })).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('[data-event="ExportRet"] code').click();
+  await expect(chosen).toHaveAttribute('data-line', '29');
+  await page.locator('.log-entry > .log-call code').click();
+  await expect(chosen).toHaveAttribute('data-line', '1');
+  await expect(chosen).toBeInViewport();
+
+  // A live recording can be edited and replayed without opening a file.
+  await page.locator('.lane-mark.host[data-line="33"]').click();
+  await expect(page.locator('.move-band.stable')).toBeVisible();
+  await expect(page.locator('.move-band.conditional')).toHaveCount(0);
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(page.locator('.lane-mark.host[data-line="32"]')).toBeFocused();
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Edited order');
+  await page.locator('#tab-JSONL').click();
+  const edited = await page.locator('.json-editor').inputValue();
+  expect(observations(edited, false).slice(-2).map(row => row.side.Host)).toEqual(['#future-2', '#future-1']);
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  expect((await download(page, 'trace-export'))[1]).toEqual(edited);
+});
+
+test('a mock future writer can attempt a write after the guest drops its reader', async ({ page }) => {
+  await loadExample(page, 'wasi_http_p3.wasm');
+  // Continue just before the last host drop so the writer is still live.
+  const rows = http.trim().split('\n');
+  await openRecording(page, rows.slice(0, -1).join('\n'));
+  await page.locator('.trace-continue').click();
+  const toggle = page.locator('.pair-row[data-id="#future-2"] .host-toggle');
+  await expect(toggle).toHaveText('Write…');
+  await toggle.click();
+  const actions = page.locator('.host-actions[data-id="#future-2"]');
+  const write = actions.locator('wa-button', { hasText: 'Write' });
+  const drop = actions.locator('wa-button', { hasText: 'Drop' });
+  await expect(drop).toHaveJSProperty('disabled', false);
+  await choose(picker(actions), 'ok');
+  await write.click();
+  await expect(write).toHaveCount(0);
+  await drop.click();
+  await expect(page.locator('.console-log')).toContainText('host #future-2: done 0, dropped');
+  const events = observations((await download(page, 'trace-export'))[1], false);
+  expect(events.filter(row => row.side.Host === '#future-2').map(({ side, ...event }) => event)).toEqual([
+    { HostWrite: { items: '[ok]' } },
+    { HostDone: { count: 0, items: null, result: 'Dropped' } },
+    { HostWritableDrop: null },
   ]);
-  await expect(log.getByTitle('Recorded duration')).toHaveCount(7);
-  const rightEdge = (duration: Locator) => duration.evaluate((span) => span.getBoundingClientRect().right);
-  expect(await rightEdge(importDurations.last())).toBeCloseTo(await rightEdge(exportDuration));
-  const bars = log.locator('.log-timing-track');
-  await expect(bars).toHaveCount(3);
-  const barLeftEdges = await bars.evaluateAll((tracks) => tracks.map((track) => track.getBoundingClientRect().left));
-  for (const left of barLeftEdges.slice(1)) {
-    expect(left).toBeCloseTo(barLeftEdges[0]);
+});
+
+test('relaxed replay leaves an out-of-order future write to the resource table', async ({ page }) => {
+  await uploadFixture(page, 'async/copies.wat');
+  await openRecording(page, jsonl([
+    { side: { Guest: '#task-1' }, effects: [{ Writable: '#stream-1' }, { Writable: '#future-1' }], Export: { method: 'test:mock/api.take', args: ['#stream-1', '#future-1'] } },
+    // The actual guest reads instead of polling. Don't reuse this value or the later drop.
+    { side: { Guest: '#task-1' }, WaitableSetPoll: null },
+    { side: { Host: '#future-1' }, HostWrite: { items: '[1]' } },
+    { side: { Host: '#future-1' }, HostDone: { count: 1, result: 'Completed' } },
+    { side: { Host: '#future-1' }, HostWritableDrop: null },
+    { side: { Host: '#task-1' }, ExportRet: { ret: '1' } },
+  ]));
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.console-log')).toContainText('future.read #future-1');
+  const warning = page.locator('.replay-warning');
+  await expect(warning).toContainText('live mock for #future-1');
+  await expect(warning).toContainText('Choose Write in the resource table');
+  await page.locator('.pair-row[data-id="#future-1"] .host-toggle').click();
+  const controls = page.locator('.host-actions[data-id="#future-1"]');
+  await expect(controls.locator('wa-button', { hasText: 'Drop' })).toHaveJSProperty('disabled', true);
+  await controls.locator('input').fill('0');
+  await controls.locator('wa-button', { hasText: 'Write' }).click();
+  await expectCall(page, 'test:mock/api.take(#stream-1, #future-1)', 'ok', '0');
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  await expect(warning).not.toContainText('Choose Write');
+  const actual = observations((await download(page, 'trace-export'))[1], false);
+  expect(actual.filter(row => row.HostWrite).map(row => row.HostWrite.items)).toEqual(['[0]']);
+  expect(actual.some(row => 'HostWritableDrop' in row)).toBe(false);
+  expect(actual.at(-1).ExportRet.ret).toBe('0');
+});
+
+test('drag one host event, reject blocked drops and undo the schedule', async ({ page }) => {
+  await loadExample(page, 'wasi_http_p3.wasm');
+  await openRecording(page, http);
+  await openConsole(page);
+  const graph = page.locator('trace-activity');
+  const mark = (line: number) => graph.locator(`.lane-mark:not(.shared)[data-line="${line}"]`);
+  await mark(24).click();
+  await expect(graph.locator('.wait-band')).toHaveCount(1);
+  await expect(graph.locator('.set-summary')).toContainText('#set-1 · 1 member · delivered #future-1');
+  await expect(graph.locator('.lane-label.delivered')).toHaveText('#future-1');
+  await expect(graph.locator('.activity-detail')).not.toContainText('Ready ·');
+  await expect(mark(23)).toHaveCSS('outline-style', 'dashed');
+  await expect(mark(25)).toHaveCSS('outline-style', 'dashed');
+  await expect(mark(24)).not.toHaveCSS('outline-style', 'dashed');
+  await mark(23).click();
+  await expect(mark(23)).toHaveClass(/chosen/);
+  await expect(graph.locator('.lane-label.set-member')).toHaveText('#future-1');
+  await expect(graph.locator('.delivered')).toHaveCount(0);
+  const future = graph.locator('.activity-row').filter({ has: page.getByText('#future-2', { exact: true }) });
+  await expect(future.locator('.pair-life.writer')).toHaveAttribute('title', /First seen at L15 · host drop at L33/);
+  const reader = future.locator('.pair-life.reader');
+  await expect(reader).toHaveAttribute('title', /First seen at L15 · guest drop at L18/);
+  await reader.click();
+  await expect(mark(18)).toHaveClass(/chosen/);
+  await mark(33).click();
+  await expect(graph.locator('.move-key')).toContainText('Stable · Guest reader closed at L18');
+  await expect(graph.locator('.move-band.conditional')).toHaveCount(0);
+  await expect(mark(11)).not.toHaveAttribute('data-movable');
+  await expect(mark(29)).not.toHaveAttribute('data-movable');
+  await expect(mark(13)).toHaveAttribute('data-movable');
+  await mark(13).click();
+  await expect(graph.locator('.move-key')).toContainText('Drag ◆ or Alt+←/→');
+  const drag = async (to: number, start = 13) => {
+    await mark(start).hover();
+    await page.mouse.down();
+    const from = (await mark(start).boundingBox())!;
+    const target = (await mark(to).boundingBox())!;
+    await page.mouse.move(target.x + target.width / 2, from.y + from.height / 2, { steps: 5 });
+  };
+  await page.keyboard.down('Shift');
+  await drag(12);
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await expect(graph.getByText('Undo move')).toHaveCount(0);
+  await drag(10);
+  await expect(graph.locator('.move-target.blocked')).toBeVisible();
+  await expect(graph.locator('.move-hint')).toContainText('#future-1 handed over at L11');
+  await page.mouse.up();
+  await expect(graph.locator('.move-hint')).toContainText('Blocked');
+  await drag(12);
+  await expect(graph.locator('.move-target.stable')).toBeVisible();
+  await expect(graph.locator('.move-hint')).toContainText('Stable');
+  await expect(graph.locator('[data-moving]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(graph.locator('.move-target')).toHaveCount(0);
+  await expect(graph.getByText('Undo move')).toHaveCount(0);
+  await drag(12);
+  await page.mouse.up();
+  await expect(graph.getByText('Undo move')).toBeVisible();
+  await expect(mark(12)).toHaveAttribute('title', /#future-1: read/);
+  await expect(mark(12)).toBeFocused();
+  await expect(page.locator('.console-log [aria-current="true"]')).toContainText('#future-1: read');
+  const [, changed] = await download(page, 'trace-export');
+  const expected = observations(http);
+  expected.splice(11, 0, ...expected.splice(12, 1));
+  expect(observations(changed, false)).toEqual(expected);
+  expect(changed).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
+  await graph.getByText('Undo move').click();
+  await expect(mark(13)).toBeFocused();
+  await expect(mark(12)).toHaveAttribute('title', /#stream-1: read/);
+  expect((await download(page, 'trace-export'))[1]).toEqual(http);
+  await mark(13).click();
+  await page.keyboard.press('Alt+Shift+ArrowLeft');
+  await expect(graph.getByText('Undo move')).toHaveCount(0);
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(mark(12)).toHaveAttribute('title', /#future-1: read/);
+  await expect(mark(13)).toHaveAttribute('title', /#stream-1: read/);
+  await graph.getByText('Reset order').click();
+  await expect(graph.getByText('Undo move')).toHaveCount(0);
+  expect((await download(page, 'trace-export'))[1]).toEqual(http);
+
+  // Start the read after the request drop, immediately before the guest write.
+  await mark(12).click();
+  await expect(graph.locator('.move-band.conditional')).toBeVisible();
+  await expect(graph.locator('.move-band.stable')).toBeVisible();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(graph.locator('.move-hint')).toContainText('Blocked');
+  await expect(mark(12)).toBeFocused();
+  await drag(15, 12);
+  await expect(graph.locator('.move-target.conditional')).toBeVisible();
+  await expect(graph.locator('.move-hint')).toContainText('Replay may diverge');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await mark(12).click();
+  for (let i = 13; i <= 20; i++) {
+    await page.keyboard.press('Alt+ArrowRight');
+    await expect(mark(i)).toBeFocused();
   }
-  const bar = log.getByRole('img', { name: '13.7% of export duration' });
-  const fraction = await bar.evaluate((track) =>
-    track.firstElementChild!.getBoundingClientRect().width / track.getBoundingClientRect().width);
-  expect(fraction).toBeCloseTo(199_950 / 1_459_708, 3);
-  const timingToggle = log.getByRole('button', { name: '1.46 ms. Import timing breakdown' });
-  await timingToggle.click();
-  await expect(timingToggle).toHaveAttribute('aria-expanded', 'true');
-  const timing = log.getByRole('region', { name: 'Import timing breakdown' });
-  await expect(timing).not.toContainText('imports timed');
-  await expect(timing.locator('tbody tr')).toHaveText([
-    /^\s*1\s+new test:host\/types\/counter@0\.1\.0\s+2\s+259\.95 µs\s+17\.81%\s+199\.95 µs\s*$/,
-    /^\s*2\s+test:host\/types\/counter@0\.1\.0\.merge\s+1\s+50 µs\s+3\.43%\s+50 µs\s*$/,
-  ]);
-  const outside = timing.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Guest work and recording overhead' }) });
-  await expect(outside).not.toHaveAttribute('title');
-  await expect(outside.getByRole('cell').nth(0)).toHaveText('1.15 ms');
-  await expect(outside.getByRole('cell').nth(1)).toHaveText('78.77%');
-  await expect(timing.getByRole('rowheader', { name: 'Remaining imports' })).toHaveCount(0);
-  await timingToggle.click();
-  await expect(timing).toHaveCount(0);
-  expect((await download(page, 'trace-export'))[1]).toBe(record);
-  // JSON Lines that don't read say where.
-  await trace(page).fill('{"ImportRet":{"method":"m","ret":"1"}}\n');
-  await expect(page.locator('trace-pane .trace-problem')).toHaveText(/^trace:1: a return without a call/);
-  await expect(page.locator('trace-pane .trace-run')).toHaveAttribute('disabled');
+  await expect(graph.locator('.move-hint')).toContainText('Replay may diverge');
+  await expect(mark(20)).toHaveAttribute('title', /#stream-1: read/);
+  await expect(mark(21)).toHaveAttribute('title', /stream.write/);
+  const [, moved] = await download(page, 'trace-export');
+  await page.locator('#tab-JSONL').click();
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  expect((await download(page, 'trace-export'))[1]).toEqual(moved);
+});
+
+test('Timeline shows time inside synchronous copies, yields and cancellation', async ({ page }) => {
+  await loadExample(page, 'calculator.wasm');
+  const subtask = '#subtask-1';
+  const copy = { end: '#stream-1', len: 1 };
+  const events = [
+    { ReadStart: copy },
+    { Read: { ...copy, result: { Copied: { count: 1, result: 'Completed' } } } },
+    { ThreadYieldStart: null },
+    { ThreadYield: null },
+    { Call: { subtask, method: 'm', args: [] } },
+    { SubtaskCancelStart: subtask },
+    { SubtaskCancel: { subtask, result: 'Blocked' } },
+  ];
+  await openRecording(page, events.map((event, i) =>
+    JSON.stringify({ side: { Guest: '#task-1' }, ...event, at: i * 1000 })).join('\n'));
+  await openConsole(page);
+  await expect(page.locator('.lane-span.read')).toHaveAttribute('title', 'Read 1 µs');
+  await expect(page.locator('.lane-span.yield')).toHaveAttribute('title', 'Yield 1 µs');
+  await expect(page.locator('.lane-span.cancel')).toHaveAttribute('title', 'Cancel 1 µs');
+  await expect(page.locator('.lane-span.call.open')).toHaveText('Awaiting result');
+});
+
+test('edit a JSONL hole, continue and undo with the newly recorded result', async ({ page }) => {
+  await loadExample(page, 'calculator.wasm');
+  const pending = calc.split('\n').slice(0, 2).join('\n').slice(0, -1) + ',"answer":"?"}';
+  await openRecording(page, pending);
+  const editor = page.getByRole('textbox', { name: 'Edit JSONL' });
+  await expect(editor).toHaveValue(pending);
+  await expect(page.locator('.json-numbers .chosen')).toHaveText('2');
+  await page.keyboard.type('17');
+  await expect(editor).toHaveValue(pending.replace('?', '17'));
+  await page.locator('wa-button', { hasText: 'Revert' }).click();
+  await expect(page.locator('.json-editor')).toHaveValue(/"answer":"\?"/);
+  await editor.fill(pending.replace('?', '17'));
+  await page.locator('.trace-continue').click();
+  await expectCall(page, 'docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)', 'ok', '17');
+  const [, recorded] = await download(page, 'trace-export');
+  expect(recorded).not.toContain('"answer"');
+  expect(recorded).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
+  expect(observations(recorded, false)[2].Ret.ret).toBe('17');
+  await page.locator('#tab-JSONL').click();
+  await page.locator('.trace-clear').click();
+  await expect(page.locator('.console-empty').first()).toBeVisible();
+  await page.locator('#tab-JSONL').click();
+  await page.locator('.trace-undo').click();
+  await expectCall(page, 'docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)', 'ok', '17');
+  const [, restored] = await download(page, 'trace-export');
+  expect(restored).toEqual(recorded);
+});
+
+test('relaxed replay prompts for a missing answer and keeps the next answer for the next export', async ({ page }) => {
+  await loadExample(page, 'calculator.wasm');
+  const first = calc.split('\n').filter(line => !line.includes('"Ret"'));
+  const second = calc.replaceAll('task-1', 'task-2');
+  await openRecording(page, [...first, second].join('\n'));
+  await page.locator('.trace-run').click();
+  const warning = page.locator('.replay-warning');
+  await expect(warning).toContainText('live mock for docs:adder/add@0.1.0.add');
+  await expect(importPrompt(page)).toBeVisible();
+  await warning.getByRole('button', { name: 'Dismiss replay warning' }).click();
+  await expect(warning).toHaveCount(0);
+  await answerImport(page, 'docs:adder/add@0.1.0.add(1, 2)', prompt => prompt.locator('input').fill('50'));
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  const actual = observations((await download(page, 'trace-export'))[1], false);
+  expect(actual.filter(row => row.ExportRet).map(row => row.ExportRet.ret)).toEqual(['50', '3']);
+});
+
+test('ask again directly from a replayed console entry', async ({ page }) => {
+  await loadExample(page, 'calculator.wasm');
+  const timed = calc.split('\n').map((line, i) => ({ ...JSON.parse(line), at: 100 + i, overhead: 0 }));
+  await openRecording(page, jsonl(timed));
+  await page.locator('.trace-run').click();
+  await page.locator('.log-import .log-menu-trigger').first().click();
+  await page.getByRole('menuitem', { name: 'Ask again' }).click();
+  await answerImport(page, 'docs:adder/add@0.1.0.add(1, 2)', prompt => prompt.locator('input').fill('50'));
+  await expect(page.locator('.replay-warning')).toHaveCount(0);
+  await expectCall(page, 'docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)', 'ok', '50');
+  const [, resumed] = await download(page, 'trace-export');
+  const rows = resumed.trim().split('\n').map(line => JSON.parse(line));
+  expect(rows.slice(0, 2)).toEqual(timed.slice(0, 2));
+  expect(JSON.stringify(rows.slice(2))).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
+});
+
+test('a pending resource method survives a JSONL round trip', async ({ page }) => {
+  await loadExample(page, 'resource.wasm');
+  await call(funcCard(page, 'test-imports'));
+  await expect(importPrompt(page)).toBeVisible();
+  const [, text] = await download(page, 'trace-export');
+  expect(observations(text, false).at(-1).answer).toBe('?');
+  expect(text).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
+  await page.locator('#tab-JSONL').click();
+  await expect(page.locator('.json-editor')).toHaveValue(/"answer":"\?"/);
+  await openRecording(page, text);
+  await page.locator('.trace-continue').click();
+  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
+  await expect(page.locator('.console-log')).toContainText('set-a');
+});
+
+test('replay updates import arguments and guest drops by default and remembers opting out', async ({ page }) => {
+  await loadExample(page, 'wasi_http_p3.wasm');
+  const edited = http.replace('"args":["#request-1"]', '"args":["#req"]').replace('"Bind":"#request-1"', '"Bind":"#req"');
+  await openRecording(page, edited);
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  await expect(page.locator('.console-log')).toContainText('ok(#response-1)');
+  const [, updated] = await download(page, 'trace-export');
+  expect(updated.trim()).toEqual(http.replaceAll('request-1', 'req').trim());
+
+  await openRecording(page, edited.replace('get-path-with-query', 'wrong-method'));
+  await page.locator('.trace-run').click();
+  await answerImport(page, 'wasi:http/types/request@0.3.2.get-path-with-query(#borrow-req)');
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  const resumed = observations((await download(page, 'trace-export'))[1], false);
+  expect(resumed[1].Call.args).toEqual(['#borrow-req']);
+  expect(resumed[3].Call.method).toContain('get-path-with-query');
+  expect(resumed.some(row => row.ExportRet?.ret === 'ok(#response-1)')).toBe(true);
+  expect(resumed.filter(row => 'HostReadableDrop' in row || 'HostWritableDrop' in row).map(row => row.side.Host).sort())
+    .toEqual(['#future-1', '#future-2', '#stream-1']);
+
+  await strictReplay(page);
+  await page.reload();
+  await loadExample(page, 'wasi_http_p3.wasm');
+  await openRecording(page, edited);
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-problem')).toContainText('#borrow-request-1');
+});
+
+test('a changed result shows the observed return and keeps the input available for repair', async ({ page }) => {
+  await loadExample(page, 'calculator.wasm');
+  await strictReplay(page);
+  await openRecording(page, calc.replace('"ret":"3"', '"ret":"7"'));
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-problem')).toContainText('ExportRet');
+  await expect(page.locator('#tab-JSONL')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.json-editor')).toHaveValue(/"ExportRet":{"ret":"7"}/);
+  await page.getByRole('button', { name: 'Show input' }).click();
+  await expect(page.locator('.json-editor')).toHaveValue(/"ExportRet":{"ret":"3"}/);
+
+  await openConsole(page);
+  await page.locator('.activity-toggle').click();
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-problem')).toContainText('ExportRet');
+  await expect(page.locator('trace-activity')).toBeHidden();
+  await expect(page.locator('.console-log > .log-observation').last()).toContainText('7');
+  await expect(page.locator('.console-log [aria-current="true"]')).toHaveCount(0);
+});
+
+test('a divergent Timeline replay ends all three views at the observed event', async ({ page }) => {
+  await loadExample(page, 'wasi_http_p3.wasm');
+  await strictReplay(page);
+  await openRecording(page, http.replace('routes: GET', 'edited: GET'));
+  await openConsole(page);
+  // A read collected before the guest exits must still check the actual bytes.
+  const mark = (line: number) => page.locator(`.lane-mark.host[data-line="${line}"]`);
+  await mark(30).click();
+  for (const line of [29, 28]) {
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(mark(line)).toBeFocused();
+  }
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-problem')).toContainText('L28:');
+  await expect(page.locator('.trace-problem')).toContainText('HostDone');
+  await expect(page.locator('#tab-Console')).toHaveAttribute('aria-selected', 'true');
+  const rows = page.locator('.console-log > .log-observation');
+  await expect(rows).toHaveCount(28);
+  await expect(rows.last()).toContainText('routes: GET');
+  await expect(rows.last()).toBeInViewport();
+  await expect(page.locator('.console-log [aria-current="true"]')).toHaveCount(0);
+  await expect(page.locator('.console-log')).not.toContainText('ok(#response-1)');
+  await expect(mark(28)).toBeInViewport();
+  await expect(page.locator('.lane-mark[data-line="29"]')).toHaveCount(0);
+  await page.locator('#tab-JSONL').click();
+  const text = await page.locator('.json-editor').inputValue();
+  const events = observations(text, false);
+  expect(events).toHaveLength(28);
+  expect(events.at(-1).HostDone.items).toContain('routes: GET');
+  expect((await download(page, 'trace-export'))[1]).toBe(text);
+  await openConsole(page);
+  await expect(rows).toHaveCount(28);
+  await page.getByRole('button', { name: 'Show input' }).click();
+  await expect(rows).toHaveCount(33);
+  const dialog = await consoleSettings(page);
+  await dialog.locator('.console-ignore-args [part="control"]').click();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  const replayed = observations((await download(page, 'trace-export'))[1], false);
+  await expect(page.locator('.replay-warning')).toHaveCount(0);
+  expect(replayed).toHaveLength(33);
+  expect(replayed[27].HostDone.items).toContain('routes: GET');
+  // After the payload mismatch relaxed replay can close the reader later.
+  expect(replayed.slice(28)).toContainEqual({ side: { Host: '#stream-1' }, HostReadableDrop: null });
+  expect(replayed.filter(row => row.side.Guest)).toEqual(observations(http).filter(row => row.side.Guest));
+});
+
+test('relaxed replay never skips a method on a borrowed object to reuse a later answer', async ({ page }) => {
+  await uploadFixture(page, 'proxy-run/guest.wasm');
+  const source = readFileSync('tests/fixtures/proxy-run/lend.trace', 'utf8').replaceAll(', label: none', '');
+  const [first, second] = [source.split('\n').slice(0, 9), source.split('\n').slice(9)];
+  // The guest calls add before get. The second counter is independent.
+  await openRecording(page, first.join('\n').replace('.add"', '.other"') + '\n' + second.join('\n').replaceAll('#borrow-c', '#borrow-d'));
+  await page.locator('.trace-run').click();
+  await answerImport(page, 'test:host/types/counter@0.1.0.get(#borrow-c)', prompt => prompt.locator('input').fill('42'));
+  await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
+  const actual = observations((await download(page, 'trace-export'))[1], false);
+  expect(actual.filter(row => row.ExportRet).map(row => row.ExportRet.ret)).toEqual(['[42, 0, 0, 0]', '[8, 0, 0, 0]']);
+});
+
+test('replay a proxy recording and inspect its original timing', async ({ page }) => {
+  await uploadFixture(page, 'proxy-run/guest.wasm');
+  const text = readFileSync('tests/fixtures/proxy-run/record.trace', 'utf8');
+  await openRecording(page, text);
+  await page.locator('.trace-run').click();
+  await expect(page.locator('.log-timing-toggle').first()).toBeVisible();
+  const [, actual] = await download(page, 'trace-export');
+  expect(actual.trim()).toEqual(text.trim());
 });
 
 test('the import timing table ranks twenty methods and aggregates the rest', async ({ page }) => {
@@ -263,7 +496,7 @@ test('the import timing table ranks twenty methods and aggregates the rest', asy
     recordImport(1, 1_000);
     recordImport(1);
     call.result('');
-    panel.trace = { ...panel.trace!, durationNs: (entry) => entry.label === 'example()' ? 500_000 : undefined };
+    panel.trace = { ...panel.trace!, durationNs: () => 500_000 };
   });
   await page.getByRole('button', { name: '500 µs. Import timing breakdown' }).click();
   const table = page.getByRole('table', { name: 'Recorded time by import' });
@@ -273,132 +506,104 @@ test('the import timing table ranks twenty methods and aggregates the rest', asy
   await expect(methods.last().getByRole('rowheader')).toHaveText('import-3');
   await expect(table.locator('tfoot tr')).toHaveText([
     /Remaining imports\s+3 of 4\s+4 µs\s+0\.8%\s+2 µs/,
-    /Guest work and recording overhead\s+246 µs\s+49\.2%/,
+    /Time outside measured imports\s+246 µs\s+49\.2%/,
   ]);
 });
 
-test('a trace dropped on the page opens in the pane, to run', async ({ page }) => {
-  const recorded = await record(page);
-  await page.locator('trace-pane .trace-clear').click();
-  await expect(page.locator('console-panel .console-empty')).toBeVisible();
-  // Closed, the pane opens for it.
-  await page.locator('console-panel .trace-toggle').click();
-  await expect(trace(page)).toBeHidden();
-  await page.evaluate((text) => {
-    const data = new DataTransfer();
-    data.items.add(new File([text], 'resource.answers.txt', { type: 'text/plain' }));
-    document.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
-  }, recorded);
-  await expect(trace(page)).toHaveValue(recorded);
-  await expect(page.locator('trace-pane .trace-edited')).toBeVisible();
-  await runTrace(page);
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  expect(await trace(page).inputValue()).toBe(recorded);
-});
-
-async function chooseTraceAction(row: Locator, name: string) {
-  await row.getByRole('button', { name: 'Trace actions' }).click();
-  await row.getByRole('menuitem', { name, exact: true }).click();
-}
-
-// The row of an import in the console, the first whose label is `label`.
-function importRow(page: Page, label: string): Locator {
-  return page.locator('.log-import > .log-call').filter({ has: page.locator(':scope > code', { hasText: label }) }).first();
-}
-
-function callRow(page: Page, label: string): Locator {
-  return callEntry(page, label).locator(':scope > .log-call');
-}
-
-// The line `n` of the trace pane.
-async function traceLine(page: Page, n: number): Promise<string> {
-  return (await trace(page).inputValue()).split('\n')[n - 1];
-}
-
-test('the console menus open trace lines for calls and answers', async ({ page }) => {
-  const recorded = await record(page);
-  await page.reload();
+test('timeline follows a live import and keeps the selected observation across views', async ({ page }) => {
   await loadExample(page, 'resource.wasm');
-  await openTrace(page);
-  await runTrace(page, recorded);
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  const lines = recorded.split('\n');
-  const constructed = lines.indexOf('new imports/y(10) = #y-1') + 1;
-  const exported = lines.indexOf('> exports.test-imports() = ok') + 1;
-  await expect(page.locator('.console-log')).not.toContainText('// trace:');
-  await chooseTraceAction(callRow(page, 'exports.test-imports()'), `Show trace line ${exported}`);
-  const selectedLine = () => trace(page).evaluate((t: HTMLTextAreaElement) => t.value.slice(t.selectionStart, t.selectionEnd));
-  expect(await selectedLine()).toBe('> exports.test-imports() = ok');
-  // Answers given in the console aren't the trace's.
+  const pane = page.locator('trace-pane');
+  const activity = pane.locator('trace-activity');
+  await expect(activity).toBeHidden();
+  const emptyHeight = await page.locator('console-panel').evaluate(el => el.clientHeight);
   await call(funcCard(page, 'test-imports'));
   await expect(importPrompt(page)).toBeVisible();
-  await expect(page.locator('.log-import > .log-call', { hasText: 'new imports/y(10)' })).toHaveCount(2);
-  await expect(page.locator('.log-import > .log-call', { hasText: 'new imports/y(10)' })
-    .getByRole('button', { name: 'Trace actions' })).toHaveCount(1);
-  // The menu opens the Trace pane and selects the line.
-  await page.locator('console-panel .trace-toggle').click();
-  await expect(trace(page)).toBeHidden();
-  await chooseTraceAction(importRow(page, 'new imports/y(10)'), `Show trace line ${constructed}`);
-  await expect(trace(page)).toBeFocused();
-  expect(await selectedLine()).toBe('new imports/y(10) = #y-1');
-  // The gutter numbers the lines, and marks the hole the run waits at.
-  await expect(page.locator('trace-pane .trace-rows > div').nth(constructed - 1)).toHaveText(String(constructed));
-  await expect(page.locator('trace-pane .trace-rows > .hole')).toHaveCount(1);
+  await expect(activity).toBeVisible();
+  await expect(activity.locator('.panel-title')).toHaveText('Timeline');
+  const initial = (await activity.boundingBox())!;
+  const consoleBox = (await page.locator('console-panel').boundingBox())!;
+  expect(initial.x).toBeCloseTo(consoleBox.x);
+  expect(initial.width).toBeCloseTo(consoleBox.width);
+  expect(initial.width).toBeCloseTo(page.viewportSize()!.width);
+  expect(initial.y).toBeGreaterThanOrEqual(consoleBox.y + consoleBox.height);
+  expect(consoleBox.height).toBeLessThan(emptyHeight);
+  await expect(importPrompt(page).getByText('Return', { exact: true }).first()).toBeInViewport();
+  await expect(activity.locator('.lane-span.call.open')).toHaveText('Awaiting result');
+  await expect(page.locator('.resource-pane')).toBeVisible();
+  await expect(activity.locator('.activity-detail')).toHaveText('Awaiting result');
+  const line = await activity.locator('.lane-mark.chosen').first().getAttribute('data-line');
+  await activity.locator('.lane-mark.chosen').first().click();
+  await expect(pane.locator('.console-log [aria-current="true"]')).toContainText('get-a');
+  await expect(activity.locator('.activity-tools')).not.toContainText('get-a');
+  const follow = activity.getByRole('button', { name: 'Follow' });
+  await expect(follow).toHaveAttribute('aria-pressed', 'false');
+  const toggle = pane.locator('.activity-toggle');
+  await expect(toggle).toHaveText('Timeline');
+  await expect(toggle).toHaveJSProperty('checked', true);
+  await toggle.click();
+  await expect(activity).toBeHidden();
+  await expect(importPrompt(page)).toBeVisible();
+  expect(await page.locator('console-panel').evaluate(el => el.clientHeight)).toBe(emptyHeight);
+  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('10'));
+  await toggle.click();
+  await expect(activity).toBeVisible();
+  await expect(activity.locator('.activity-detail')).toBeEmpty();
+  await expect(activity.locator('.lane-tick.chosen')).toContainText('Call');
+  await expect(activity.locator('.activity-detail')).not.toContainText('Host ');
+  await expect(activity.getByRole('button', { name: 'Timing' })).toHaveCount(0);
+  await expect(activity.locator('.lane-mark.chosen').first()).toHaveAttribute('data-line', line!);
+  await pane.getByRole('tab', { name: 'JSONL' }).click();
+  await expect(pane.locator('.json-numbers .chosen')).toHaveText(line!);
+  await expect(pane.locator('.json-editor')).toBeEditable();
+  await expect(activity).toBeHidden();
+  await expect(toggle).toBeHidden();
+  await pane.getByRole('tab', { name: 'JSONL' }).press('ArrowLeft');
+  await expect(pane.getByRole('tab', { name: 'Console' })).toHaveAttribute('aria-selected', 'true');
+  await expect(importPrompt(page)).toBeVisible();
+  await expect(activity.locator('.lane-mark.chosen').first()).toHaveAttribute('data-line', line!);
+  await follow.click();
+  await expect(follow).toHaveAttribute('aria-pressed', 'true');
+  await expect(activity.locator('.lane-mark.chosen')).toHaveAttribute('data-line', '8');
 });
 
-test('Change answer asks at the import again, from the old answer, keeping the lines after it while the guest\'s calls match', async ({ page }) => {
-  const recorded = await record(page);
-  // The JavaScript answers for itself, so its answers can't be asked again; nor can calls be.
-  const getA = importRow(page, 'imports/y.get-a(#borrow-y-1)');
-  await expect(page.locator('.log-menu')).toHaveCount(0);
-  // Mocks answer from the trace, but the guest can't wait in a constructor.
-  await applyImports(page, { imports: '// none' });
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  for (const row of [importRow(page, 'new imports/y(10)'), callRow(page, 'exports.test-imports()')]) {
-    const menu = row.getByRole('button', { name: 'Trace actions' });
-    await menu.click();
-    await expect(row.getByRole('menuitem')).toHaveText(/^Show trace line \d+$/);
-    await menu.click();
-  }
-  // The run waits at the import, whose line notes the old answer, which the form starts from.
-  const line = recorded.split('\n').indexOf('imports/y.get-a(#borrow-y-1) = 10') + 1;
-  await chooseTraceAction(getA, 'Change answer');
-  await expect(callEntry(page, 'exports.test-imports()').locator('.log-meta')).toHaveText('waiting for an import');
-  await expect(importPrompt(page).locator('input')).toHaveValue('10');
-  expect(await traceLine(page, line)).toBe('imports/y.get-a(#borrow-y-1) = ?  // expects s32; was 10');
-  // The lines after it are still the trace's.
-  expect(await traceLine(page, line + 1)).toBe('imports/y.set-a(#borrow-y-1, 20)');
-  // The old answer, as the form starts with it: the rest of the trace answers the rest.
-  await answerImport(page, 'imports/y.get-a(#borrow-y-1)');
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  await expect(leftNotice(page)).toHaveCount(0);
-  expect(body(await trace(page).inputValue())).toBe(body(recorded));
-  // Another: the guest's assertion traps, which isn't what the trace has after the line, so the
-  // trace takes the new results from there.
-  await chooseTraceAction(getA, 'Change answer');
-  await answerImport(page, 'imports/y.get-a(#borrow-y-1)', s32('11'));
-  await expectCall(page, 'exports.test-imports()', 'error', /unreachable/);
-  await expect(leftNotice(page).locator('.log-call code')).toHaveText(`the trace is updated with the new results after line ${line}`);
-  expect(await traceLine(page, line)).toBe('imports/y.get-a(#borrow-y-1) = 11');
-  // Undo goes back to the trace before the edit.
-  await page.locator('trace-pane .trace-undo').click();
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  expect(body(await trace(page).inputValue())).toBe(body(recorded));
-});
-
-test('the console doesn\'t edit the trace while the pane has edits not run', async ({ page }) => {
-  await record(page);
-  await applyImports(page, { imports: '// none' });
-  await expectCall(page, 'exports.test-imports()', 'ok', 'ok');
-  const row = importRow(page, 'imports/y.get-a(#borrow-y-1)');
-  const menu = row.getByRole('button', { name: 'Trace actions' });
-  const changeAnswer = row.getByRole('menuitem', { name: 'Change answer' });
-  await menu.click();
-  await expect(changeAnswer).toBeVisible();
-  await trace(page).fill(`${await trace(page).inputValue()}// a note\n`);
-  await expect(changeAnswer).toHaveCount(0);
-  await expect(row.getByRole('menuitem', { name: /^Show trace line / })).toBeVisible();
-  await page.locator('trace-pane wa-button', { hasText: 'Revert' }).click();
-  await menu.click();
-  await expect(changeAnswer).toBeVisible();
+test('open a JSONL document independently of the live run', async ({ page }) => {
+  await loadExample(page, 'resource.wasm');
+  const pane = page.locator('trace-pane');
+  const buffer = Buffer.from([
+    '{"side":{"Guest":"#task-1"},"Export":{"method":"test.run","args":[]},"at":9007199254740993}',
+    'invalid line',
+    '{"side":{"Guest":"#task-1"},"Read":{"end":"#stream-1","len":1,"result":"Blocked"},"at":9007199254740994}',
+    '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[42]"},"at":9007199254740996}',
+  ].join('\n'));
+  await pane.locator('input[type=file]').setInputFiles({ name: 'test.jsonl', mimeType: 'application/jsonl', buffer });
+  await expect(pane.locator('.trace-problem')).toContainText('L2');
+  await openConsole(page);
+  await expect(pane.locator('.log-observation code')).toHaveText([
+    '#task-1: test.run()', '#task-1: stream.read #stream-1 1 -> blocked', 'host #stream-1: write [42]',
+  ]);
+  await expect(pane.locator('.console-log .log-line')).toHaveText(['1', '3', '4']);
+  await pane.locator('.log-observation').last().click();
+  await expect(pane.locator('.lane-mark.chosen')).toHaveAttribute('data-line', '4');
+  await expect(pane.locator('.console-log .log-note')).toContainText('Skipped 1 invalid line. L2');
+  await expect(pane.locator('.console-log')).toContainText('host #stream-1: write [42]');
+  await expect(pane.locator('.lane-join')).toHaveCount(1);
+  await expect(pane.locator('.lane-span.read')).toHaveText('Read blocked');
+  await pane.locator('.lane-mark.shared').click();
+  await expect(pane.locator('.activity-detail')).toContainText('+1 ns');
+  await expect(pane.locator('.console-log [aria-current="true"]')).toContainText('stream.read #stream-1');
+  await pane.getByRole('button', { name: 'Zoom in' }).click();
+  await pane.getByRole('tab', { name: 'JSONL' }).click();
+  const editor = pane.locator('.json-editor');
+  await expect(editor).toHaveValue(buffer.toString());
+  await expect(pane.locator('.json-numbers .invalid')).toHaveText('2');
+  const selected = pane.locator('.json-numbers .chosen');
+  await expect(selected).toHaveText('3');
+  await editor.press('ArrowDown');
+  await expect(selected).toHaveText('4');
+  await expect(editor).toBeFocused();
+  await pane.getByRole('button', { name: 'Back to live' }).click();
+  await expect(editor).toHaveValue('');
+  await expect(editor).toBeEditable();
+  await openConsole(page);
+  await expect(pane.locator('trace-activity')).toBeHidden();
 });

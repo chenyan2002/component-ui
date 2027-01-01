@@ -32,6 +32,18 @@ export abstract class Visitor<D, R> {
     public visitVec(t: VecClass, _ty: Type, data: D): R {
         return this.visitType(t, data);
     }
+    public visitAsyncHandle(t: AsyncHandle, data: D): R {
+        return this.visitType<object | number>(t, data);
+    }
+    public visitStream(t: StreamClass, data: D): R {
+        return this.visitAsyncHandle(t, data);
+    }
+    public visitFuture(t: FutureClass, data: D): R {
+        return this.visitAsyncHandle(t, data);
+    }
+    public visitErrorContext(t: ErrorContextClass, data: D): R {
+        return this.visitAsyncHandle(t, data);
+    }
     public visitRecord(t: RecordClass, _fields: Record<string, Type>, data: D): R {
         return this.visitType(t, data);
     }
@@ -199,6 +211,39 @@ export class VecClass extends Type<Array<any>> {
         return `list<${this._ty.name}>`;
     }
 }
+// Inspecting a handle must never consume a stream or await a future.
+export type AsyncHandle = StreamClass | FutureClass | ErrorContextClass;
+export class StreamClass extends Type<object> {
+    readonly kind = 'stream';
+    constructor(public readonly _ty: Type) {
+        super();
+    }
+    public accept<D, R>(v: Visitor<D, R>, d: D): R {
+        return v.visitStream(this, d);
+    }
+    get expr(): string {
+        return this._ty instanceof NullClass ? 'stream' : `stream<${this._ty.name}>`;
+    }
+}
+export class FutureClass extends Type<object> {
+    readonly kind = 'future';
+    constructor(public readonly _ty: Type) {
+        super();
+    }
+    public accept<D, R>(v: Visitor<D, R>, d: D): R {
+        return v.visitFuture(this, d);
+    }
+    get expr(): string {
+        return this._ty instanceof NullClass ? 'future' : `future<${this._ty.name}>`;
+    }
+}
+export class ErrorContextClass extends Type<number> {
+    readonly kind = 'error-context';
+    readonly expr = 'error-context';
+    public accept<D, R>(v: Visitor<D, R>, d: D): R {
+        return v.visitErrorContext(this, d);
+    }
+}
 export class RecordClass extends Type<Record<string, any>> {
     constructor(public readonly _fields: Record<string, Type>) {
         super();
@@ -303,6 +348,9 @@ export class FuncClass extends Type<any> {
         return v.visitFunc(this, d);
     }
     // `_kind` may carry an 'async ' prefix, e.g. 'async method'.
+    get isAsync(): boolean {
+        return this._kind.startsWith('async');
+    }
     get callKind(): CallKind {
         for (const kind of ['constructor', 'static', 'method'] as const) {
             if (this._kind.endsWith(kind)) {
@@ -313,7 +361,7 @@ export class FuncClass extends Type<any> {
     }
     get expr(): string {
         const ret = this.ret ? ` -> ${this.ret.name}` : '';
-        return `func(${this._args.map((a) => `${a[0]}: ${a[1].name}`).join(', ')})${ret}`;
+        return `${this.isAsync ? 'async ' : ''}func(${this._args.map((a) => `${a[0]}: ${a[1].name}`).join(', ')})${ret}`;
     }
     // The name to show, as in WIT, e.g. `get-method` for `[method]request.get-method`. `key`,
     // jco's name for it, stands in if the WIT name is unknown.
@@ -431,6 +479,13 @@ export function Opt(ty: Type): OptClass {
 export function Vec(ty: Type): VecClass {
     return new VecClass(ty);
 }
+export function Stream(payload: Type = Null): StreamClass {
+    return new StreamClass(payload);
+}
+export function Future(payload: Type = Null): FutureClass {
+    return new FutureClass(payload);
+}
+export const ErrorContext = new ErrorContextClass();
 export function Record(fields: Record<string, Type>): RecordClass {
     return new RecordClass(fields);
 }

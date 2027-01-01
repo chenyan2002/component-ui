@@ -1,14 +1,17 @@
 # proxy-run
 
-Copied from proxy-component's `tests/fixtures/proxy-run`, so that component-ui replays the traces
-proxy-component writes, as they are (see `tests/node/cli.test.ts`).
+The [CLI tests](../../node/cli.test.ts) check synchronous recordings from
+[proxy-component at a3adcea](https://github.com/chenyan2002/proxy-component/tree/a3adcea).
 
-- `guest.wasm` is its `guest/` crate, built with
+- `guest.wasm` comes from `tests/fixtures/proxy-run/guest`, built with
   `cargo build --manifest-path tests/fixtures/proxy-run/guest/Cargo.toml --target wasm32-wasip2 --release`.
-- `lend.trace` is its `lend.trace`, written by hand: `run` borrows a host counter.
-- `record.trace` is what `make test-fixture` records of the guest between its host and driver
-  (`trace.out`), with the output line left out, and without the call to `end`, i.e. its
-  `ExportArgs` and `ExportRet` and the three entries between them. In `end`, the guest drops its
-  own session, whose destructor calls `test:log/sink.write`, and jco 1.40.0 makes that import
-  suspend in JSPI mode, though jco calls the destructor from JavaScript, which can't be
-  suspended: the guest traps with `trying to suspend JS frames`.
+- Both recordings include typed resource effects from the updated recorder.
+- The CLI tests replay the JSONL recordings on the original guest without live imports.
+- `lend.trace` is the hand-written `tests/fixtures/proxy-run/lend.trace`. The guest borrows
+  a host counter. WAVE omits the optional `none` field when writing the recording again.
+- `record.trace` contains the JSON lines of `crates/trace/samples/resources.trace` with the
+  five observations for `end(#session-3)` removed. Subsequent task and subtask numbers
+  shift down by one. The original timestamps are preserved. In `end`, the guest drops
+  its own session. Its destructor calls `test:log/sink.write` from a JavaScript frame,
+  which traps in jco 1.44 with `trying to suspend JS frames`. Explicit host drops that
+  run destructors with imports are covered.

@@ -366,6 +366,18 @@ class Parse extends IDL.Visitor<Draft, any> {
       return value;
     });
   }
+  public visitAsyncHandle(t: IDL.AsyncHandle, d: Draft): any {
+    if (t.kind === 'error-context') return this.visitType(t, d);
+    return this.leaf(d, () => {
+      const label = (d as TextDraft).text.replace(/^#/, '');
+      const ends = this.registry.mockEnds;
+      if (ends && (!label || label === NEW_MOCK)) return ends.placeholder(t);
+      const value = ends?.reader(t, '#' + label);
+      if (!value) throw new Error(`Expected a live ${t.name} reader`);
+      this.use(label, false);
+      return value;
+    });
+  }
   public visitResource(t: IDL.ResourceClass, d: Draft): any {
     return this.handle(t, d, false);
   }
@@ -402,7 +414,7 @@ class Parse extends IDL.Visitor<Draft, any> {
       if (this.giver === 'ui' && instance && this.registry.uiHeld(t).includes(instance)) {
         return instance.obj;
       }
-      this.registry.checkFree(t, label, borrow);
+      this.registry.checkFree(label);
     }
     if (!this.mock?.canMock(t)) {
       throw new Error(`${t.witName} can't be mocked`);

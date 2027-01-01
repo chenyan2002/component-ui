@@ -1,6 +1,6 @@
 import * as WIT from './wit';
-import { Instance, ResourceRegistry } from './resources';
-import { formatArgList, formatHandle } from './wave';
+import { Instance } from './resources';
+import { formatArgList, formatHandle, type Labels } from './wave';
 
 // Who makes a call and who serves it: the UI calling an export of the guest, the UI calling the
 // host directly, e.g. a method of a host resource, or the guest calling an import.
@@ -9,6 +9,9 @@ export type CallSide = 'export' | 'host' | 'import';
 // A call as it is logged: what was called with which arguments, and how the console shows it.
 export interface CallRecord {
   kind: CallSide;
+  // Recorder task or subtask, including the leading #. Only live guest
+  // crossings have one. Identical WIT calls can be in flight together.
+  traceId?: string;
   callKind: WIT.CallKind | 'drop';
   // The interface of the function, or the one defining the resource, with its version, e.g.
   // `wasi:cli/stdout@0.2.3`; empty at the world level.
@@ -45,6 +48,12 @@ export function unversioned(pkg: string): string {
   return pkg.replace(/@[^/]*$/, '');
 }
 
+// Keep non-P2 WASI versions distinct in jco's import map. In particular,
+// a Rust P3 guest can also import the 0.2 clock for its standard library.
+export function importKey(name: string): string {
+  return name.startsWith('wasi:') && name.includes('@') && !/@0\.2\.\d+$/.test(name) ? name : unversioned(name);
+}
+
 // A function of an interface as the console shows it, e.g. `wasi:cli/stdout@0.2.3.get-stdout`;
 // functions at the world level have no interface.
 export function qualified(iface: string, name: string): string {
@@ -71,7 +80,7 @@ export function callParameters(func: WIT.FuncClass, resource?: WIT.ResourceClass
 // Describes a call of `func`, jco's `key` on the callee, with `args`. Made before the call
 // takes the arguments, so owned ones show by the ids they have now.
 export function describeCall(
-  registry: ResourceRegistry, kind: CallSide, callee: Callee, func: WIT.FuncClass | undefined, key: string, args: any[],
+  registry: Labels, kind: CallSide, callee: Callee, func: WIT.FuncClass | undefined, key: string, args: any[],
 ): CallRecord {
   const name = callee.callKind === 'constructor' ? 'constructor' : func?.displayName(key) ?? WIT.kebabName(key);
   const self = callee.callKind === 'method' ? formatHandle(registry, callee.self, callee.resource, true) : undefined;

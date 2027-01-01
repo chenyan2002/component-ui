@@ -7,6 +7,7 @@ import { call, drop, ExportsContext } from './calls';
 import { ComponentInstance, Stopped } from './component-instance';
 import { Giver } from './draft';
 import { LoadedComponent, loadComponent } from './loader';
+import type { TraceCheck } from './abi-instrument';
 import { Platform } from './platform';
 import { ResourceRegistry, undroppable } from './resources';
 import { parseWaveValue } from './wave';
@@ -29,13 +30,14 @@ function splitCall(text: string): [string, string] {
   return [text.slice(0, open).trim(), text.trimEnd().slice(open + 1, -1)];
 }
 
-// A call's result isn't the one expected of it, e.g. by an answers file's `> call = result` line.
+// A call's result isn't the one expected of it, e.g. by a recorded ExportRet.
 export class ResultDiffers extends Error {}
 
 // How a driver's instance is answered: `importCode` implements imports in JavaScript, by package
 // as jco names them, and `answers` answers the others; `print` takes the guest's output, which
 // goes to the log by default.
 export interface DriverOptions {
+  check?: TraceCheck;
   answers: AnswerSource;
   importCode?: Record<string, string>;
   print?: (stream: 'stdout' | 'stderr', text: string) => void;
@@ -96,6 +98,10 @@ export class Driver {
       driver.stopped = undefined;
     }
     return driver;
+  }
+
+  public get abi() {
+    return this.ctx.abi;
   }
 
   public get registry(): ResourceRegistry {

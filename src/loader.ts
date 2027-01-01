@@ -2,8 +2,12 @@ import { generate } from '@bytecodealliance/jco/component';
 import { filesystem, sockets } from '@bytecodealliance/preview2-shim';
 import { WASIShim } from '@bytecodealliance/preview2-shim/instantiation';
 import * as WIT from './wit';
-import { unversioned } from './call-record';
-import { generateAst } from './obj/bindgen';
+import { importKey } from './call-record';
+import { byImportName } from './import-observer';
+import { hooksName, type AbiStore } from './abi-instrument';
+import { linkRuntime, runtimePackage } from './abi-provider';
+import type { HookSite } from './obj/interfaces/local-bindgen-abi';
+import { generateAst, abi as instrument } from './bindgen';
 import { Platform } from './platform';
 
 type Transpiled = Awaited<ReturnType<typeof generate>>;
@@ -26,17 +30,21 @@ export const JSPI_SUPPORTED = typeof (WebAssembly as any).Suspending === 'functi
 // jco refers to functions as `iface#name`, or `name` at the root, e.g. `wasi:io/poll#[method]pollable.block`.
 function jcoNames(iface: WIT.InterfaceClass): string[] {
   const resourceFuncs = iface.get_resources().flatMap((resource) => Object.values(resource._fields));
+  // Native async WIT functions already have a jco lowering. Forcing manual
+  // JSPI on them makes a blocking lowering resume before its promise settles.
   return [...Object.values(iface._fields), ...resourceFuncs]
+    .filter(func => !func.isAsync)
     .map((func) => (iface.isRoot ? func._witName : `${iface._name}#${func._witName}`));
 }
 
 export interface LoadedComponent {
   transpiled: Transpiled;
+  sites: HookSite[];
   interfaces: WIT.InterfaceClass[];
   // The imported interfaces, named like jco's import specifiers, possibly with a version.
   imports: WIT.InterfaceClass[];
-  // Whether the preview2 shim provides WASI. Without it, WASI imports are like any other: they
-  // are mocked, logged and recorded, so a run is deterministic.
+  // Preview 3 interfaces stay available to the host or mock editor even
+  // when the Preview 2 shim handles older versions of the same interface.
   wasiShim: boolean;
   // Imports the WASI shim doesn't provide; the user supplies them as JS source.
   customImports: string[];
@@ -74,7 +82,7 @@ function wasiImports(output: ComponentOutput): Record<string, unknown> {
       adapter: new filesystem.InMemoryFilesystemAdapter(),
       preopens: { '/': { dir: {} } },
     },
-    // Browsers have no raw sockets; these only connect endpoints within this page.
+    // These in-memory sockets only connect within this page.
     tcpSockets: new sockets.InMemoryTcpSockets(),
     udpSockets: new sockets.InMemoryUdpSockets(),
   }).getImportObject();
@@ -83,7 +91,20 @@ function wasiImports(output: ComponentOutput): Record<string, unknown> {
 export async function loadComponent(platform: Platform, component: Uint8Array, wasiShim = true): Promise<LoadedComponent> {
   const binding = await platform.importModule(generateAst(component));
   const { exports: interfaces, imports }: Record<'exports' | 'imports', WIT.InterfaceClass[]> = binding.Factory({ IDL: WIT });
-  const transpiled = await generate(component, {
+  if (imports.some(iface => importKey(iface._name) === hooksName)) {
+    throw new Error(`${hooksName} is reserved for instrumentation. Load the original component.`);
+  }
+  const { component: rewritten, sites } = instrument.prepare(component);
+  // jco normally merges different versions into a single import. Explicit
+  // identity mappings retain the qualified names of newer WASI interfaces.
+  const map: Array<[string, string]> = [];
+  for (const iface of imports) {
+    const name = iface._name;
+    if (name.startsWith('wasi:') && importKey(name) === name && name.includes('@')) map.push([name, name]);
+  }
+  const transpiled = await generate(rewritten, {
+    map,
+    cmRuntimeEsModule: runtimePackage,
     name: TRANSPILED_NAME,
     noNodejsCompat: true,
     noTypescript: true,
@@ -94,12 +115,18 @@ export async function loadComponent(platform: Platform, component: Uint8Array, w
     // that can call them must be async too.
     asyncMode: { tag: 'jspi', val: { imports: imports.flatMap(jcoNames), exports: interfaces.flatMap(jcoNames) } },
   });
-  return withWasiShim({ transpiled, interfaces, imports, wasiShim, customImports: [] }, wasiShim);
+  const grouped = byImportName(imports);
+  for (const pkg of transpiled.imports) {
+    if ((grouped.get(importKey(pkg))?.length ?? 0) > 1) throw new Error(`Ambiguous ABI import ${pkg}`);
+  }
+  if (sites.length && !transpiled.imports.includes(hooksName)) throw new Error('Missing ABI hook import');
+  transpiled.imports = transpiled.imports.filter(pkg => pkg !== hooksName);
+  return withWasiShim({ transpiled, sites, interfaces, imports, wasiShim, customImports: [] }, wasiShim);
 }
 
 // The component with WASI from the shim, or without it, which needs no new transpilation.
 export function withWasiShim(component: LoadedComponent, wasiShim: boolean): LoadedComponent {
-  const customImports = component.transpiled.imports.filter((pkg) => !wasiShim || !WASI_INTERFACES.has(unversioned(pkg)));
+  const customImports = component.transpiled.imports.filter((pkg) => !wasiShim || !WASI_INTERFACES.has(importKey(pkg)));
   return { ...component, wasiShim, customImports };
 }
 
@@ -133,16 +160,25 @@ export async function instantiate(
   customImportCode: Record<string, string>,
   output: ComponentOutput,
   { complete, wrap }: ImportHooks,
-): Promise<any> {
-  const wasi = wasiImports(output);
-  const imports: Record<string, unknown> = {};
-  for (const pkg of transpiled.imports) {
-    const shim = !customImports.includes(pkg);
-    const mod = shim
-      ? complete(pkg, wasi[unversioned(pkg)] as object, true)
-      : complete(pkg, await platform.importModule(customImportCode[pkg] ?? ''), false);
-    imports[pkg] = wrap(pkg, mod, shim);
+  abi: AbiStore,
+) {
+  try {
+    const js = fileBytes(transpiled, `${TRANSPILED_NAME}.js`);
+    const mod = await platform.importModule(linkRuntime(js));
+    const wasi = wasiImports(output);
+    const imports: Record<string, unknown> = { [hooksName]: abi.hooks };
+    for (const pkg of transpiled.imports) {
+      const key = importKey(pkg);
+      const shim = !customImports.includes(pkg);
+      const host = shim ? wasi[key] as object : await platform.importModule(customImportCode[pkg] ?? '');
+      imports[pkg] = wrap(pkg, complete(pkg, host, shim), shim);
+    }
+    const load = (core: string) => WebAssembly.compile(fileBytes(transpiled, core));
+    const exports = await mod.link(abi.modules)(load, imports);
+    abi.ready(exports);
+    return exports;
+  } catch (err) {
+    abi.dispose();
+    throw err;
   }
-  const mod = await platform.importModule(fileBytes(transpiled, `${TRANSPILED_NAME}.js`));
-  return mod.instantiate((core: string) => WebAssembly.compile(fileBytes(transpiled, core)), imports);
 }

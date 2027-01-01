@@ -1,13 +1,13 @@
-import { html, LitElement, nothing, TemplateResult } from 'lit';
+import { html, LitElement, nothing, type PropertyValues, TemplateResult } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
-import * as WIT from './wit';
 import { DefaultsLevel } from './answering';
 import { CallEntry, CallLog, ImportEntry, isOwnCall, LogItem, StreamEntry } from './call-log';
 import { FormContext, renderField, typeName } from './form';
 import { collapsedFrames } from './frames';
 import { ImportPrompt } from './log';
-import { TraceEdit } from './trace-edit';
+import { consoleObservations } from './console-observations';
+import type { Point } from './trace-model';
 
 // The choices of how imports are answered, as the CLI's `--defaults` levels.
 const LEVELS: Array<{ level: DefaultsLevel; label: string; description: TemplateResult }> = [
@@ -21,8 +21,6 @@ const LEVELS: Array<{ level: DefaultsLevel; label: string; description: Template
 
 // Where the console's choice of how imports are answered is kept.
 const DEFAULTS_KEY = 'component-ui.defaults';
-
-// Where the console's choice of ignoring imports' arguments in a replay is kept.
 const IGNORE_ARGS_KEY = 'component-ui.ignore-import-args';
 
 function storedDefaults(): DefaultsLevel {
@@ -30,16 +28,8 @@ function storedDefaults(): DefaultsLevel {
   return LEVELS.find((l) => l.level === level)?.level ?? 'happy';
 }
 
-// What the console knows of the session's trace, which its entries are lines of: the pane's line of
-// an entry that came from the trace, e.g. a replayed call or answer; the type an import returns,
-// if any, which an answer asked again is of; and whether entries can be edited, which they can't
-// while the trace pane has edits not run. The app makes the edits, on the `edit-trace` event, whose
-// `detail` is the edit, and shows a line on `show-line`, whose `detail` is its number.
 export interface ConsoleTrace {
-  line(entry: CallEntry | ImportEntry): number | undefined;
-  durationNs(entry: CallEntry): number | undefined;
-  type(entry: ImportEntry): WIT.Type | undefined;
-  editable: boolean;
+  durationNs(id?: string): number | undefined;
 }
 
 const durationNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 2, useGrouping: false });
@@ -117,7 +107,7 @@ function renderImportTiming(imports: ImportEntry[], exportNs: number) {
           <td>${formatRecordedDuration(remaining.slowest)}</td>
         </tr>`}
         ${outsideNs < 0 ? nothing : html`<tr>
-          <th scope="row" colspan="3">Guest work and recording overhead</th>
+          <th scope="row" colspan="3">Time outside measured imports</th>
           <td>${formatRecordedDuration(outsideNs)}</td>
           <td>${share(outsideNs)}</td>
           <td></td>
@@ -148,14 +138,10 @@ export class ConsolePanel extends LitElement {
   // `wasi-shim` event's `detail`.
   @property({ type: Boolean }) accessor wasiShim = true;
   // How mocked imports are answered: by the user, or by the happy path where it has an answer,
-  // as the CLI's `--defaults` does past its answers file. The app answers by it (see
+  // as the CLI's `--defaults` does during live calls. The app answers by it (see
   // `defaultsSource`), and the console prompts the user for the rest.
   @state() accessor defaults: DefaultsLevel = storedDefaults();
-  // Whether a replay of the trace ignores the arguments of imports, as the CLI's
-  // `--ignore-import-args` does: an import's line answers the guest's call of it whatever it
-  // passes, the trace's drops are ignored, and the trace takes the guest's arguments and drops. The app's script reads it as it answers.
-  // On by default, unlike the CLI's.
-  @state() accessor ignoreArgs = localStorage.getItem(IGNORE_ARGS_KEY) !== 'false';
+  @state() accessor relaxedReplay = localStorage.getItem(IGNORE_ARGS_KEY) !== 'false';
   @state() accessor settingsOpen = false;
   public readonly log = new CallLog((added) => {
     if (added) {
@@ -165,11 +151,14 @@ export class ConsolePanel extends LitElement {
     this.requestUpdate();
     this.dispatchEvent(new Event('log-change', { bubbles: true }));
   });
-  // Whether the trace pane is open; the app owns it, and toggles it on the `toggle-trace` event.
-  @property({ type: Boolean }) accessor traceOpen = false;
   @property({ attribute: false }) accessor trace: ConsoleTrace | undefined = undefined;
+  @property({ attribute: false }) accessor points: Point[] = [];
+  @property({ attribute: false }) accessor pinned: number | undefined;
+  @property({ attribute: false }) accessor traceIssue = '';
+  @property({ attribute: false }) accessor external = false;
+  private observations = consoleObservations([], []);
   // The entry whose trace menu is open.
-  @state() accessor menuFor: CallEntry | ImportEntry | undefined = undefined;
+  @state() accessor menuFor: ImportEntry | undefined = undefined;
   @state() private accessor timingFor: CallEntry | undefined = undefined;
   // Whether the console keeps its end in view as it grows: until the user scrolls up, and again
   // once they scroll back down or a new entry is added.
@@ -200,6 +189,7 @@ export class ConsolePanel extends LitElement {
     document.addEventListener('keydown', this.closeMenu);
     if (this.hasUpdated) {
       this.resizes.observe(this.content);
+      this.resizes.observe(this.list);
     }
   }
 
@@ -223,8 +213,6 @@ export class ConsolePanel extends LitElement {
     localStorage.setItem(DEFAULTS_KEY, level);
   }
 
-  // How imports are answered, whether a replay checks their arguments, and where WASI comes from. The trace pane saves the log, as an
-  // answers file, and clears it.
   private renderSettings() {
     return html`<wa-dialog
       label="Console settings"
@@ -242,13 +230,12 @@ export class ConsolePanel extends LitElement {
           ${label}<div class="muted console-defaults-description">${description}</div>
         </wa-radio>`)}
       </wa-radio-group>
-      <p class="muted">The auto-filled answers are marked <code>// default</code> in the trace.</p>
-      <wa-switch class="console-ignore-args" .checked=${live(this.ignoreArgs)} @change=${(e: Event) => {
-        this.ignoreArgs = (e.target as HTMLInputElement).checked;
-        localStorage.setItem(IGNORE_ARGS_KEY, String(this.ignoreArgs));
+      <wa-switch class="console-ignore-args" .checked=${live(this.relaxedReplay)} @change=${(e: Event) => {
+        this.relaxedReplay = (e.target as HTMLInputElement).checked;
+        localStorage.setItem(IGNORE_ARGS_KEY, String(this.relaxedReplay));
       }}>
-        Ignore import arguments in a replay
-        <div slot="hint" class="console-defaults-description">When enabled, replay checks only the import's name.</div>
+        Allow changes during replay
+        <div slot="hint" class="console-defaults-description">Allow different import arguments, event order and results. Reuse answers in order for each object. Use live mocks when the next operation differs.</div>
       </wa-switch>
       <wa-switch class="console-wasi-shim" .checked=${live(this.wasiShim)} @change=${(e: Event) => {
         this.dispatchEvent(new CustomEvent('wasi-shim', { detail: (e.target as HTMLInputElement).checked, bubbles: true }));
@@ -261,9 +248,11 @@ export class ConsolePanel extends LitElement {
 
   protected firstUpdated() {
     this.resizes.observe(this.content);
+    // The first recorded event opens Timeline and shortens the visible log.
+    this.resizes.observe(this.list);
   }
 
-  protected updated() {
+  protected updated(changed: PropertyValues<this>) {
     if (this.streamFollow) {
       this.streamFollow = false;
       const pre = this.querySelector<HTMLElement>('.log-entry.stream:last-child pre');
@@ -271,18 +260,23 @@ export class ConsolePanel extends LitElement {
         pre.scrollTop = pre.scrollHeight;
       }
     }
+    if (changed.has('pinned')) {
+      this.follow = !this.pinned;
+      this.content.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+    }
     this.scrollToEnd();
     // A new prompt takes the focus, so the answer can be typed right away.
     const prompt = this.querySelector<HTMLElement>('.import-prompt:not([data-focused])');
     if (prompt) {
       prompt.dataset.focused = '';
-      // The console scrolls itself; focusing mustn't scroll the prompt to the middle.
-      prompt.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true });
+      // Let the console tab become visible before focusing the new input.
+      this.dispatchEvent(new Event('import-prompt'));
+      queueMicrotask(() => prompt.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true }));
     }
   }
 
   private scrollToEnd() {
-    if (this.follow) {
+    if (this.follow && !this.pinned) {
       this.list.scrollTop = this.list.scrollHeight;
       this.scrolledTo = this.list.scrollTop;
     }
@@ -298,49 +292,74 @@ export class ConsolePanel extends LitElement {
   }
 
   protected render() {
+    const { entries } = this.log;
+    this.observations = consoleObservations(this.external ? [] : entries, this.points);
+    const digits = String(this.points[this.points.length - 1]?.sourceLine ?? 1).length;
     return html`
-      <div class="panel-header">
-        <span class="panel-title"><wa-icon name="terminal"></wa-icon> Console</span>
-        <span class="panel-actions">
-          <wa-button size="s" appearance=${this.traceOpen ? 'filled' : 'plain'} class="trace-toggle"
-            title=${this.traceOpen ? 'Hide the trace' : 'Show the trace: the run as an answers file, to edit and run again'}
-            @click=${() => this.dispatchEvent(new CustomEvent('toggle-trace', { bubbles: true }))}>
-            <wa-icon name="file-lines" label="Trace"></wa-icon>
-          </wa-button>
-          <wa-button size="s" appearance="plain" title="Console settings" @click=${() => (this.settingsOpen = true)}>
-            <wa-icon name="gear" label="Console settings"></wa-icon>
-          </wa-button>
-        </span>
-      </div>
       ${this.renderSettings()}
       <div class="console" @scroll=${() => this.onScroll()}>
-        <div class="console-log">
-          ${this.log.entries.length === 0
-            ? html`<div class="console-empty">Call a function to see results here.</div>`
-            : this.log.entries.map((entry) => this.renderEntry(entry))}
+        <div class="console-log" style="--log-number-width:${digits}ch"
+          @click=${this.selectObservation}>
+          ${this.traceIssue ? html`<div class="log-note">${this.traceIssue}</div>`
+            : this.external && !this.points.length ? html`<div class="console-empty">No recorded events.</div>` : nothing}
+          <div ?hidden=${this.external}>
+            ${entries.length === 0 && !this.points.length
+              ? html`<div class="console-empty">Call a function to see results here.</div>`
+              : entries.map((entry) => this.renderEntry(entry))}
+          </div>
+          ${this.renderObservations(this.observations.rest)}
         </div>
       </div>
     `;
+  }
+
+  private selectObservation(event: MouseEvent) {
+    const target = event.target as Element;
+    if (target.closest('button:not(.log-line), wa-copy-button, .log-menu')) return;
+    if (event.detail && !window.getSelection()?.isCollapsed) return;
+    const row = target.closest<HTMLElement>('[data-observation]');
+    if (!row) return;
+    const point = this.points[Number(row.dataset.observation) - 1];
+    if (point) this.dispatchEvent(new CustomEvent('select-observation', { detail: point }));
+  }
+
+  // Live calls add controls to the same Display text as a file or Timeline.
+  // Direct host calls and UI actions have no trace point.
+  private renderLine(point: Point | undefined, label?: string, controls?: TemplateResult) {
+    const delivered = point?.spans.some(span => span.kind === 'call' && span.end === point);
+    return html`<div class="log-observation ${label ? 'log-call' : ''} ${delivered ? 'log-import-output' : ''}"
+      data-observation=${point?.number ?? nothing} data-event=${point?.tag ?? nothing}
+      aria-current=${point && this.pinned === point.number ? 'true' : nothing}>
+      ${point ? html`<button class="log-line ${point.side.tag}"
+        aria-label="Select timeline event on line ${point.sourceLine}">${point.sourceLine}</button>` : nothing}
+      <code>${point?.display ?? label}</code>
+      ${controls}
+    </div>`;
+  }
+
+  private renderObservations(points?: Point[]) {
+    return points?.map(point => this.renderLine(point));
   }
 
   // An import the UI called directly, e.g. a host resource's static, is the call it is under, so
   // only its prompt and detail show there.
   private renderImport(entry: ImportEntry, same = false, exportNs?: number) {
     const duration = importDuration(entry);
-    return html`<div class="log-import ${entry.status}">
-      ${same ? nothing : html`<div class="log-call">
-        <span class="log-prompt">↳</span>
-        <code>${entry.record.label}</code>
-        ${!entry.output ? nothing : html`<span class="log-import-output">= <code>${entry.output}</code></span>`}
+    const lines = this.observations.lines.get(entry);
+    return html`${this.renderObservations(lines?.before)}<div class="log-import ${entry.status}"
+      data-subtask=${entry.record.traceId ?? nothing} tabindex="-1">
+      ${same ? nothing : this.renderLine(lines?.start, entry.record.label, html`
         ${renderDefault(entry)}
         ${this.renderMenu(entry)}
         ${duration === undefined ? nothing : renderRecordedDuration(duration, exportNs)}
-      </div>`}
+      `)}
+      ${lines?.result ? this.renderLine(lines.result)
+        : !same && entry.output && (!lines || entry.failed) ? html`<div class="log-import-output">${entry.output}</div>` : nothing}
       ${same ? nothing : renderFrames(entry.frames)}
 
       ${entry.note === undefined ? nothing : html`<div class="log-note">${entry.note}</div>`}
       ${entry.detail === undefined ? nothing : html`<div class="log-output"><pre>${entry.detail}</pre></div>`}
-      ${entry.prompt ? this.renderPrompt(entry.prompt) : nothing}
+      ${entry.prompt && !entry.answered ? this.renderPrompt(entry.prompt) : nothing}
     </div>`;
   }
 
@@ -375,31 +394,19 @@ export class ConsolePanel extends LitElement {
     this.requestUpdate();
   }
 
-  private renderMenu(entry: CallEntry | ImportEntry) {
-    const line = this.trace?.line(entry);
-    // The replay can ask for a mock's result again if the guest can wait for it.
-    const canChange = entry.kind === 'import' && this.trace?.editable && entry.status !== 'pending'
-      && entry.record.callKind !== 'drop' && entry.record.callKind !== 'constructor'
-      && entry.answered?.by?.host === undefined && this.trace.type(entry) !== undefined;
-    if (line === undefined && !canChange) {
-      return nothing;
-    }
+  private renderMenu(entry: ImportEntry) {
+    const start = this.observations.lines.get(entry)?.start;
+    const result = start?.spans[0]?.end;
+    if (entry.record.callKind === 'constructor' || !result || !entry.output) return nothing;
     const open = this.menuFor === entry;
     return html`<div class=${open ? 'log-menu open' : 'log-menu'}>
       <button class="log-menu-trigger" title="Trace actions" aria-label="Trace actions" aria-haspopup="menu" aria-expanded=${open}
         @click=${() => (this.menuFor = open ? undefined : entry)}><wa-icon name="ellipsis"></wa-icon></button>
       ${!open ? nothing : html`<div class="log-menu-list" role="menu">
-        ${line === undefined ? nothing : html`<button role="menuitem" class="log-menu-item" @click=${() => {
+        <button role="menuitem" class="log-menu-item" @click=${() => {
           this.menuFor = undefined;
-          this.dispatchEvent(new CustomEvent('show-line', { detail: line, bubbles: true }));
-        }}>Show trace line ${line}</button>`}
-        ${!canChange ? nothing : html`<button role="menuitem" class="log-menu-item"
-          title="Run the trace again up to here, and answer this again, keeping the lines after it while the guest's calls match them"
-          @click=${() => {
-            this.menuFor = undefined;
-            // The replay waits here, with the import's form, which starts from the old answer.
-            this.dispatchEvent(new CustomEvent<TraceEdit>('edit-trace', { detail: { entry, value: '?' }, bubbles: true }));
-          }}>Change answer</button>`}
+          this.dispatchEvent(new CustomEvent('ask-again', { detail: result.sourceLine, bubbles: true }));
+        }}>Ask again</button>
       </div>`}
     </div>`;
   }
@@ -419,18 +426,17 @@ export class ConsolePanel extends LitElement {
     // effect of one. Only its prompt and detail show; the call itself is already shown.
     const isCall = (i: ImportEntry) => isOwnCall(entry, i);
     const imports = entry.imports.filter((i) => !isCall(i) || i.prompt || i.detail !== undefined);
-    const duration = entry.elapsed === undefined || entry.failed ? undefined : this.trace?.durationNs(entry);
+    const duration = entry.elapsed === undefined || entry.failed ? undefined : this.trace?.durationNs(entry.record?.traceId);
     const exportNs = entry.record?.kind === 'export' ? duration : undefined;
     const timingImports = exportNs === undefined ? [] : imports.filter((i) => i.record.callKind !== 'drop');
     const timingOpen = this.timingFor === entry;
-    const elapsed = entry.elapsed === undefined ? undefined : `${entry.elapsed} ms`;
+    const lines = this.observations.lines.get(entry);
+    const copy = entry.output ? html`<wa-copy-button class="log-copy" .value=${entry.output}></wa-copy-button>` : undefined;
+    const elapsed = entry.elapsed === undefined || (lines && lines.start.at === undefined) ? undefined : `${entry.elapsed} ms`;
     const meta = entry.record?.kind === 'export' ? elapsed
       : elapsed === undefined ? entry.time : `${entry.time} · ${elapsed}`;
-    return html`<div class="log-entry ${entry.status}">
-      <div class="log-call">
-        <span class="log-prompt">›</span>
-        <code>${entry.label}</code>
-        ${this.renderMenu(entry)}
+    return html`${this.renderObservations(lines?.before)}<div class="log-entry ${entry.status}">
+      ${this.renderLine(lines?.start, entry.label, html`
         ${waiting ? html`<span class="log-meta waiting">waiting for an import</span>`
           : exportNs !== undefined && timingImports.length > 0 ? html`
               <button class="log-meta log-duration log-timing-toggle" type="button" aria-expanded=${timingOpen}
@@ -443,16 +449,18 @@ export class ConsolePanel extends LitElement {
               </button>`
           : duration !== undefined ? renderRecordedDuration(duration)
           : meta === undefined ? nothing : html`<span class="log-meta">${meta}</span>`}
-      </div>
+      `)}
       ${timingOpen && exportNs !== undefined && timingImports.length > 0 ? renderImportTiming(timingImports, exportNs) : nothing}
       ${imports.length > 0
         ? html`<div class="log-imports">${imports.map((i) => this.renderImport(i, isCall(i), exportNs))}</div>`
         : nothing}
-      ${!entry.output
-        ? nothing
+      ${this.renderObservations(lines?.beforeResult)}
+      ${lines?.result
+        ? this.renderLine(lines.result, undefined, copy)
+        : !entry.output || (lines && !entry.failed) ? nothing
         : html`<div class="log-output">
             <pre>${entry.output}${renderDefault(entry.imports.find(isCall))}</pre>
-            <wa-copy-button class="log-copy" .value=${entry.output}></wa-copy-button>
+            ${copy}
           </div>`}
       ${renderFrames(entry.frames)}
     </div>`;

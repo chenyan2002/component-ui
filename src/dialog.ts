@@ -1,5 +1,5 @@
 import * as WIT from './wit';
-import { CallRecord, Callee, describeCall, unversioned } from './call-record';
+import { CallRecord, Callee, describeCall, importKey } from './call-record';
 import type { Answer } from './answering';
 import { ImportLog, ImportPrompt } from './log';
 import { initDraft, INVALID, MockFactory, parseDraft, randomize } from './draft';
@@ -14,7 +14,7 @@ import { sentResponse } from './wasi-http';
 export type Constructed = { label: string; by?: Answer } | { trap: Answer } | { stop: string };
 
 // What a host would do with a call that receives a mock, where that is worth showing in place
-// of the call's result. Keyed by unversioned interface and WIT name.
+// of the call's result. Keyed by import specifier and WIT name.
 const HOST_EFFECTS: Record<string, (args: any[]) => Promise<string>> = {
   // The response a WASI HTTP handler sends.
   'wasi:http/types#[static]response-outparam.set': ([_outparam, response]) => sentResponse(response),
@@ -34,7 +34,7 @@ export class ImportDialogs implements MockFactory {
   // Answers the guest constructing a mock; without, the mock takes a fresh label.
   public constructs?: (record: CallRecord, func: WIT.FuncClass, resource: WIT.ResourceClass) => Constructed;
   // Checks a mocked call of a function without a result, which needs no answer, e.g. against an
-  // answers file's line for it: the answer, if any, which may trap the guest; `stop` where the
+  // recording's line for it: the answer, if any, which may trap the guest; `stop` where the
   // run differs.
   public unanswered?: (record: CallRecord, func: WIT.FuncClass) => Answer | 'stop' | undefined;
 
@@ -48,7 +48,7 @@ export class ImportDialogs implements MockFactory {
   // the functions and resource classes it lacks, and for calls that receive a mock, which the
   // host can't handle since it didn't create it.
   public complete(pkg: string, mod: any, wasi: boolean): object {
-    const name = unversioned(pkg);
+    const name = importKey(pkg);
     const ifaces = this.host.interfaces.get(name);
     if (!ifaces) {
       return wasi ? mod : stubMissingImports(pkg, mod);
@@ -240,11 +240,11 @@ export class ImportDialogs implements MockFactory {
       } else {
         line.result('');
       }
-      return undefined;
+      return answer?.ready;
     }
     // jco returns the `ok` payload of a `result` and throws the `err` payload.
     const isResult = thrownType(func) !== undefined;
-    // An answer given while prompting, e.g. an answers file's, is returned right away, so that it
+    // An answer given while prompting, e.g. a recording's, is returned right away, so that it
     // also reaches a guest that can't wait, e.g. in a destructor; for a later one, the guest
     // waits on a promise.
     let settled: { value: any } | { err: unknown } | undefined;
@@ -295,6 +295,6 @@ export class ImportDialogs implements MockFactory {
   }
 
   private describe(callee: Callee, func: WIT.FuncClass | undefined, key: string, args: any[]): CallRecord {
-    return describeCall(this.registry, 'import', callee, func, key, args);
+    return describeCall(this.host.mockLabels, 'import', callee, func, key, args);
   }
 }

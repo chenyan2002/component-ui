@@ -1,7 +1,8 @@
 [package]
 name = "bindgen"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+publish = false
 
 [lib]
 crate-type = ["cdylib"]
@@ -9,6 +10,8 @@ crate-type = ["cdylib"]
 [[bin]]
 name = "bindgen-test"
 path = "src/main.rs"
+# This example compiles the same source module tested by the library.
+test = false
 
 [profile.release]
 debug = false
@@ -23,14 +26,20 @@ strip = true
 [dependencies]
 anyhow = "1.0.97"
 heck = "0.5.0"
-wit-bindgen = "0.63.0"
-wit-component = "0.262.0"
-wit-parser = { version = "0.262.0", default-features = false }
-# proxy-component's fork, which adds resource handles, so both tools read and write the same
-# WAVE. Without the default `wit` feature, which would pull in an older wit-parser.
+wit-bindgen = "0.64.1"
+wit-component = "0.264.0"
+wit-parser = { version = "0.264.0", default-features = false }
 # Demangles the guest's function names in the stacks of traps: Rust's, and C++'s.
 rustc-demangle = "0.1.24"
 cpp_demangle = "0.5.1"
+# proxy-component's fork, which adds resource handles, so both tools read and write the same
+# WAVE. Without the default `wit` feature, which would pull in an older wit-parser.
 wasm-wave = { git = "https://github.com/chenyan2002/wasm-tools.git", branch = "extend-wave-2", version = "0.263.0", default-features = false }
-# Γ, the bindings of trace labels to resources, from proxy-component.
-gamma = { git = "https://github.com/chenyan2002/proxy-component.git" }
+
+# Pin the rewriter, runtime, label rules and trace types together.
+abi-instrument = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "9bcb4461b6eb39941a2f5148cb10b9f0d139aa64" }
+abi-proxy = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "9bcb4461b6eb39941a2f5148cb10b9f0d139aa64" }
+gamma = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "9bcb4461b6eb39941a2f5148cb10b9f0d139aa64" }
+trace = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "9bcb4461b6eb39941a2f5148cb10b9f0d139aa64" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

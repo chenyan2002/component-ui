@@ -1,4 +1,4 @@
-import { demangle as demangleSymbol } from './obj/bindgen';
+import { demangle as demangleSymbol } from './bindgen';
 
 // The guest's frames in the stack of an error it trapped with, e.g.
 // `kv_store_component.wasm: kv_store_component::bindings::exports::fastly::compute::kv_store::Entry::dtor`.

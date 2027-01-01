@@ -10,11 +10,11 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tests",
     "build": "tsc --noEmit && vite build",
-    "build:bindgen": "scripts/build-bindgen.sh",
+    "build:bindgen": "node scripts/build-bindgen.mjs",
     "preview": "vite preview",
     "test": "playwright test",
     "build:cli": "node scripts/build-node.mjs cli",
-    "test:node": "node scripts/build-node.mjs cli tests && node --experimental-wasm-jspi --test 'tests/node/.build/*.test.mjs'"
+    "test:node": "node scripts/build-node.mjs cli tests && node --experimental-wasm-jspi --test crates/bindgen/test.mjs 'tests/node/.build/*.test.mjs'"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",
@@ -27,6 +27,7 @@
   "dependencies": {
     "@awesome.me/webawesome": "^3.14.0",
     "@bytecodealliance/jco": "^1.44.0",
+    "@bytecodealliance/jco-cm-runtime": "0.0.4",
     "@bytecodealliance/preview2-shim": "^0.31.0",
     "lit": "^3.3.3"
   }

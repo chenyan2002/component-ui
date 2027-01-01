@@ -1,15 +1,17 @@
 import * as WIT from './wit';
+import type { AbiStore } from './abi-instrument';
 import { CallRecord, Callee, describeCall, describeDrop } from './call-record';
 import { TRAP } from './answering';
 import { LogEntry } from './log';
 import { ImportObserver, isThenable, MOCK } from './import-observer';
 import { MockFactory } from './draft';
-import { argHandles, ownedHandles, ResourceRegistry, returnedType, thrownPayload, thrownType } from './resources';
+import { argHandles, type OwnedHandle, ownedHandles, ResourceRegistry, returnedType, thrownPayload, thrownType } from './resources';
 import { formatHandle, formatResult, formatThrown, formatValue, labelsOf, sameShape } from './wave';
 
 export interface ExportsContext {
   // Exports of the instantiated component, as returned by jco's `instantiate`.
   exports: any;
+  abi: AbiStore;
   log(call: CallRecord): LogEntry;
   registry: ResourceRegistry;
   host: ImportObserver;
@@ -42,7 +44,7 @@ export class CallActivity extends EventTarget {
 
 // (Un)subscribes `listener` to changes of the context's instances and running calls.
 export function watchContext(ctx: ExportsContext | undefined, listener: () => void, on: boolean) {
-  for (const target of [ctx?.registry, ctx?.activity]) {
+  for (const target of [ctx?.registry, ctx?.activity, ctx?.abi.mocks]) {
     if (on) {
       target?.addEventListener('change', listener);
     } else {
@@ -122,7 +124,7 @@ function resolveCall(ctx: ExportsContext, target: CallTarget, name: string, func
   }
 }
 
-// Calls `name`, jco's name for `func`, with `args`. With `expected`, the result an answers file
+// Calls `name`, jco's name for `func`, with `args`. With `expected`, the result a recording
 // has for the call, checks the call's against it, in full: its value, and its labels, which Γ
 // checks as it relates them. Returns why it differs, if it does.
 export function call(
@@ -137,18 +139,19 @@ async function run(
   const { registry } = ctx;
   const funcArgs = target.type === 'method' ? args.slice(1) : args;
   // Mocks the user picked for arguments are theirs until the call takes them; registered
-  // first, so that the call shows them by label: the one an answers file gave, or a fresh one.
+  // first, so that the call shows them by label: the one a recording gave, or a fresh one.
   const handles = argHandles(func, funcArgs);
   if (target.type === 'method') {
     handles.unshift([target.resource, args[0], true]);
   }
   for (const [resource, obj] of handles) {
-    if (MOCK in obj && !registry.instanceOf(obj)) {
+    if (resource instanceof WIT.ResourceClass && MOCK in obj && !registry.instanceOf(obj)) {
       registry.hold(resource, obj, 'new mock');
     }
   }
   const toHost = callsHost(ctx, target);
-  const record = describeCall(registry, toHost ? 'host' : 'export', callee(target, args), func, name, funcArgs);
+  const describe = () => describeCall(registry, toHost ? 'host' : 'export', callee(target, args), func, name, funcArgs);
+  const record = toHost ? describe() : ctx.abi.work(describe);
   const check = new ResultCheck(registry, resultType(target, func), expected);
   let invoke: () => any;
   try {
@@ -162,9 +165,10 @@ async function run(
   if (toHost) {
     // The host takes the owned host objects; the guest isn't involved. What it returns is the
     // UI's, and the new host objects take the file's labels, if any.
-    registry.gaveHost(handles.filter(([_, __, borrow]) => !borrow).map(([_, obj]) => obj), fate);
+    registry.gaveHost(handles.filter(([type, , borrow]) => type instanceof WIT.ResourceClass && !borrow).map(([_, obj]) => obj), fate);
     return settle(ctx, target, func, () => ctx.host.callDirect(invoke), entry, check, (owned) => (labels) => {
       owned.forEach(([resource, obj], i) => {
+        if (!(resource instanceof WIT.ResourceClass)) return;
         if (labels?.[i] !== undefined && !registry.instanceOf(obj)) {
           registry.name(obj, labels[i]);
         }
@@ -175,17 +179,21 @@ async function run(
       });
     });
   }
+  // Open the task before relating arguments so Γ can scope the host's lends.
+  const id = ctx.abi.session.openExport();
   try {
-    // The arguments cross into the guest as the call starts, before it can use them.
     try {
-      registry.sent(handles, record.label);
+      ctx.abi.work(() => registry.sent(handles, record.label, id));
     } catch (err) {
       entry.error(err);
       return check.trapped();
     }
-    return await settle(ctx, target, func, invoke, entry, check, (owned) => (labels) => registry.returned(owned, record.label, labels));
+    const task = ctx.abi.startExport(id, record.callee, record.args);
+    record.traceId = '#' + id;
+    return await settle(ctx, target, func, invoke, entry, check,
+      owned => labels => ctx.abi.work(() => registry.returned(owned, record.label, labels)), task);
   } finally {
-    registry.endScope();
+    registry.endScope(id);
   }
 }
 
@@ -193,9 +201,11 @@ async function run(
 // among it cross to the UI, as `relate` relates them, with the file's labels if any.
 async function settle(
   ctx: ExportsContext, target: CallTarget, func: WIT.FuncClass, invoke: () => any, entry: LogEntry, check: ResultCheck,
-  relate: (owned: Array<[WIT.ResourceClass, object]>) => (labels?: string[]) => void,
+  relate: (owned: OwnedHandle[]) => (labels?: string[]) => void,
+  task?: ReturnType<AbiStore['startExport']>,
 ): Promise<string | undefined> {
   const { registry } = ctx;
+  const format = (fn: () => string) => task ? ctx.abi.work(fn) : fn();
   let result: any;
   try {
     result = invoke();
@@ -211,12 +221,24 @@ async function settle(
       entry.error(err);
       return check.trapped();
     }
+    const ready = task?.ready();
+    if (ready) await ready;
     const owned = ownedHandles(thrownType(func)!, payload.value);
-    return check.returned({ tag: 'err', val: payload.value }, owned, relate(owned), () => entry.error(formatThrown(registry, func, payload.value)));
+    return check.returned({ tag: 'err', val: payload.value }, owned, relate(owned), () => {
+      const text = format(() => formatThrown(task?.labels ?? registry, func, payload.value));
+      task?.returned(text);
+      entry.error(text);
+    });
   }
+  const ready = task?.ready();
+  if (ready) await ready;
   const owned = returnedHandles(target, func, result);
   return check.returned(wholeValue(target, func, result), owned, relate(owned), () => {
-    entry.result(target.type === 'constructor' ? formatHandle(registry, result, target.resource) : formatResult(registry, func, result));
+    const text = format(() => target.type === 'constructor'
+      ? formatHandle(registry, result, target.resource)
+      : formatResult(task?.labels ?? registry, func, result));
+    task?.returned(text || undefined);
+    entry.result(text);
   });
 }
 
@@ -226,7 +248,7 @@ function resultType(target: CallTarget, func: WIT.FuncClass): WIT.Type | undefin
 }
 
 // The handles a call returned, which the UI gets.
-function returnedHandles(target: CallTarget, func: WIT.FuncClass, result: any): Array<[WIT.ResourceClass, object]> {
+function returnedHandles(target: CallTarget, func: WIT.FuncClass, result: any): OwnedHandle[] {
   if (target.type === 'constructor') {
     return [[target.resource, result]];
   }
@@ -240,7 +262,7 @@ function wholeValue(target: CallTarget, func: WIT.FuncClass, result: any): any {
   return target.type !== 'constructor' && thrownType(func) !== undefined ? { tag: 'ok', val: result } : result;
 }
 
-// Checks a call's result against `expected`, the one an answers file has, if it has one.
+// Checks a call's result against `expected`, the one a recording has, if it has one.
 class ResultCheck {
   constructor(private readonly registry: ResourceRegistry, private readonly type: WIT.Type | undefined, private readonly expected?: string) {}
 
@@ -254,7 +276,7 @@ class ResultCheck {
   // `relate` relates with the file's labels, if the rest of the value is the file's (Γ checks
   // them), and `log` logs. Why it isn't the file's result.
   public returned(
-    value: any, owned: Array<[WIT.ResourceClass, object]>, relate: (labels?: string[]) => void, log: () => void,
+    value: any, owned: OwnedHandle[], relate: (labels?: string[]) => void, log: () => void,
   ): string | undefined {
     const { registry, type, expected } = this;
     let why: string | undefined;
@@ -279,9 +301,16 @@ class ResultCheck {
 
 // Drops an instance the UI holds. Whether the drop failed, e.g. as the destructor trapped.
 export function drop(ctx: ExportsContext, instance: string): boolean {
-  const entry = ctx.log(describeDrop(ctx.registry.instance(instance)!));
+  const record = describeDrop(ctx.registry.instance(instance)!);
+  const entry = ctx.log(record);
   try {
-    ctx.registry.drop(instance);
+    const session = record.kind === 'export' ? ctx.abi.session : undefined;
+    session?.startResourceDrop(record.self!);
+    try {
+      ctx.registry.drop(instance);
+    } finally {
+      session?.endResourceDrop();
+    }
     entry.result('dropped');
     return false;
   } catch (err) {

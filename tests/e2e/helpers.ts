@@ -5,9 +5,9 @@ import { expect, Locator, Page } from '@playwright/test';
 export const Y = readFileSync('tests/fixtures/y.js', 'utf8');
 
 // Matches `text` exactly, except that any run of whitespace matches any other, as rendered.
-function exactly(text: string): RegExp {
+function exactly(text: string, prefix = ''): RegExp {
   const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^${escaped.replace(/\s+/g, '\\s+')}$`);
+  return new RegExp(`^${prefix}${escaped.replace(/\s+/g, '\\s+')}$`);
 }
 
 function pageOf(scope: Page | Locator): Page {
@@ -29,7 +29,15 @@ export async function uploadFixture(page: Page, file: string) {
   if (!page.url().includes('/component-ui/')) {
     await page.goto('./');
   }
-  await page.locator('#wasmFileInput').setInputFiles(`tests/fixtures/${file}`);
+  const path = `tests/fixtures/${file}`;
+  const input = page.locator('#wasmFileInput');
+  if (file.endsWith('.wat')) {
+    const { parse } = await import('@bytecodealliance/jco');
+    const bytes = await parse(readFileSync(path, 'utf8'));
+    await input.setInputFiles({ name: file.split('/').pop()!.replace(/\.wat$/, '.wasm'), mimeType: 'application/wasm', buffer: Buffer.from(bytes) });
+  } else {
+    await input.setInputFiles(path);
+  }
   await expect(page.locator('func-card').filter({ visible: true }).first()).toBeVisible();
 }
 
@@ -107,12 +115,19 @@ export function row(page: Page, id: string): Locator {
   return page.locator(`resource-table tr.resource-row[data-id="${id}"]`);
 }
 
+export async function openSection(section: Locator) {
+  await expect(section).not.toHaveAttribute('open');
+  await section.locator(':scope > .section-summary').click();
+  // The cards can be visible while wa-details still clips them during expansion.
+  await expect(section).toHaveAttribute('open');
+  await expect(section).toHaveJSProperty('isAnimating', false);
+}
+
 // Opens the section of the host resources the exports use, which starts collapsed.
 export async function openHostResources(page: Page): Promise<Locator> {
   const section = page.locator('wa-details.interface').first();
   await expect(section.locator(':scope > .section-summary code')).toHaveText('host resources');
-  await expect(section).not.toHaveAttribute('open');
-  await section.locator(':scope > .section-summary').click();
+  await openSection(section);
   return section;
 }
 
@@ -122,6 +137,15 @@ export async function consoleSettings(page: Page): Promise<Locator> {
   const dialog = page.locator('console-panel wa-dialog.console-settings');
   await expect(dialog).toHaveAttribute('open');
   return dialog;
+}
+
+export async function strictReplay(page: Page) {
+  const dialog = await consoleSettings(page);
+  const toggle = dialog.locator('.console-ignore-args');
+  await expect(toggle).toHaveJSProperty('checked', true);
+  await toggle.locator('[part="control"]').click();
+  await expect(toggle).toHaveJSProperty('checked', false);
+  await dialog.getByRole('button', { name: 'Close' }).click();
 }
 
 // Chooses how the console answers imports: 'none' or 'happy' (the default), as the CLI's
@@ -134,27 +158,16 @@ export async function setDefaults(page: Page, level: 'none' | 'happy') {
   await expect(dialog).not.toHaveAttribute('open');
 }
 
-// The trace pane, opened if it isn't.
-export async function tracePane(page: Page): Promise<Locator> {
-  const pane = page.locator('trace-pane');
-  if (await pane.isHidden()) {
-    await page.locator('console-panel .trace-toggle').click();
-  }
-  await expect(pane).toBeVisible();
-  return pane;
+export async function openConsole(page: Page) {
+  await page.locator('.trace-tabs button', { hasText: 'Console' }).click();
 }
 
 // Downloads a file the trace pane saves, by the button's class, and returns its name and text.
 export async function download(page: Page, button: string): Promise<[string, string]> {
-  const pane = await tracePane(page);
+  const pane = page.locator('trace-pane');
   const [file] = await Promise.all([page.waitForEvent('download'), pane.locator(`wa-button.${button}`).click()]);
   const text = await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8'));
   return [file.suggestedFilename(), text];
-}
-
-// Saves the trace as an answers file, and returns its name and text.
-export function saveTrace(page: Page): Promise<[string, string]> {
-  return download(page, 'trace-save');
 }
 
 // What happened to the current instance of a row, e.g. `→ moved into exports.consume(#x-1)`.
@@ -168,17 +181,15 @@ export function callEntries(page: Page): Locator {
 }
 
 export function callEntry(page: Page, label: string): Locator {
-  return callEntries(page).filter({ has: page.locator('.log-call code', { hasText: exactly(label) }) });
+  return callEntries(page).filter({ has: page.locator('.log-call code', { hasText: exactly(label, '(?:#task-\\d+: )?') }) });
 }
 
-// Asserts that the call `label` was logged with the given status and output; a call without a
-// result shows none.
+// A recorded export has a Display return line, including for unit.
 export async function expectCall(page: Page, label: string, status: 'ok' | 'error', output: string | RegExp) {
   const entry = callEntry(page, label).last();
   await expect(entry).toHaveClass(new RegExp(`\\b${status}\\b`));
-  // The call's own output, not that of the imports it made.
-  const shown = entry.locator(':scope > .log-output pre');
-  await (output === '' ? expect(shown).toHaveCount(0) : expect(shown).toHaveText(output));
+  const result = entry.locator(':scope > [data-event="ExportRet"] code, :scope > .log-output pre');
+  await expect(result).toHaveText(typeof output === 'string' ? exactly(output || '()', '(?:host #task-\\d+: )?') : output);
 }
 
 // The prompt of a missing import the guest called; at most one waits at a time.
@@ -197,7 +208,7 @@ export async function answerImport(
   // The guest waits for the answer, so the prompt is on the latest import line.
   const lines = page.locator('.log-import');
   const index = (await lines.count()) - 1;
-  await expect(lines.nth(index).locator('.log-call code').first()).toHaveText(exactly(call));
+  await expect(lines.nth(index).locator('.log-call code').first()).toHaveText(exactly(call, '(?:#task-\\d+: #subtask-\\d+ = )?'));
   await fill(importPrompt(page));
   await importPrompt(page).locator('wa-button', { hasText: button }).click();
   await expect(lines.nth(index).locator('.import-prompt')).toHaveCount(0);
