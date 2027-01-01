@@ -48,6 +48,16 @@ export interface SetChangeDropped {
   tag: 'dropped',
   val: string,
 }
+/**
+ * # Variants
+ *
+ * ## `"live"`
+ *
+ * ## `"checking"`
+ *
+ * ## `"released"`
+ */
+export type ReplayMode = "live" | "checking" | "released";
 export interface Delivery {
   set: string,
   source: string,
@@ -131,7 +141,7 @@ export class Session implements Disposable {
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
-  call(method: string, args: Array<string>): [string, string | undefined];
+  call(method: string, args: Array<string>): string;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
@@ -186,14 +196,14 @@ export class Session implements Disposable {
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
   static replayPrefix(sites: Array<HookSite>, usePairs: boolean, text: string): Session;
-  replaying(): boolean;
+  replayState(): ReplayMode;
   relaxReplay(): void;
   releaseSchedule(): void;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */
   resume(): void;
-  remaining(): number;
+  nextScheduled(): number | undefined;
   /**
   * @throws {Error & { payload: string }} The error of the result, as the `payload` of the thrown error.
   */

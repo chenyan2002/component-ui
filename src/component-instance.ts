@@ -113,7 +113,7 @@ export class ComponentInstance {
   // its answer from the source.
   private logImport(record: CallRecord): ImportLog {
     if (record.callKind === 'drop' && record.self) this.options.answers.dropped?.(record.self);
-    if (this.host.currentSubtask && record.callKind !== 'drop') record.traceId = this.host.currentSubtask.label;
+    if (record.callKind !== 'drop') record.traceId = this.host.currentSubtask;
     const entry = this.log.logImport(record);
     return {
       ...entry,

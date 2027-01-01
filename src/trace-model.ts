@@ -12,14 +12,16 @@ const eventLabels: Record<string, string> = {
   WaitableSetNew: 'New set', WaitableSetDrop: 'Drop set', WaitableJoin: 'Join',
   HostReadableDrop: 'Drop reader', HostWritableDrop: 'Drop writer',
   HostRead: 'Read', HostWrite: 'Write', HostDone: 'Done',
-  WaitableSetWaitStart: 'Wait', WaitableSetWaitRet: 'Delivery', WaitableSetPoll: 'Poll', ThreadYield: 'Yield',
-  CancelRead: 'Cancel', CancelWrite: 'Cancel', SubtaskCancel: 'Cancel',
+  WaitableSetWaitStart: 'Wait', WaitableSetWaitRet: 'Delivery', WaitableSetPoll: 'Poll',
+  ReadStart: 'Start read', WriteStart: 'Start write', TaskReturn: 'Task return',
+  ThreadYieldStart: 'Yield', ThreadYield: 'Resume',
+  CancelRead: 'Cancel', CancelWrite: 'Cancel', SubtaskCancelStart: 'Cancel', SubtaskCancel: 'Cancel result',
 };
 
 export interface Span {
   start: Point;
   end?: Point;
-  kind: 'call' | 'export' | 'host' | 'read' | 'write' | 'wait';
+  kind: 'call' | 'export' | 'host' | 'read' | 'write' | 'wait' | 'yield' | 'cancel';
   track: number;
   hostTime?: bigint;
   delivery?: bigint;
@@ -31,10 +33,6 @@ export interface Point extends Observation {
   set?: string;
   member?: string;
   source?: string;
-  // A raw guest handle never establishes identity, even with one candidate.
-  pair?: string;
-  // Actual transfers, separate from candidate pairs on raw guest operations.
-  handoffs: string[];
   shared: string[];
   // The task, subtask or resource of a corresponding WIT log entry.
   callId?: string;
@@ -121,20 +119,15 @@ export function timeline(observations: Observation[]) {
     const tag = Object.keys(raw).find(key => /^[A-Z]/.test(key))!;
     const body = raw[tag];
     const set = raw.set;
-    const delivery = tag === 'Export' || tag === 'ExportRet' || tag === 'Call' || tag === 'Ret' ||
-      tag === 'HostDone' || body?.event?.Subtask || body?.result?.Returned;
-    const handoffs = delivery ? observation.effects.flatMap(({ tag, val }) =>
-      tag === 'readable' || tag === 'writable' ? [val] : []) : [];
-    const shared = new Set([...observation.pairs, ...handoffs]);
+    const { pair, pairs, handoffs } = observation;
+    const shared = new Set([...pairs, ...handoffs]);
     const name = observation.side.val;
     shared.delete(name);
     const elapsed = first !== undefined && observation.at !== undefined && observation.at >= first
       ? observation.at - first : undefined;
     const caption = tag === 'CallbackCode' ? body
       : tag === 'WaitableJoin' && !set ? 'Detach' : eventLabels[tag] ?? tag;
-    const end = tag === 'GuestReadableDrop' || tag === 'GuestWritableDrop' ? body : body?.end;
-    const pair = end?.startsWith('#') ? end : undefined;
-    const point: Point = { ...observation, tag, set, pair, handoffs, shared: [...shared], caption, elapsed, spans: [], successors: [] };
+    const point: Point = { ...observation, tag, set, shared: [...shared], caption, elapsed, spans: [], successors: [] };
     if (tag === 'WaitableJoin' || tag === 'GuestReadableDrop' || tag === 'GuestWritableDrop') point.member = body;
     for (const n of point.causal) points[n - 1]?.successors.push(point.number);
     if (point.side.tag === 'guest') point.guestIndex = guestIndex++;
@@ -143,11 +136,10 @@ export function timeline(observations: Observation[]) {
     for (const label of shared) {
       const row = lane(label);
       row.marks.push(point);
-      if (label === pair || handoffs.includes(label)) row.ends ??= { start: point };
+      if (handoffs.includes(label)) row.ends ??= { start: point };
     }
-    const label = point.side.tag === 'host' && tag !== 'ExportRet' ? name : pair;
-    if (label) {
-      const ends = lane(label).ends ??= { start: point };
+    if (pair) {
+      const ends = lane(pair).ends ??= { start: point };
       if (tag === 'GuestReadableDrop' || tag === 'HostReadableDrop') ends.reader = point;
       if (tag === 'GuestWritableDrop' || tag === 'HostWritableDrop') ends.writer = point;
     }
@@ -158,22 +150,31 @@ export function timeline(observations: Observation[]) {
       case 'Call': point.callId = body.subtask; start(point, 'call', body.subtask); break;
       case 'GuestDrop': case 'HostDrop': point.callId = body ?? undefined; break;
       case 'Ret': finish(point, 'call', body.subtask); break;
+      case 'ThreadYieldStart': start(point, 'yield', name); break;
+      case 'ThreadYield': finish(point, 'yield', name); break;
+      case 'SubtaskCancelStart': start(point, 'cancel', body); break;
       case 'SubtaskCancel':
         if (body.result !== 'Blocked') finish(point, 'call', body.subtask);
+        finish(point, 'cancel', body.subtask);
         break;
       // When the host owns both ends, a write can complete before an
       // earlier read. Only reads carry items, even for an empty result.
       case 'HostRead': case 'HostWrite': start(point, 'host', tag + name); break;
       case 'HostDone': finish(point, 'host', (body.items == null ? 'HostWrite' : 'HostRead') + name); break;
-      case 'Read': case 'Write': case 'CancelRead': case 'CancelWrite': {
-        const kind = tag.endsWith('Read') ? 'read' : 'write';
-        if (body.result !== 'Blocked') finish(point, kind, body.end);
-        else if (tag === 'Read' || tag === 'Write') {
-          // Raw handles stay on the task even with a single candidate.
-          start(point, kind, body.end, pair ?? name);
-        }
+      // Synchronous copies return on the entering thread. Blocked async
+      // copies follow the end, even if another thread receives the result.
+      case 'ReadStart': case 'WriteStart':
+        start(point, tag === 'ReadStart' ? 'read' : 'write', name, pair ?? name);
+        break;
+      case 'Read': case 'Write': {
+        const kind = tag === 'Read' ? 'read' : 'write';
+        if (body.result === 'Blocked') start(point, kind, body.end, pair ?? name);
+        else finish(point, kind, name);
         break;
       }
+      case 'CancelRead': case 'CancelWrite':
+        if (body.result !== 'Blocked') finish(point, tag === 'CancelRead' ? 'read' : 'write', body.end);
+        break;
       case 'WaitableSetWaitStart': start(point, 'wait', waitId); break;
       case 'CallbackCode':
         if (body === 'Wait' && set) start(point, 'wait', 'callback/' + waitId);
@@ -210,6 +211,10 @@ export function spanTime(span: Span) {
   const end = span.end?.at;
   const start = span.start.at;
   if (end === undefined || start === undefined || end < start) return;
-  const name = { export: 'Export', call: 'Call', host: 'Host copy', read: 'Read wait', write: 'Write wait', wait: 'Wait' };
+  const name = {
+    export: 'Export', call: 'Call', host: 'Host copy', wait: 'Wait', yield: 'Yield', cancel: 'Cancel',
+    read: span.start.tag === 'ReadStart' ? 'Read' : 'Read wait',
+    write: span.start.tag === 'WriteStart' ? 'Write' : 'Write wait',
+  };
   return name[span.kind] + ' ' + duration(end - start);
 }

@@ -34,6 +34,7 @@ interface abi {
         dropped(string),
     }
 
+    enum replay-mode { live, checking, released }
     record delivery { set: string, source: string }
     record times { called-at: u64, returned-at: u64 }
     /// One execution. All hook methods are synchronous. Pass task and
@@ -66,7 +67,7 @@ interface abi {
         before: func(site: u32, thread: u32, a: u32, b: u32, c: u32) -> result<_, string>;
         after: func(site: u32, thread: u32, a: u32, b: u32, c: u32, value: u64) -> result<option<set-change>, string>;
         event: func(site: u32, thread: u32, set: u32, code: u32, payload: list<tuple<u32, u32>>) -> result<_, string>;
-        call: func(method: string, args: list<string>) -> result<tuple<string, option<string>>, string>;
+        call: func(method: string, args: list<string>) -> result<string, string>;
         ret: func(subtask: string, value: option<string>, timing: option<times>) -> result<_, string>;
         host-label: func(is-stream: bool, recorded: option<string>) -> result<string, string>;
         open-pair: func(id: u64, is-stream: bool, label: option<string>) -> result<string, string>;
@@ -83,21 +84,21 @@ interface abi {
         end-resource-drop: func() -> result<_, string>;
         /// Record which end of a stream or future the host dropped.
         host-end-drop: func(label: string, end: end-kind) -> result<_, string>;
-        /// Next observation number on this object's chain in relaxed replay.
+        /// Next observation on this object after relaxed replay releases the cursor.
         /// Absent once the chain has ended or diverged.
         next-on-object: func(label: string) -> option<u32>;
         next-delivery: func() -> result<option<delivery>, string>;
         /// Check exactly this prefix, then keep recording on the same instance.
         replay-prefix: static func(sites: list<hook-site>, use-pairs: bool, text: string) -> result<session, string>;
-        replaying: func() -> bool;
+        replay-state: func() -> replay-mode;
         /// Allow independent chains to move. Continue recording if the guest diverges.
         relax-replay: func();
         /// Hand pending operations to live mocks on the same instance.
         release-schedule: func();
         /// Verify a complete recording and release the cursor for further calls.
         resume: func() -> result<_, string>;
-        /// Length of the suffix starting with the first outstanding event, zero after failure.
-        remaining: func() -> u32;
+        /// One-based number of the earliest outstanding observation on the active cursor.
+        next-scheduled: func() -> option<u32>;
         /// Accepted observations on the single guest chain, excluding independent host completions.
         guest-progress: func() -> result<u32, string>;
         pair-label: func(instance: u32, handle: u32) -> result<string, string>;

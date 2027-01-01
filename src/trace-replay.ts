@@ -57,8 +57,7 @@ class RecordedCalls {
 
   add(point: Point, body: any) {
     if (point.tag === 'Export') for (const id of handles(body.args)) this.exports.add(id);
-    const ret = body?.ret ?? body?.event?.Subtask?.ret ?? body?.result?.Returned?.ret;
-    if (ret) for (const id of handles([ret])) this.returned.add(id);
+    if (point.returnValue) for (const id of handles([point.returnValue])) this.returned.add(id);
     if (point.tag !== 'Call' && point.tag !== 'GuestDrop') return;
     const ids = handles(point.tag === 'Call' ? body.args : [body]);
     const queues = ids.length ? this.objects : this.methods;
@@ -126,7 +125,7 @@ export class TraceReplay implements AnswerSource {
   private readonly actions = new Map<Point, Promise<unknown>>();
   private readonly completions = new Map<MockEnd, Point>();
   private readonly ready = new Map<Point, () => void>();
-  private readonly returns = new Map<string, Point>();
+  private readonly exports = new Map<string, Point>();
   private starting = false;
   private readonly calls = new Map<Point, Promise<void>>();
   private wake?: () => void;
@@ -149,7 +148,7 @@ export class TraceReplay implements AnswerSource {
     const { points } = timeline(document.observations);
     for (const point of points) {
       const row = JSON.parse(point.raw);
-      if (point.tag === 'ExportRet') this.returns.set(point.side.val, point);
+      if (point.tag === 'Export') this.exports.set(point.side.val, point);
       const { answer } = row;
       if (options.relaxed) this.imports.add(point, row[point.tag]);
       if (answer !== undefined) {
@@ -171,9 +170,10 @@ export class TraceReplay implements AnswerSource {
   }
 
   durationNs(id?: string) {
-    const start = this.guest.find(point => point.tag === 'Export' && point.callId === id);
-    const end = start?.spans[0]?.end;
-    if (start?.at !== undefined && end?.at !== undefined) return Number(end.at - start.at);
+    const start = id && this.exports.get(id);
+    if (!start) return;
+    const end = start.spans[0]?.end;
+    if (start.at !== undefined && end?.at !== undefined) return Number(end.at - start.at);
   }
 
   create(platform: Platform, component: LoadedComponent, log: CallLog) {
@@ -189,7 +189,7 @@ export class TraceReplay implements AnswerSource {
     if (this.adapting) return;
     this.adapting = true;
     const { session } = this.driver.abi;
-    if (session.replaying()) session.releaseSchedule();
+    session.releaseSchedule();
     for (const point of [...this.ready.keys()].sort((a, b) => a.number - b.number)) {
       this.collect(point);
     }
@@ -200,10 +200,7 @@ export class TraceReplay implements AnswerSource {
   }
 
   private checkSchedule() {
-    if (!this.options.relaxed || this.adapting) return;
-    const { session } = this.driver.abi;
-    // An accepted Continue prefix also releases the cursor.
-    if (!session.replaying() && (!this.options.prefix || session.remaining())) this.adapt();
+    if (this.options.relaxed && !this.adapting && this.driver.abi.session.replayState() === 'released') this.adapt();
   }
 
   dropped(label: string) {
@@ -216,20 +213,19 @@ export class TraceReplay implements AnswerSource {
     this.wake?.();
     this.checkSchedule();
     const { session } = this.driver.abi;
-    const call = this.driver.ctx.host.currentSubtask;
-    const start = this.adapting ? undefined : this.guest[session.guestProgress() - 1];
-    const recorded = this.options.relaxed ? this.imports.take(record, start) : undefined;
+    const subtask = this.driver.ctx.host.currentSubtask;
+    // While aligned, guest order identifies the call. After divergence,
+    // match by receiver and method. In either case use that call's delivery.
+    const aligned = this.adapting ? undefined : this.guest[session.guestProgress() - 1];
+    const start = this.options.relaxed ? this.imports.take(record, aligned) : aligned;
     const end = start?.spans[0]?.end;
-    if (this.options.relaxed && start && recorded !== start) this.adapt();
-    if (this.options.relaxed && !this.options.prefix && (!end || (type && call?.answer === undefined))) {
-      this.adapt();
+    const value = end ? end.returnValue : start && this.inputs.get(start);
+    if (this.options.relaxed) {
+      const missing = !end || (type && value === undefined);
+      if ((aligned && start !== aligned) || (!this.options.prefix && missing)) this.adapt();
     }
     if (this.adapting) {
-      const delivery = recorded?.spans[0]?.end;
-      const body = delivery && JSON.parse(delivery.raw)[delivery.tag];
-      const value = delivery ? body?.ret ?? body?.event?.Subtask?.ret ?? body?.result?.Returned?.ret
-        : recorded && this.inputs.get(recorded);
-      if (!recorded || (type && (!value || value === '?'))) {
+      if (!start || (type && (!value || value === '?'))) {
         const target = record.self ? `${record.callee}(${record.self})` : record.callee;
         this.options.onFallback?.({ target });
         if (value === '?' && this.options.interactive) {
@@ -240,12 +236,11 @@ export class TraceReplay implements AnswerSource {
       }
       this.startDue();
       return {
-        source: 'JSONL:' + (delivery ?? recorded).sourceLine, value, none: !type,
-        ready: delivery && delivery.tag !== 'Ret' ? Promise.resolve() : undefined,
+        source: 'JSONL:' + (end ?? start).sourceLine, value, none: !type,
+        ready: end && end.tag !== 'Ret' ? Promise.resolve() : undefined,
       };
     }
-    if (this.options.prefix && start?.tag === 'Call' && !end && start.callId === call?.label) {
-      const value = this.inputs.get(start);
+    if (this.options.prefix && start?.tag === 'Call' && !end && start.callId === subtask) {
       if (value !== undefined && !type) throw new Error(`L${start.sourceLine}: ${record.label} returns nothing`);
       if (this.options.interactive && type && (!value || value === '?')) {
         // A hole prompts directly, bypassing live defaults.
@@ -254,24 +249,25 @@ export class TraceReplay implements AnswerSource {
       }
       const input: Answer | undefined = value && value !== '?'
         ? { source: 'JSONL:' + start.sourceLine, value }
-        : this.options.live?.answer(record, func, context, type);
+        : live();
       if (!input || value === '?' && input.source === 'default') return undefined;
       if (value && value !== '?') this.lastInput = input.source;
       // Do not let a live reply overtake any other recorded deliveries.
-      if (!this.driver.abi.session.replaying()) return input;
+      if (session.replayState() !== 'checking') return input;
       return { ...input, ready: new Promise(resolve => this.releaseLive.push(resolve)) };
     }
-    if (!session.replaying()) return live();
-    if (!call) throw new Error(`Unrecorded import ${record.label}`);
-    if (start?.callId !== call.label || !end) throw new Error(`Missing delivery for ${call.label}`);
+    if (session.replayState() !== 'checking') return live();
+    if (!subtask) throw new Error(`Unrecorded import ${record.label}`);
+    if (start?.callId !== subtask || !end) throw new Error(`Missing delivery for ${subtask}`);
+    if (type && value === undefined) throw new Error(`Missing result for ${subtask}`);
     const answer: Answer = {
-      source: 'JSONL:' + end.sourceLine, value: call.answer, none: !type,
+      source: 'JSONL:' + end.sourceLine, value, none: !type,
       durationNs: start.at !== undefined && end.at !== undefined ? Number(end.at - start.at) : undefined,
     };
-    if (type && call.answer === undefined) throw new Error(`Missing result for ${call.label}`);
-    // The mock now owns any readers handed over in the call.
+    // The mock now owns any readers handed over in the call. Host actions
+    // that finish inline can leave the matching Ret ready in this turn.
     this.startDue();
-    if (end.tag !== 'Ret' || end.number !== start.number + 1) {
+    if (end.tag !== 'Ret' || this.due() !== end) {
       answer.ready = new Promise(resolve => this.replies.set(end.number, resolve));
     }
     return answer;
@@ -347,7 +343,7 @@ export class TraceReplay implements AnswerSource {
     const failure = this.driver.lastFailure();
     if (failure) {
       // A waitable selection can fail before the guest hook runs.
-      const point = this.driver.abi.session.replaying() && this.due();
+      const point = this.due();
       if (point) throw replayError(point, failure.output);
       throw new Error(failure.output);
     }
@@ -384,14 +380,6 @@ export class TraceReplay implements AnswerSource {
 
   private tryStart(point: Point) {
     try {
-      if (this.options.relaxed) {
-        const { session } = this.driver.abi;
-        for (const label of [point.side.val, ...point.pairs]) {
-          const next = session.nextOnObject(label);
-          if (next === undefined || next > point.number) this.pendingActions.delete(point);
-          if (next !== point.number) return false;
-        }
-      }
       const action = this.startAction(point);
       if (!action) return false;
       this.actions.set(point, this.track(point, action));
@@ -403,13 +391,14 @@ export class TraceReplay implements AnswerSource {
   }
 
   private due() {
-    return this.points[this.points.length - this.driver.abi.session.remaining()];
+    const n = this.driver.abi.session.nextScheduled();
+    return n === undefined ? undefined : this.points[n - 1];
   }
 
   // jco controls readiness. The host controls when it accepts the result.
   private shouldDefer(point?: Point): point is Point {
     const { session } = this.driver.abi;
-    if (!point || this.adapting || !session.replaying()) return false;
+    if (!point || this.adapting) return false;
     const due = this.due();
     if (!due || point.number <= due.number) return false;
     // A task can return a result while its callback is still waiting.
@@ -446,8 +435,13 @@ export class TraceReplay implements AnswerSource {
     this.starting = true;
     try {
       if (this.adapting) {
+        // Without the cursor, follow each pair independently. Starts and
+        // drops use only their own pair. Payloads transfer at HostDone.
         for (const point of this.pendingActions) {
-          if (this.tryStart(point)) this.pendingActions.delete(point);
+          const next = session.nextOnObject(point.side.val);
+          if (next === undefined || next > point.number || (next === point.number && this.tryStart(point))) {
+            this.pendingActions.delete(point);
+          }
           if (this.failure) return;
         }
         return;
@@ -467,13 +461,12 @@ export class TraceReplay implements AnswerSource {
           if (this.due() !== point && !this.adapting) continue;
           return;
         }
-        if (point.tag !== 'HostRead' && point.tag !== 'HostWrite' && !isEndDrop(point)) return;
+        if (point.tag === 'ExportRet') return;
         // The entry hook runs just before jco checks the set. Let jco
         // enter the wait before starting copies scheduled inside it.
         if (fromTrace && !isEndDrop(point) &&
             this.guest[session.guestProgress() - 1]?.tag === 'WaitableSetWaitStart') return;
-        if (!this.tryStart(point)) return; // The end may still be crossing the WIT boundary.
-        if (this.adapting) return;
+        if (!this.tryStart(point) || this.adapting) return;
       }
     } finally {
       this.starting = false;
@@ -508,26 +501,22 @@ export class TraceReplay implements AnswerSource {
         if (isEndDrop(point) && await this.waitFor(action, true)) this.actions.delete(point);
         break;
       }
-      case 'HostDone': {
+      case 'HostDone': case 'ExportRet': {
+        const copy = point.tag === 'HostDone';
+        const active = copy ? this.actions : this.calls;
         const start = point.spans[0]?.start;
-        const copy = start && this.actions.get(start);
-        if (!copy && this.options.relaxed) return;
-        if (!start || !copy) throw new Error(`No outstanding copy for ${label}`);
+        const operation = start && active.get(start);
+        if (!start || !operation) {
+          if (this.options.relaxed) return;
+          throw new Error(`No ${copy ? 'outstanding copy' : 'active export'} for ${label}`);
+        }
         // startDue can already have cancelled this operation and started
         // its retry. Only the relaxed path needs to cancel without a cursor.
-        if (this.adapting && JSON.parse(point.raw).HostDone.result === 'Cancelled' &&
+        if (copy && this.adapting && JSON.parse(point.raw).HostDone.result === 'Cancelled' &&
             this.driver.abi.session.nextOnObject(label) === point.number) {
           this.driver.abi.mocks.get(label, start.tag === 'HostRead' ? 'readable' : 'writable')?.cancel();
         }
-        if (await this.waitFor(copy, true)) this.actions.delete(start);
-        break;
-      }
-      case 'ExportRet': {
-        const start = point.spans[0]?.start;
-        const call = start && this.calls.get(start);
-        if (!call && this.options.relaxed) return;
-        if (!start || !call) throw new Error(`No active export ${label}`);
-        if (await this.waitFor(call, true)) this.calls.delete(start);
+        if (await this.waitFor(operation, true)) active.delete(start);
         break;
       }
     }
@@ -549,7 +538,7 @@ export class TraceReplay implements AnswerSource {
     abi.pairs.addEventListener('change', retryPending);
     abi.mocks.recordedLabels = new WeakMap();
     abi.waitForReturn = task => {
-      const point = this.returns.get(task);
+      const point = this.exports.get(task)?.spans[0]?.end;
       if (!this.shouldDefer(point)) return;
       return new Promise(resolve => this.ready.set(point, resolve));
     };
@@ -564,7 +553,7 @@ export class TraceReplay implements AnswerSource {
     };
     abi.sets.deferCallback = (set, resume) => {
       const { session } = abi;
-      if (!session.replaying() || this.due()?.side.tag !== 'host') return false;
+      if (this.due()?.side.tag !== 'host') return false;
       const index = session.guestProgress();
       const next = this.guest[index];
       // Tasks can share a set, and one task can wait on different sets.
@@ -575,7 +564,7 @@ export class TraceReplay implements AnswerSource {
     try {
       await this.schedule();
       if (this.stopped) return this.stopped;
-      if (this.options.relaxed && (abi.session.remaining() || (!this.options.prefix && this.calls.size))) {
+      if (this.options.relaxed && (this.due() || (!this.options.prefix && this.calls.size))) {
         this.adapt();
       }
       if (!this.options.prefix) {
@@ -586,7 +575,7 @@ export class TraceReplay implements AnswerSource {
           }
         } else abi.session.resume();
       } else {
-        if (abi.session.replaying()) throw new Error('Incomplete replay prefix');
+        if (abi.session.replayState() === 'checking') throw new Error('Incomplete replay prefix');
         for (const release of this.releaseLive) release();
         // The browser keeps the outstanding calls and their prompts alive.
         // The CLI needs the resulting value or the first unanswered import.
@@ -609,7 +598,6 @@ export class TraceReplay implements AnswerSource {
 
   private async schedule() {
     const { abi } = this.driver;
-    let progress = 0;
     for (const point of this.points) {
       if (this.stopped) return;
       try {
@@ -633,7 +621,7 @@ export class TraceReplay implements AnswerSource {
           const { method, args } = JSON.parse(point.raw).Export;
           const end = point.spans[0]?.end;
           if (!end && !this.options.prefix && !this.options.relaxed) throw new Error(`Missing export result for ${point.side.val}`);
-          const result = end ? JSON.parse(end.raw).ExportRet.ret ?? '()' : undefined;
+          const result = end ? end.returnValue ?? '()' : undefined;
           const run = this.invoke(`${method}(${args.join(', ')})`, result);
           this.calls.set(point, this.track(point, run));
         } else if (point.tag === 'HostDrop') {
@@ -643,10 +631,9 @@ export class TraceReplay implements AnswerSource {
         this.callbacks.delete(point);
         this.replies.get(point.number)?.();
         this.replies.delete(point.number);
-        progress++;
         await this.until(() => {
           this.checkSchedule();
-          return this.adapting || abi.session.guestProgress() >= progress;
+          return this.adapting || abi.session.guestProgress() > point.guestIndex!;
         });
       } catch (err) {
         throw replayError(point, err);

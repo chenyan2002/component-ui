@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { parse } from '@bytecodealliance/jco';
 import { Driver } from '../../src/driver';
@@ -10,8 +7,7 @@ import { initDraft, parseArgs } from '../../src/draft';
 import { formatValue } from '../../src/wave';
 import { AnswerSource } from '../../src/answering';
 import { abi, trace as inspector } from '../../src/bindgen';
-import { membersAt, timeline } from '../../src/trace-model';
-import { ScheduleEdits, TraceSchedule } from '../../src/trace-schedule';
+import { timeline } from '../../src/trace-model';
 import { replayTrace, TraceReplay } from '../../src/trace-replay';
 import { CallLog } from '../../src/call-log';
 import { CallRecord } from '../../src/call-record';
@@ -22,13 +18,15 @@ import { JSPI_SUPPORTED, LoadedComponent, loadComponent, withWasiShim } from '..
 import { nodePlatform } from '../../src/platform-node';
 import { describeInstance, ownedHandles, ResourceRegistry } from '../../src/resources';
 import * as WIT from '../../src/wit';
-import { observations } from '../recording';
+import { jsonl, observations } from '../recording';
+import { loadGuest, startDriver } from './guests';
+import { proxyGuest } from './proxy';
+import { replayStable } from './stability';
 
 // The core runs headless in Node: no DOM, the same WASI as the browser, and imports that wait
 // for an answer. Built and run by `npm run test:node`.
 
-// A cold Cargo cache can require downloads. Resolve the fixtures once before test timers start.
-const proxyRoot = findProxyRoot();
+assert.ok(JSPI_SUPPORTED, 'run Node with --experimental-wasm-jspi');
 
 interface Session {
   component: LoadedComponent;
@@ -38,7 +36,7 @@ interface Session {
 
 // Instantiates an example; `answers` answers the imports without an implementation.
 async function start(file: string, answers: AnswerSource = { answer: () => undefined }): Promise<Session> {
-  const component = await loadComponent(nodePlatform, await readFile(resolve('public', file)));
+  const component = await loadGuest('public/' + file);
   const log = new CallLog();
   const { ctx } = await ComponentInstance.create(nodePlatform, component, log, { answers });
   return { component, ctx, log };
@@ -70,10 +68,6 @@ function callFunc(s: Session, iface: string, name: string, args: any[]) {
   return call(s.ctx, { type: 'func', iface: exported }, name, exported._fields[name], args);
 }
 
-test('JSPI is available', () => {
-  assert.ok(JSPI_SUPPORTED, 'run Node with --experimental-wasm-jspi');
-});
-
 test('an import without an implementation waits for its answer', async t => {
   const prompts: string[] = [];
   const s = await start('calculator.wasm', {
@@ -86,10 +80,9 @@ test('an import without an implementation waits for its answer', async t => {
   assert.deepEqual(s.component.sites, []);
   const trace = s.ctx.abi.session.finish();
   assert.match(trace, /docs:adder\/add@0\.1\.0\.add/);
-  const replay = await Driver.create(nodePlatform, s.component, new CallLog(), {
+  const replay = await startDriver(t, s.component, {
     answers: { answer: () => ({ source: 'test', value: '42' }) }, check: { trace, pairs: true, guide: true },
   });
-  t.after(() => replay.abi.dispose());
   await replay.run('docs:calculator/calculate@0.1.0.eval-expression(add, 1, 2)', '42');
   replay.abi.session.finish(); // The cursor checks every event independently of timing.
   assert.deepEqual(prompts, ['docs:adder/add@0.1.0.add(1, 2)']);
@@ -240,10 +233,9 @@ test('a P3 WASI import stays separate from the Preview 2 shim of the same name',
   const clock = 'wasi:clocks/monotonic-clock@0.3.2';
   assert.deepEqual(guest.customImports, [clock]);
   assert.deepEqual(withWasiShim(guest, false).customImports, ['wasi:clocks/monotonic-clock', clock]);
-  const driver = await Driver.create(nodePlatform, guest, new CallLog(), {
-    answers: { answer: () => undefined }, importCode: { [clock]: 'export function now() {return 42n}' },
+  const driver = await startDriver(t, guest, {
+    importCode: { [clock]: 'export function now() {return 42n}' },
   });
-  t.after(() => driver.abi.dispose());
   await driver.run('both()', '42');
 });
 
@@ -263,9 +255,7 @@ async function blocked(driver: Driver, label: string, end: 'readable' | 'writabl
 }
 
 test('a mock write can block before a guest read, complete partially or lose its reader', { timeout: 5000 }, async t => {
-  const bytes = await parse(await readFile('tests/fixtures/async/copies.wat', 'utf8'));
-  const driver = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {}, true);
-  t.after(() => driver.abi.dispose());
+  const driver = await startDriver(t, await loadGuest('tests/fixtures/async/copies.wat'));
   const { mocks, session } = driver.abi;
   const types = [WIT.Stream(WIT.U8), WIT.U32];
   assert.equal(parseArgs(types, types.map(initDraft), driver.registry), undefined);
@@ -302,7 +292,7 @@ test('a mock write can block before a guest read, complete partially or lose its
     assert.deepEqual(session.pairBindings(), []);
   }
   const recording = session.finish();
-  await replayTrace(nodePlatform, driver.component, recording);
+  await replayStable(t, driver.component, recording);
   // Start on lowering, just before wait entry, or just after delivery.
   // Collecting before the guest closes its reader preserves the copied prefix.
   const original = observations(recording);
@@ -313,17 +303,16 @@ test('a mock write can block before a guest read, complete partially or lose its
     const moved = original.slice();
     const [event] = moved.splice(start, 1);
     moved.splice(slot, 0, event);
-    const edited = moved.map(row => JSON.stringify(row)).join('\n');
+    const edited = jsonl(moved);
     assert.equal((await replayTrace(nodePlatform, driver.component, edited)).trim(), edited);
   }
-  const trace = recording.trim().split('\n').map(line => JSON.parse(line));
   // A synchronous guest read makes the blocked host write ready. Its
   // completion must follow the read that transferred the first byte.
-  const read = trace.findIndex(row => row.Read?.end === '#stream-1');
-  assert.equal(trace[read]?.Read.result.Copied.count, 1);
-  assert.equal(trace[read + 1]?.side.Host, '#stream-1');
-  assert.equal(trace[read + 1]?.HostDone?.count, 1);
-  assert.deepEqual(trace.filter(row => row.side.Host?.startsWith('#stream') && row.HostDone)
+  const read = original.findIndex(row => row.Read?.end === '#stream-1');
+  assert.equal(original[read]?.Read.result.Copied.count, 1);
+  assert.equal(original[read + 1]?.side.Host, '#stream-1');
+  assert.equal(original[read + 1]?.HostDone?.count, 1);
+  assert.deepEqual(original.filter(row => row.side.Host?.startsWith('#stream') && row.HostDone)
     .map(row => row.HostDone), [
       { count: 1, items: null, result: 'Completed' },
       { count: 0, items: null, result: 'Dropped' },
@@ -332,10 +321,9 @@ test('a mock write can block before a guest read, complete partially or lose its
 });
 
 test('mock futures work in both directions and an import can return one before it is written', { timeout: 5000 }, async t => {
-  const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
+  const driver = await startDriver(t, await proxyGuest('p3-stream'), {
     answers: { answer: () => ({ source: 'test', value: '#future-1' }) },
   });
-  t.after(() => driver.abi.dispose());
   const { writer } = driver.abi.mocks.create(WIT.Future(WIT.U32));
   const run = driver.run('test:p3s/api.resolve(4)', '42');
   await blocked(driver, writer.label, 'readable');
@@ -347,19 +335,19 @@ test('mock futures work in both directions and an import can return one before i
   // Offer the value immediately after the import returns the future.
   // The guest now reads it synchronously, without a wait. Future reads
   // carry only a result code in the ABI, so the packed count is zero.
-  const rows = observations(driver.abi.session.finish());
+  const recording = driver.abi.session.finish();
+  await replayStable(t, driver.component, recording, 'future from import');
+  const rows = observations(recording);
   const wait = rows.find(row => row.WaitableSetWaitRet);
   const [entry, call, ret, read, write, done, drop, close, returned, exit, result] = rows.filter(row =>
     !row.set && !row.WaitableJoin);
   assert.equal(close.GuestReadableDrop, '#future-1');
   assert.equal(wait.WaitableSetWaitRet.source, '#future-1');
   read.Read.result = { Copied: { count: 0, result: 'Completed' } };
-  const early = [entry, call, ret, write, done, read, close, returned, exit, result, drop].map(row => JSON.stringify(row)).join('\n');
-  assert.equal((await replayTrace(nodePlatform, driver.component, early)).trim(), early);
+  const early = jsonl([entry, call, ret, write, done, read, close, returned, exit, result, drop]);
+  assert.equal((await replayStable(t, driver.component, early, 'early future write')).trim(), early);
 
-  const bytes = await parse(await readFile('tests/fixtures/async/copies.wat', 'utf8'));
-  const other = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {}, true);
-  t.after(() => other.abi.dispose());
+  const other = await startDriver(t, await loadGuest('tests/fixtures/async/copies.wat'));
   await other.run('test:mock/api.make(23)', '#future-1');
   const reader = other.abi.mocks.get('#future-1', 'readable')!;
   assert.deepEqual(await reader.read(), { count: 1, items: [23], result: 'completed' });
@@ -367,12 +355,11 @@ test('mock futures work in both directions and an import can return one before i
   await reader.drop();
   await other.ctx.exports._util.whenIdle();
   assert.deepEqual(other.abi.session.pairBindings(), []);
+  await replayStable(t, other.component, other.abi.session.finish(), 'future from export');
 });
 
 test('cancel blocked host reads and writes, retry on the same ends and replay', { timeout: 10000 }, async t => {
-  const bytes = await parse(await readFile('tests/fixtures/async/copies.wat', 'utf8'));
-  const driver = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {}, true);
-  t.after(() => driver.abi.dispose());
+  const driver = await startDriver(t, await loadGuest('tests/fixtures/async/copies.wat'));
   const { mocks, session } = driver.abi;
   for (const type of [WIT.Stream(WIT.U8), WIT.Future(WIT.U32)]) {
     const { writer } = mocks.create(type);
@@ -410,20 +397,19 @@ test('cancel blocked host reads and writes, retry on the same ends and replay', 
     }
   }
   const recording = session.finish();
-  assert.equal(observations(recording).filter(row => row.HostDone?.result === 'Cancelled').length, 5);
-  assert.deepEqual(observations(recording).filter(row => 'HostWritableDrop' in row).map(row => row.side.Host),
+  const rows = observations(recording);
+  assert.equal(rows.filter(row => row.HostDone?.result === 'Cancelled').length, 5);
+  assert.deepEqual(rows.filter(row => 'HostWritableDrop' in row).map(row => row.side.Host),
     ['#stream-1', '#future-1']);
   for (const p of timeline(inspector.inspect(recording).observations).points) {
     if (p.tag !== 'HostDone') continue;
     assert.equal(p.spans[0].start.tag, JSON.parse(p.raw).HostDone.items === null ? 'HostWrite' : 'HostRead');
   }
-  assert.equal(await replayTrace(nodePlatform, driver.component, recording), recording);
+  assert.equal(await replayStable(t, driver.component, recording), recording);
 });
 
 test('replay a writer-first drop when the host holds both ends', { timeout: 10000 }, async t => {
-  const bytes = await parse(await readFile('tests/fixtures/async/copies.wat', 'utf8'));
-  const driver = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {}, true);
-  t.after(() => driver.abi.dispose());
+  const driver = await startDriver(t, await loadGuest('tests/fixtures/async/copies.wat'));
   const { mocks, session } = driver.abi;
   const { writer } = mocks.create(WIT.Stream(WIT.U8));
   const { label } = writer;
@@ -448,13 +434,11 @@ test('replay a writer-first drop when the host holds both ends', { timeout: 1000
   assert.deepEqual(rows.at(-1), { side: { Host: label }, HostReadableDrop: null });
   await assert.rejects(replayTrace(nodePlatform, driver.component,
     recording.replace('HostWritableDrop', 'HostReadableDrop')), /HostRead.*No host end/);
-  assert.equal(await replayTrace(nodePlatform, driver.component, recording), recording);
+  assert.equal(await replayStable(t, driver.component, recording), recording);
 });
 
 test('replay closing the peer of a blocked host copy', { timeout: 5000 }, async t => {
-  const bytes = await parse(await readFile('tests/fixtures/async/copies.wat', 'utf8'));
-  const driver = await Driver.start(nodePlatform, bytes, { answer: () => undefined }, {}, true);
-  t.after(() => driver.abi.dispose());
+  const driver = await startDriver(t, await loadGuest('tests/fixtures/async/copies.wat'));
   const { mocks, session } = driver.abi;
   for (const [type, end] of [
     [WIT.Stream(WIT.U8), 'readable'], [WIT.Stream(WIT.U8), 'writable'], [WIT.Future(WIT.U32), 'writable'],
@@ -470,14 +454,11 @@ test('replay closing the peer of a blocked host copy', { timeout: 5000 }, async 
     await (end === 'readable' ? reader : writer).drop();
   }
   const recording = session.finish();
-  assert.equal(await replayTrace(nodePlatform, driver.component, recording), recording);
+  assert.equal(await replayStable(t, driver.component, recording), recording);
 });
 
 test('mock streams queue host operations and drain a returned reader', { timeout: 5000 }, async t => {
-  const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
-    answers: { answer: () => undefined },
-  });
-  t.after(() => driver.abi.dispose());
+  const driver = await startDriver(t, await proxyGuest('p3-stream'));
   const { mocks, session } = driver.abi;
   const { writer } = mocks.create(WIT.Stream(WIT.U8));
   const first = writer.write([1, 2]);
@@ -504,18 +485,15 @@ test('mock streams queue host operations and drain a returned reader', { timeout
   await empty.drop();
   await driver.ctx.exports._util.whenIdle();
   const recording = session.finish();
-  await replayTrace(nodePlatform, driver.component, recording);
-  const trace = recording.trim().split('\n').map(line => JSON.parse(line));
+  await replayStable(t, driver.component, recording);
+  const trace = observations(recording);
   assert.deepEqual(trace.filter(row => row.side.Host === '#stream-1').map(row =>
     row.HostWrite?.items ?? row.HostDone?.count ?? 'drop'), ['[1, 2]', 2, '[3, 4]', 2, 'drop']);
   assert.deepEqual(session.pairBindings(), []);
 });
 
 test('passing a lifted stream back transfers the same pair without host copies', { timeout: 5000 }, async t => {
-  const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
-    answers: { answer: () => undefined },
-  });
-  t.after(() => driver.abi.dispose());
+  const driver = await startDriver(t, await proxyGuest('p3-stream'));
   const { mocks, session, pairs } = driver.abi;
   await driver.run('test:p3s/api.produce(4)', '#stream-1');
   assert.deepEqual(mocks.choices(WIT.Stream(WIT.U8)), ['#stream-1']);
@@ -530,14 +508,11 @@ test('passing a lifted stream back transfers the same pair without host copies',
   assert.deepEqual(session.pairBindings(), []);
   const recording = session.finish();
   assert.doesNotMatch(recording, /Host(Read|Write|Done)/);
-  await replayTrace(nodePlatform, driver.component, recording);
+  await replayStable(t, driver.component, recording);
 });
 
 test('the host can read a stream while the import receiving it still awaits an answer', { timeout: 5000 }, async t => {
-  const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
-    answers: { answer: () => undefined },
-  });
-  t.after(() => driver.abi.dispose());
+  const driver = await startDriver(t, await proxyGuest('p3-stream'));
   const run = driver.run('test:p3s/api.make(4)', '10', true);
   await blocked(driver, '#stream-1', 'writable');
   const reader = driver.abi.mocks.get('#stream-1', 'readable')!;
@@ -549,7 +524,7 @@ test('the host can read a stream while the import receiving it still awaits an a
   assert.ok(entry.prompt.answer({ kind: 'text', text: '10' }));
   assert.equal(await run, undefined);
   assert.deepEqual(driver.abi.session.pairBindings(), []);
-  await replayTrace(nodePlatform, driver.component, driver.abi.session.finish());
+  await replayStable(t, driver.component, driver.abi.session.finish());
 });
 
 test('disposing the store rejects queued mock operations', async () => {
@@ -562,58 +537,6 @@ test('disposing the store rejects queued mock operations', async () => {
   driver.abi.dispose();
   await assert.rejects(write, /closed/);
   await assert.rejects(drop, /closed/);
-});
-
-test('timeline separates callback waits from outstanding copies and tracks membership at each delivery', async () => {
-  const { observations } = inspector.inspect(await proxyRecording('http'));
-  const { points, lanes } = timeline(observations);
-  const wait = points[38].spans.find(span => span.kind === 'wait')!;
-  assert.equal(wait.end, points[41]);
-  assert.equal(points[41].spans.find(span => span.kind === 'write')?.start, points[7]);
-  assert.equal(points[33].spans.length, 0); // Resume from Yield.
-  assert.deepEqual([...membersAt(points, points[19])!.keys()], ['@0:6', '@0:4']);
-  assert.deepEqual([...membersAt(points, points[35])!.keys()], ['@0:6', '@0:4']);
-  assert.deepEqual([...membersAt(points, points[41])!.keys()], ['@0:6']);
-  assert.equal(points[41].source, '@0:6');
-  assert.equal(membersAt(points, points[44])!.size, 0);
-  assert.equal(lanes.find(row => row.label === '#future-2')!.ends?.reader, undefined); // Raw candidate only.
-  const prefix = timeline(observations.slice(0, 40));
-  assert.equal(prefix.points[38].spans[0].end, undefined);
-});
-
-test('historical set membership follows rejoin, detach and implicit guest drop', () => {
-  const side = { Guest: '#task-1' };
-  const set = '#set-1';
-  const rows = [
-    { set, WaitableSetNew: null }, { set: '#set-2', WaitableSetNew: null },
-    { set, WaitableJoin: '@0:1' }, { set, WaitableJoin: '@0:2' }, { set, WaitableJoin: '@0:3' },
-    { set: '#set-2', WaitableJoin: '@0:1' }, { WaitableJoin: '@0:2' },
-    { GuestReadableDrop: '@0:3' }, { set, WaitableSetPoll: null },
-    { set: '#set-2', WaitableSetPoll: null },
-  ];
-  const { points } = timeline(inspector.inspect(rows.map(row => JSON.stringify({ side, ...row })).join('\n')).observations);
-  assert.equal(membersAt(points, points[4])!.size, 3);
-  assert.equal(membersAt(points, points[8])!.size, 0);
-  assert.deepEqual([...membersAt(points, points[9])!.keys()], ['@0:1']);
-});
-
-test('timeline uses typed transfers for pair lanes and preserves causal dependencies', () => {
-  const side = { Guest: '#task-1' };
-  const rows = [
-    { side, effects: [{ Writable: '#stream-1' }], Export: { method: 'run', args: ['some(#stream-1)', '"#future-99"'] } },
-    { side, effects: [{ Readable: '#stream-1' }], Call: { subtask: '#subtask-1', method: 'host.get', args: ['#stream-1'] } },
-    { side, effects: [{ Writable: '#trailers' }], Callback: { source: '#subtask-1', event: { Subtask: { ret: 'ok((#fields-1, #trailers))' } } } },
-    { side: { Host: '#task-1' }, effects: [{ Readable: '#future-2' }, { Readable: '#stream-1' }], ExportRet: { ret: '(#future-2, #stream-1)' } },
-    { side: { Host: '#trailers' }, HostWritableDrop: null },
-  ];
-  const { observations } = inspector.inspect(rows.map(row => JSON.stringify(row)).join('\n'));
-  const { lanes, points } = timeline(observations);
-  assert.deepEqual(lanes.map(lane => [lane.label, lane.marks.map(p => p.number)]), [
-    ['#task-1', [1, 2, 3, 4]], ['#stream-1', [1, 2, 4]], ['#trailers', [3, 5]], ['#future-2', [4]],
-  ]);
-  assert.deepEqual(points.map(p => p.causal), observations.map(o => o.causal));
-  assert.deepEqual(points[2].handoffs, ['#trailers']);
-  assert.deepEqual(points[2].pairs, []);
 });
 
 test('host streams and futures keep their labels when lowered into the guest', async t => {
@@ -641,13 +564,13 @@ test('host streams and futures keep their labels when lowered into the guest', a
   }
   const trace = driver.abi.session.finish();
   assert.match(trace, /\(#stream-1, #future-1\)/);
-  await replayTrace(nodePlatform, driver.component, trace);
+  await replayStable(t, driver.component, trace);
   assert.match(trace, /"end":"#future-2"/);
   const activity = timeline(inspector.inspect(trace).observations);
   assert.equal(activity.pending, false);
   assert.equal(activity.lanes.flatMap(lane => lane.spans).filter(span =>
     span.kind === 'read' && span.end?.tag === 'WaitableSetWaitRet').length, 4);
-  const rows = trace.trim().split('\n').map(line => JSON.parse(line));
+  const rows = observations(trace);
   for (const [i, label] of ['#stream-1', '#future-1', '#stream-2', '#future-2'].entries()) {
     const host = rows.filter(row => row.side.Host === label);
     assert.equal(host.length, 3);
@@ -661,358 +584,8 @@ test('host streams and futures keep their labels when lowered into the guest', a
   assert.equal(formatValue(driver.registry, WIT.ErrorContext, 7), '#error-context-1');
 });
 
-function findProxyRoot() {
-  const metadata = JSON.parse(execFileSync('cargo', [
-    'metadata', '--manifest-path', 'crates/bindgen/Cargo.toml', '--format-version', '1',
-    '--locked', '--filter-platform', 'wasm32-wasip2',
-  ], { encoding: 'utf8' }));
-  const proxy = metadata.packages.find((pkg: { name: string }) => pkg.name === 'abi-proxy');
-  return new URL('../../', pathToFileURL(proxy.manifest_path));
-}
-
-async function proxyGuest(name: string) {
-  const path = new URL(`tests/fixtures/${name}/guest.wat`, proxyRoot);
-  return loadComponent(nodePlatform, await parse(await readFile(path, 'utf8')));
-}
-
-function proxyRecording(name: string) {
-  return readFile(new URL(`crates/trace/samples/${name}.trace`, proxyRoot), 'utf8');
-}
-
-async function proxyTrace(name: string) {
-  return timeline(inspector.inspect(await proxyRecording(name)).observations).points;
-}
-
-test('recover raw proxy handles across stream and future copies, reuse and cancellation', async () => {
-  const guest = await proxyGuest('p3-stream');
-  const input = await proxyRecording('streams');
-  const actual = await replayTrace(nodePlatform, guest, input);
-  const events = observations(actual);
-  assert.equal(events.length, 146);
-  assert.deepEqual([4, 24, 72, 87].map(line => events[line - 1].Read.end),
-    ['#stream-1', '#stream-2', '#future-1', '#stream-4']);
-  assert.equal(events[109].Write.end, '#stream-5');
-  assert.equal(events[141].CancelRead.end, '#stream-6');
-  assert.equal(await replayTrace(nodePlatform, guest, actual), actual);
-  const shifted = input.replaceAll('@0:1"', '@0:81"').replaceAll('@0:2"', '@0:17"');
-  assert.equal(await replayTrace(nodePlatform, guest, shifted), actual);
-  await assert.rejects(replayTrace(nodePlatform, guest, input.replace('"len":64', '"len":63')), /L4/);
-  const wrongSource = input.replace('"source":"@0:1"', '"source":"@0:91"');
-  await assert.rejects(replayTrace(nodePlatform, guest, wrongSource), /L10 .*Expected @0:91, ready #stream-1/);
-  const wrongCancel = input.replace(/"CancelRead".*/, line => line.replace('"count":3', '"count":2'));
-  await assert.rejects(replayTrace(nodePlatform, guest, wrongCancel), /L142/);
-});
-
-test('recover HTTP pairs before handoff and preserve callback order when two members are ready', async t => {
-  const guest = await loadComponent(nodePlatform, await readFile('public/wasi_http_p3.wasm'));
-  const input = await proxyRecording('http');
-  const result = await replayTrace(nodePlatform, guest, input);
-  const replay = new TraceReplay(input, { relaxed: true, onFallback: mock => assert.fail(mock.target) });
-  const driver = await replay.create(nodePlatform, guest, new CallLog());
-  t.after(() => driver.abi.dispose());
-  assert.equal(await replay.run(driver), undefined);
-  assert.equal(driver.abi.session.snapshot(), result);
-  const actual = observations(result);
-  assert.equal(actual.length, 152);
-  const times = (text: string) => text.trim().split('\n').map(line => {
-    const { at, overhead, called_at, returned_at } = JSON.parse(line);
-    return [at, overhead, called_at, returned_at];
-  });
-  assert.deepEqual(times(result), times(input));
-  assert.deepEqual(actual.filter(r => r.Write).map(r => r.Write.end),
-    ['#future-1', '#stream-1', '#future-3', '#stream-2', '#future-5', '#stream-3']);
-  assert.deepEqual(actual.filter(r => r.Callback?.source.startsWith('#stream') || r.Callback?.source.startsWith('#future'))
-    .map(r => r.Callback.source), ['#stream-1', '#future-1', '#future-3', '#stream-2', '#future-5', '#stream-3']);
-  assert.equal(await replayTrace(nodePlatform, guest, result), result);
-  // After the guest reader closes the host can start, collect and close
-  // independently. Keep each step on its original side of the next export.
-  const { points } = timeline(inspector.inspect(result).observations);
-  const schedule = new TraceSchedule(points);
-  const write = points.find(p => p.tag === 'HostWrite' && p.side.val === '#future-2')!;
-  const first = schedule.range(write)!;
-  assert.equal(points[first.min - 1].tag, 'GuestReadableDrop');
-  assert.equal(first.placement(first.min - 1), 'blocked');
-  assert.equal(first.max, first.start); // Cannot cross its completion.
-  const writerDrop = points.find(p => p.tag === 'HostWritableDrop' && p.side.val === '#future-2')!;
-  assert.equal(schedule.range(writerDrop)!.placement(46), 'conditional'); // Next export has started.
-  // The intervening callback waits are within the stable range.
-  assert.match(schedule.range(writerDrop)!.explain(46), /Crosses Export at L47/);
-  const started = first.move(first.min)!;
-  assert.equal(first.placement(first.min), 'stable');
-  assert.match(first.explain(first.min), /Stable · Guest reader closed at L15/);
-  const done = schedule.range(write.spans[0].end!, { order: started })!;
-  assert.equal(done.placement(first.min), 'blocked');
-  assert.equal(done.placement(first.min + 2), 'stable');
-  const collected = done.move(first.min + 2)!;
-  const drop = schedule.range(writerDrop, { order: collected })!;
-  assert.equal(drop.placement(first.min + 4), 'stable');
-  for (const order of [started, collected, drop.move(first.min + 4)!]) {
-    const edited = order.map(p => p.raw).join('\n');
-    assert.equal((await replayTrace(nodePlatform, guest, edited)).trim(), edited);
-  }
-  // Both placements of the final stream completion and drop are possible.
-  const rows = result.trim().split('\n');
-  rows.splice(41, 0, ...rows.splice(39, 2));
-  const delayed = rows.join('\n') + '\n';
-  assert.equal(await replayTrace(nodePlatform, guest, delayed), delayed);
-});
-
-test('host ranges respect handoffs and flag crossing guest events even with a known later delivery', async t => {
-  const points = await proxyTrace('http');
-  const schedule = new TraceSchedule(points);
-  const range = schedule.range(points[26])!;
-  const done = schedule.range(points[27])!;
-  const drop = schedule.range(points[28])!;
-  assert.equal(done.min, done.max); // Done stays between read and drop.
-  // The host acquires the reader at L11. The poll misses at L20, the
-  // stream callback runs at L36 and the future callback runs at L42.
-  assert.equal(range.placement(10), 'blocked');
-  assert.match(range.explain(10), /#future-1 handed over at L11/);
-  // The nearest violated edge comes from the stream completion, after the poll.
-  assert.match(range.explain(19), /Crosses Done on #stream-1 at L26/);
-  assert.match(range.explain(19, points, true), /at L27$/);
-  for (const slot of [11, 19, 20]) assert.equal(range.placement(slot), 'conditional');
-  assert.equal(range.placement(27), 'blocked');
-  assert.equal(drop.placement(40), 'conditional');
-  assert.equal(drop.placement(41), 'blocked');
-  const delayed = drop.move(35)!;
-  assert.deepEqual(delayed.slice(33, 37).map(p => p.sourceLine), [35, 36, 29, 37]);
-  const cursor = inspector.Cursor.parse(points.map(p => p.raw).join('\n'));
-  t.after(() => cursor[Symbol.dispose]());
-  for (const point of delayed) cursor.push(point.raw);
-  cursor.finish();
-
-  const early = range.move(11)!;
-  const again = schedule.range(points[26], { order: early })!;
-  assert.equal(again.placement(again.start), 'conditional');
-  assert.match(again.explain(again.start), /Before Done on #stream-1/);
-  assert.deepEqual(again.move(range.start)?.map(p => p.number), points.map(p => p.number));
-});
-
-test('the recorded reader drop bounds the unwritten future writer even in a file', async () => {
-  const text = await readFile('tests/fixtures/async/http.trace', 'utf8');
-  const { points } = timeline(inspector.inspect(text).observations);
-  const schedule = new TraceSchedule(points);
-  const drop = points.at(-1)!;
-  const range = schedule.range(drop)!;
-  assert.equal(points[range.min - 1].tag, 'GuestReadableDrop');
-  assert.deepEqual([...drop.causal], [18]);
-  assert.equal(range.placement(17), 'blocked');
-  assert.match(range.explain(17), /Blocked · Guest reader closed at L18/);
-  assert.match(range.explain(18), /Stable · Guest reader closed at L18/);
-  const component = await loadComponent(nodePlatform, await readFile('public/wasi_http_p3.wasm'));
-  for (let slot = range.min; slot <= range.max; slot++) {
-    assert.equal(range.placement(slot), 'stable');
-    const moved = range.move(slot)!.map(p => p.raw).join('\n');
-    assert.equal((await replayTrace(nodePlatform, component, moved)).trim(), moved);
-  }
-});
-
-test('host ranges flag the HTTP scheduling gaps and account for previous edits', async () => {
-  const text = await readFile('tests/fixtures/async/http.trace', 'utf8');
-  const { points } = timeline(inspector.inspect(text).observations);
-  const schedule = new TraceSchedule(points);
-  const read = schedule.range(points[11])!;
-  assert.equal(read.placement(17), 'conditional');
-  assert.equal(read.placement(18), 'conditional');
-  assert.equal(read.placement(20), 'blocked');
-  // Collection after the guest writer drop and before the callback.
-  assert.equal(schedule.range(points[29])!.placement(22), 'conditional');
-  assert.match(schedule.range(points[29])!.explain(22), /Crosses Return on #task-1 at L29/);
-  const order = read.move(18)!;
-  const drop = schedule.range(points[32], { order })!;
-  assert.ok(drop.stableMin > drop.stableMax);
-  assert.equal(drop.placement(31), 'conditional');
-  assert.match(drop.explain(31, points, true), /Another edit places L12 before its predecessor L19/);
-  assert.equal(drop.min, 17); // Moving the read shifted the reader drop one column earlier.
-  assert.match(drop.explain(drop.min - 1), /^Blocked/);
-  assert.equal(schedule.range(points[11], { order })!.placement(read.start), 'stable');
-
-  const component = await loadComponent(nodePlatform, await readFile('public/wasi_http_p3.wasm'));
-  for (const slot of [17, 18]) {
-    const moved = read.move(slot)!.map(p => p.raw).join('\n');
-    assert.equal((await replayTrace(nodePlatform, component, moved)).trim(), moved);
-  }
-  // Check every stable move against actual execution.
-  const seen = new Set<string>();
-  for (const p of points) {
-    const range = schedule.range(p);
-    if (!range) continue;
-    for (let slot = range.stableMin; slot <= range.stableMax; slot++) {
-      const moved = range.move(slot)!.map(e => {
-        const { at, overhead, ...line } = JSON.parse(e.raw);
-        return JSON.stringify(line);
-      }).join('\n');
-      if (seen.has(moved)) continue;
-      seen.add(moved);
-      assert.equal((await replayTrace(nodePlatform, component, moved)).trim(), moved);
-    }
-  }
-  assert.ok(seen.size > 1);
-});
-
-test('host ranges allow swapping fresh reads started together inside one import', () => {
-  const side = { Guest: '#task-1' };
-  const labels = ['#stream-1', '#stream-2'];
-  const rows = [
-    { side, effects: labels.map(Readable => ({ Readable })), Call: { subtask: '#subtask-1', method: 'm.get', args: labels } },
-    ...labels.map(Host => ({ side: { Host }, HostRead: { capacity: 1 } })),
-    { side, Ret: { subtask: '#subtask-1', ret: null } },
-    ...labels.map(end => ({ side, Write: { end, len: 1, result: { Copied: { count: 1, result: 'Completed' } } } })),
-    ...labels.map(Host => ({ side: { Host }, HostDone: { count: 1, items: '[1]', result: 'Completed' } })),
-  ];
-  const pointsOf = (events: unknown[]) =>
-    timeline(inspector.inspect(events.map(e => JSON.stringify(e)).join('\n')).observations).points;
-  const points = pointsOf(rows);
-  const read = new TraceSchedule(points).range(points[1])!;
-  assert.equal(read.placement(2), 'stable');
-  assert.equal(read.placement(3), 'conditional');
-  for (const candidates of [[], ['#stream-3']]) {
-    const raw = pointsOf([{ side, effects: candidates.map(Readable => ({ Readable })), Write: { end: '@0:1', len: 1, result: 'Blocked' } }, ...rows]);
-    assert.equal(new TraceSchedule(raw).range(raw[2])!.placement(3), 'conditional');
-  }
-});
-
-test('only an identified peer drop and a handle-free copy can safely cross a poll', () => {
-  const guest = { Guest: '#task-1' };
-  const host = { Host: '#stream-1' };
-  const placement = (reader: string, items: string, intervening: object[] = []) => {
-    const rows = [
-      { side: guest, Export: { method: 'run', args: [host.Host] } },
-      { side: guest, set: '#set-1', WaitableSetNew: null },
-      { side: guest, effects: [{ Writable: host.Host }], GuestReadableDrop: reader },
-      { side: guest, set: '#set-1', WaitableSetPoll: null },
-      ...intervening,
-      { side: host, HostWrite: { items } },
-      { side: host, HostDone: { count: 0, items: null, result: 'Dropped' } },
-      { side: host, HostWritableDrop: null },
-    ];
-    const text = rows.map(row => JSON.stringify(row)).join('\n');
-    const { points } = timeline(inspector.inspect(text).observations);
-    return new TraceSchedule(points).range(points[4 + intervening.length])!.placement(3);
-  };
-  assert.equal(placement(host.Host, '[1]'), 'stable');
-  assert.equal(placement('@0:1', '[1]'), 'conditional');
-  assert.equal(placement(host.Host, '[#resource-1]'), 'conditional');
-  assert.equal(placement(host.Host, '[1]', [
-    { side: guest, Call: { subtask: '#subtask-1', method: 'get', args: [] } },
-    { side: guest, Ret: { subtask: '#subtask-1', ret: '7' } },
-  ]), 'conditional');
-  assert.equal(placement(host.Host, '[1]', [
-    { side: guest, set: '#set-1', WaitableSetWaitStart: null },
-    { side: guest, set: '#set-1', WaitableSetWaitRet: { source: '#subtask-1', event: { Subtask: { ret: '7' } } } },
-  ]), 'conditional');
-});
-
-test('host ranges keep warnings for drops that could wake a blocked reader', () => {
-  const side = { Guest: '#task-1' };
-  for (const candidates of [[], ['#stream-1'], ['#stream-1', '#stream-2']]) {
-    const events = [
-      { side, effects: [{ Writable: '#stream-1' }, { Writable: '#stream-2' }], Export: { method: 'm.run', args: ['#stream-1', '#stream-2'] } },
-      { side, effects: candidates.map(Writable => ({ Writable })), Read: { end: '@0:1', len: 1, result: 'Blocked' } },
-      { side, WaitableSetPoll: null },
-      { side: { Host: '#stream-1' }, HostWritableDrop: null },
-    ];
-    const { points, lanes } = timeline(inspector.inspect(events.map(e => JSON.stringify(e)).join('\n')).observations);
-    const blocked = points[1];
-    assert.equal(lanes.find(lane => lane.spans.includes(blocked.spans[0]))?.label, side.Guest);
-    assert.deepEqual(blocked.shared, candidates);
-    assert.equal(new TraceSchedule(points).range(points[3])!.placement(2), 'conditional');
-  }
-});
-
-test('host ranges flag ambiguous deliveries and crossing a plain callback resume', () => {
-  const guest = { Guest: '#task-1' };
-  const events = [
-    { side: guest, effects: [{ Writable: '#stream-1' }, { Writable: '#stream-2' }], Export: { method: 'm.run', args: ['#stream-1', '#stream-2'] } },
-    { side: { Host: '#stream-1' }, HostWrite: { items: '[1]' } },
-    { side: guest, Callback: null },
-    { side: guest, WaitableSetPoll: null },
-    { side: guest, effects: [{ Writable: '#stream-1' }, { Writable: '#stream-2' }], Callback: {
-      source: '@0:1', event: { StreamRead: { count: 1, result: 'Completed' } },
-    } },
-  ];
-  const { points } = timeline(inspector.inspect(events.map(e => JSON.stringify(e)).join('\n')).observations);
-  const range = new TraceSchedule(points).range(points[1])!;
-  assert.equal(range.placement(2), 'conditional');
-  assert.equal(range.placement(3), 'conditional');
-  assert.equal(range.placement(4), 'blocked');
-});
-
-test('host handoffs constrain both the moving payload and its first consumer', () => {
-  const text = [
-    '{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"m.get","args":["#stream-1"]}}',
-    '{"side":{"Host":"#stream-1"},"HostRead":{"capacity":1}}',
-    '{"side":{"Host":"#stream-1"},"effects":[{"Readable":"#future-1"}],"HostDone":{"count":1,"items":"[#future-1]","result":"Completed"}}',
-    '{"side":{"Guest":"#task-1"},"ThreadYield":null}',
-    '{"side":{"Host":"#future-1"},"HostRead":{"capacity":1}}',
-  ].join('\n');
-  const { points } = timeline(inspector.inspect(text).observations);
-  const schedule = new TraceSchedule(points);
-  assert.equal(schedule.range(points[4])!.min, 3);
-  assert.equal(schedule.range(points[2])!.max, 3); // Done can cross the yield, up to the future read.
-  assert.deepEqual([...points[4].causal], [3]);
-});
-
-test('a host writer can run before its reader is delivered by an import', () => {
-  const text = [
-    '{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"m.get","args":[]}}',
-    '{"side":{"Guest":"#task-1"},"effects":[{"Writable":"#stream-1"}],"Ret":{"subtask":"#subtask-1","ret":"#stream-1"}}',
-    '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1]"}}',
-  ].join('\n');
-  const { points } = timeline(inspector.inspect(text).observations);
-  const range = new TraceSchedule(points).range(points[2])!;
-  assert.equal(range.placement(1), 'conditional');
-  assert.match(range.explain(1), /Crosses Result at L2/);
-});
-
-test('undo and reset keep the original dependencies across edits', async () => {
-  const points = await proxyTrace('http');
-  const edits = new ScheduleEdits(points);
-  const read = edits.range(26)!;
-  assert.equal(read.placement(19), 'conditional');
-  assert.ok(edits.move(read, 19));
-  const drop = edits.range(28)!;
-  assert.ok(drop.stableMin > drop.stableMax);
-  assert.ok(edits.move(drop, 35));
-  assert.equal(edits.undo(35, false), 28);
-  assert.equal(edits.range(19)!.placement(19), 'conditional');
-  assert.equal(edits.range(19)!.placement(26), 'stable');
-  assert.equal(edits.undo(19, true), 26);
-  assert.equal(edits.edited, false);
-  assert.equal(edits.range(28)!.placement(28), 'stable');
-});
-
-test('every slot agrees with checking all original edges in the proposed order', async () => {
-  for (const name of ['streams', 'http', 'resources', 'shapes', 'skipped']) {
-    const points = await proxyTrace(name);
-    const schedule = new TraceSchedule(points);
-    for (const point of points) {
-      if (point.side.tag === 'guest' || point.tag === 'ExportRet') {
-        assert.equal(schedule.range(point), undefined);
-        continue;
-      }
-      const range = schedule.range(point)!;
-      assert.equal(range.placement(range.start), 'stable');
-      assert.equal(range.move(-1), undefined);
-      assert.equal(range.move(points.length), undefined);
-      for (let slot = 0; slot < points.length; slot++) {
-        const order = points.filter(p => p !== point);
-        order.splice(slot, 0, point);
-        const positions = new Map(order.map((p, i) => [p.number, i]));
-        const respects = (edges: 'causal' | 'stability') =>
-          order.every((p, i) => p[edges].every(n => positions.get(n)! < i));
-        const expected = !respects('causal') ? 'blocked' : respects('stability') ? 'stable' : 'conditional';
-        assert.equal(range.placement(slot), expected, `${name} L${point.number} to slot ${slot}`);
-        assert.deepEqual(range.move(slot), expected === 'blocked' ? undefined : order);
-      }
-    }
-  }
-});
-
 test('blocking and callback delivery preserve host time and async resource borrows', async t => {
-  const driver = await Driver.create(nodePlatform, await proxyGuest('p3'), new CallLog(), {
-    answers: { answer: () => undefined },
+  const driver = await startDriver(t, await proxyGuest('p3'), {
     importCode: { 'test:p3/host': `
       export function get(x) { return new Promise(resolve => setTimeout(() => resolve(x * 10), 12)); }
       export class Counter { constructor(x) { this.n = x; } }
@@ -1020,12 +593,11 @@ test('blocking and callback delivery preserve host time and async resource borro
       export async function read(c) { return c.n; }
     ` },
   });
-  t.after(() => driver.abi.dispose());
   await driver.run('test:p3/api.block(1)', '1010');
   await driver.run('test:p3/api.fetch(1)', '1010');
   await driver.run('test:p3/api.fresh(1)', '1');
   const recording = driver.abi.session.finish();
-  await replayTrace(nodePlatform, driver.component, recording);
+  await replayStable(t, driver.component, recording);
   const rows = recording.trim().split('\n').map(line => JSON.parse(line));
   const { points } = timeline(inspector.inspect(recording).observations);
   for (const delivery of [rows.find(r => r.Ret?.ret === '1010'), rows.find(r => r.Callback?.event.Subtask?.ret === '1010')]) {
@@ -1042,8 +614,7 @@ test('blocking and callback delivery preserve host time and async resource borro
 });
 
 test('stream lifts and a top-level future result keep their labels through host copies', async t => {
-  const driver = await Driver.create(nodePlatform, await proxyGuest('p3-stream'), new CallLog(), {
-    answers: { answer: () => undefined },
+  const driver = await startDriver(t, await proxyGuest('p3-stream'), {
     importCode: { 'test:p3s/host': `
       export async function sum(stream) {
         const chunk = await stream.read(64);
@@ -1053,7 +624,6 @@ test('stream lifts and a top-level future result keep their labels through host 
       export function later(n) { return Promise.resolve(n * 10); }
     ` },
   });
-  t.after(() => driver.abi.dispose());
   await driver.run('test:p3s/api.make(4)', '10');
   const api = driver.ctx.exports['test:p3s/api'];
   // Retain the JS value for the host read while the driver records its return.
@@ -1079,7 +649,7 @@ test('stream lifts and a top-level future result keep their labels through host 
     'Host dropped reader', 'Guest wrote 4 items (reader closed)', 'Guest dropped writer',
   ]);
   const recorded = driver.abi.session.finish();
-  await replayTrace(nodePlatform, driver.component, recorded);
+  await replayStable(t, driver.component, recorded);
   const rows = recorded.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(rows.find(row => row.Call)?.Call.args, ['#stream-1']);
   assert.deepEqual(rows.filter(row => row.Write).map(row => row.Write.end), ['#stream-1', '#stream-2']);

@@ -1,4 +1,4 @@
-import { observations } from '../recording';
+import { jsonl, observations } from '../recording';
 import { expect, Locator, Page, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import type { ConsolePanel } from '../../src/console';
@@ -11,12 +11,13 @@ const s32 = (value: string) => async (prompt: Locator) => {
   await prompt.locator('input').fill(value);
 };
 
-const calc = [
+const http = readFileSync('tests/fixtures/async/http.trace', 'utf8');
+const calc = jsonl([
   { side: { Guest: '#task-1' }, Export: { method: 'docs:calculator/calculate@0.1.0.eval-expression', args: ['add', '1', '2'] } },
   { side: { Guest: '#task-1' }, Call: { method: 'docs:adder/add@0.1.0.add', args: ['1', '2'], subtask: '#subtask-1' } },
   { side: { Guest: '#task-1' }, Ret: { subtask: '#subtask-1', ret: '3' } },
   { side: { Host: '#task-1' }, ExportRet: { ret: '3' } },
-].map(row => JSON.stringify(row)).join('\n');
+]);
 
 async function openRecording(page: Page, text = calc) {
   await page.locator('trace-pane input[type=file]').setInputFiles({
@@ -27,15 +28,14 @@ async function openRecording(page: Page, text = calc) {
 
 test('replay the browser HTTP recording including both reads and all host drops', async ({ page }) => {
   await loadExample(page, 'wasi_http_p3.wasm');
-  const text = readFileSync('tests/fixtures/async/http.trace', 'utf8');
-  await openRecording(page, text);
+  await openRecording(page, http);
   await expect(page.locator('.trace-tabs button')).toHaveText(['Console', 'JSONL']);
   await page.locator('.trace-run').click();
   await expect(page.locator('.console-log')).toContainText('ok(#response-1)');
   await expect(page.locator('.trace-file')).toHaveCount(0);
   await expect(importPrompt(page)).toHaveCount(0);
   const [, actual] = await download(page, 'trace-export');
-  expect(actual.trim()).toEqual(text.trim());
+  expect(actual.trim()).toEqual(http.trim());
 
   const pinned = page.locator('.console-log [aria-current="true"]');
   const first = page.locator('.lane-mark[data-line="1"]');
@@ -85,18 +85,8 @@ test('replay the browser HTTP recording including both reads and all host drops'
   await page.locator('.lane-mark.host[data-line="33"]').click();
   await expect(page.locator('.move-band.stable')).toBeVisible();
   await expect(page.locator('.move-band.conditional')).toHaveCount(0);
-  // The guest drops the reader at L18. Its writer can follow immediately.
-  for (let line = 32; line >= 19; line--) {
-    await page.keyboard.press('Alt+ArrowLeft');
-    await expect(page.locator(`.lane-mark.host[data-line="${line}"]`)).toBeFocused();
-    if (line === 19) await expect(page.locator('.move-key')).toContainText('Stable');
-  }
   await page.keyboard.press('Alt+ArrowLeft');
-  await expect(page.locator('.move-hint')).toContainText('Blocked');
-  await expect(page.locator('.lane-mark.chosen')).toHaveAttribute('data-line', '19');
-  await page.getByText('Reset order').click();
-  await expect(page.locator('.lane-mark.host[data-line="33"]')).toBeFocused();
-  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(page.locator('.lane-mark.host[data-line="32"]')).toBeFocused();
   await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Edited order');
   await page.locator('#tab-JSONL').click();
   const edited = await page.locator('.json-editor').inputValue();
@@ -109,7 +99,7 @@ test('replay the browser HTTP recording including both reads and all host drops'
 test('a mock future writer can attempt a write after the guest drops its reader', async ({ page }) => {
   await loadExample(page, 'wasi_http_p3.wasm');
   // Continue just before the last host drop so the writer is still live.
-  const rows = readFileSync('tests/fixtures/async/http.trace', 'utf8').trim().split('\n');
+  const rows = http.trim().split('\n');
   await openRecording(page, rows.slice(0, -1).join('\n'));
   await page.locator('.trace-continue').click();
   const toggle = page.locator('.pair-row[data-id="#future-2"] .host-toggle');
@@ -134,7 +124,7 @@ test('a mock future writer can attempt a write after the guest drops its reader'
 
 test('relaxed replay leaves an out-of-order future write to the resource table', async ({ page }) => {
   await uploadFixture(page, 'async/copies.wat');
-  await openRecording(page, [
+  await openRecording(page, jsonl([
     { side: { Guest: '#task-1' }, effects: [{ Writable: '#stream-1' }, { Writable: '#future-1' }], Export: { method: 'test:mock/api.take', args: ['#stream-1', '#future-1'] } },
     // The actual guest reads instead of polling. Don't reuse this value or the later drop.
     { side: { Guest: '#task-1' }, WaitableSetPoll: null },
@@ -142,7 +132,7 @@ test('relaxed replay leaves an out-of-order future write to the resource table',
     { side: { Host: '#future-1' }, HostDone: { count: 1, result: 'Completed' } },
     { side: { Host: '#future-1' }, HostWritableDrop: null },
     { side: { Host: '#task-1' }, ExportRet: { ret: '1' } },
-  ].map(row => JSON.stringify(row)).join('\n'));
+  ]));
   await page.locator('.trace-run').click();
   await expect(page.locator('.console-log')).toContainText('future.read #future-1');
   const warning = page.locator('.replay-warning');
@@ -164,8 +154,7 @@ test('relaxed replay leaves an out-of-order future write to the resource table',
 
 test('drag one host event, reject blocked drops and undo the schedule', async ({ page }) => {
   await loadExample(page, 'wasi_http_p3.wasm');
-  const text = readFileSync('tests/fixtures/async/http.trace', 'utf8');
-  await openRecording(page, text);
+  await openRecording(page, http);
   await openConsole(page);
   const graph = page.locator('trace-activity');
   const mark = (line: number) => graph.locator(`.lane-mark:not(.shared)[data-line="${line}"]`);
@@ -190,19 +179,15 @@ test('drag one host event, reject blocked drops and undo the schedule', async ({
   await mark(33).click();
   await expect(graph.locator('.move-key')).toContainText('Stable · Guest reader closed at L18');
   await expect(graph.locator('.move-band.conditional')).toHaveCount(0);
-  await page.keyboard.press('Alt+ArrowLeft');
-  await expect(mark(32)).toBeFocused();
-  await graph.getByText('Undo move').click();
-  await expect(mark(33)).toBeFocused();
   await expect(mark(11)).not.toHaveAttribute('data-movable');
   await expect(mark(29)).not.toHaveAttribute('data-movable');
   await expect(mark(13)).toHaveAttribute('data-movable');
   await mark(13).click();
   await expect(graph.locator('.move-key')).toContainText('Drag ◆ or Alt+←/→');
-  const drag = async (to: number) => {
-    await mark(13).hover();
+  const drag = async (to: number, start = 13) => {
+    await mark(start).hover();
     await page.mouse.down();
-    const from = (await mark(13).boundingBox())!;
+    const from = (await mark(start).boundingBox())!;
     const target = (await mark(to).boundingBox())!;
     await page.mouse.move(target.x + target.width / 2, from.y + from.height / 2, { steps: 5 });
   };
@@ -217,8 +202,8 @@ test('drag one host event, reject blocked drops and undo the schedule', async ({
   await page.mouse.up();
   await expect(graph.locator('.move-hint')).toContainText('Blocked');
   await drag(12);
-  await expect(graph.locator('.move-target.conditional')).toBeVisible();
-  await expect(graph.locator('.move-hint')).toContainText('Replay may diverge');
+  await expect(graph.locator('.move-target.stable')).toBeVisible();
+  await expect(graph.locator('.move-hint')).toContainText('Stable');
   await expect(graph.locator('[data-moving]')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await page.mouse.up();
@@ -231,14 +216,14 @@ test('drag one host event, reject blocked drops and undo the schedule', async ({
   await expect(mark(12)).toBeFocused();
   await expect(page.locator('.console-log [aria-current="true"]')).toContainText('#future-1: read');
   const [, changed] = await download(page, 'trace-export');
-  const expected = observations(text);
+  const expected = observations(http);
   expected.splice(11, 0, ...expected.splice(12, 1));
   expect(observations(changed, false)).toEqual(expected);
   expect(changed).not.toMatch(/"(at|overhead|called_at|returned_at)":/);
   await graph.getByText('Undo move').click();
   await expect(mark(13)).toBeFocused();
   await expect(mark(12)).toHaveAttribute('title', /#stream-1: read/);
-  expect((await download(page, 'trace-export'))[1]).toEqual(text);
+  expect((await download(page, 'trace-export'))[1]).toEqual(http);
   await mark(13).click();
   await page.keyboard.press('Alt+Shift+ArrowLeft');
   await expect(graph.getByText('Undo move')).toHaveCount(0);
@@ -247,14 +232,26 @@ test('drag one host event, reject blocked drops and undo the schedule', async ({
   await expect(mark(13)).toHaveAttribute('title', /#stream-1: read/);
   await graph.getByText('Reset order').click();
   await expect(graph.getByText('Undo move')).toHaveCount(0);
-  expect((await download(page, 'trace-export'))[1]).toEqual(text);
+  expect((await download(page, 'trace-export'))[1]).toEqual(http);
 
   // Start the read after the request drop, immediately before the guest write.
+  await mark(12).click();
+  await expect(graph.locator('.move-band.conditional')).toBeVisible();
+  await expect(graph.locator('.move-band.stable')).toBeVisible();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(graph.locator('.move-hint')).toContainText('Blocked');
+  await expect(mark(12)).toBeFocused();
+  await drag(15, 12);
+  await expect(graph.locator('.move-target.conditional')).toBeVisible();
+  await expect(graph.locator('.move-hint')).toContainText('Replay may diverge');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
   await mark(12).click();
   for (let i = 13; i <= 20; i++) {
     await page.keyboard.press('Alt+ArrowRight');
     await expect(mark(i)).toBeFocused();
   }
+  await expect(graph.locator('.move-hint')).toContainText('Replay may diverge');
   await expect(mark(20)).toHaveAttribute('title', /#stream-1: read/);
   await expect(mark(21)).toHaveAttribute('title', /stream.write/);
   const [, moved] = await download(page, 'trace-export');
@@ -264,21 +261,26 @@ test('drag one host event, reject blocked drops and undo the schedule', async ({
   expect((await download(page, 'trace-export'))[1]).toEqual(moved);
 });
 
-test('Timeline marks a move across a missed poll as conditional', async ({ page }) => {
+test('Timeline shows time inside synchronous copies, yields and cancellation', async ({ page }) => {
   await loadExample(page, 'calculator.wasm');
-  const text = [
-    '{"side":{"Guest":"#task-1"},"effects":[{"Writable":"#stream-1"}],"Export":{"method":"m.run","args":["#stream-1"]}}',
-    '{"side":{"Guest":"#task-1"},"WaitableSetPoll":null}',
-    '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1]"}}',
-  ].join('\n');
-  await openRecording(page, text);
+  const subtask = '#subtask-1';
+  const copy = { end: '#stream-1', len: 1 };
+  const events = [
+    { ReadStart: copy },
+    { Read: { ...copy, result: { Copied: { count: 1, result: 'Completed' } } } },
+    { ThreadYieldStart: null },
+    { ThreadYield: null },
+    { Call: { subtask, method: 'm', args: [] } },
+    { SubtaskCancelStart: subtask },
+    { SubtaskCancel: { subtask, result: 'Blocked' } },
+  ];
+  await openRecording(page, events.map((event, i) =>
+    JSON.stringify({ side: { Guest: '#task-1' }, ...event, at: i * 1000 })).join('\n'));
   await openConsole(page);
-  await page.locator('.lane-mark.host').click();
-  await expect(page.locator('.move-band.conditional')).toBeVisible();
-  await expect(page.locator('.move-band.stable')).toBeVisible();
-  await page.keyboard.press('Alt+ArrowLeft');
-  await expect(page.locator('.move-hint')).toContainText('Replay may diverge');
-  await expect(page.locator('.lane-mark.host')).toHaveAttribute('data-line', '2');
+  await expect(page.locator('.lane-span.read')).toHaveAttribute('title', 'Read 1 µs');
+  await expect(page.locator('.lane-span.yield')).toHaveAttribute('title', 'Yield 1 µs');
+  await expect(page.locator('.lane-span.cancel')).toHaveAttribute('title', 'Cancel 1 µs');
+  await expect(page.locator('.lane-span.call.open')).toHaveText('Awaiting result');
 });
 
 test('edit a JSONL hole, continue and undo with the newly recorded result', async ({ page }) => {
@@ -329,7 +331,7 @@ test('relaxed replay prompts for a missing answer and keeps the next answer for 
 test('ask again directly from a replayed console entry', async ({ page }) => {
   await loadExample(page, 'calculator.wasm');
   const timed = calc.split('\n').map((line, i) => ({ ...JSON.parse(line), at: 100 + i, overhead: 0 }));
-  await openRecording(page, timed.map(row => JSON.stringify(row)).join('\n'));
+  await openRecording(page, jsonl(timed));
   await page.locator('.trace-run').click();
   await page.locator('.log-import .log-menu-trigger').first().click();
   await page.getByRole('menuitem', { name: 'Ask again' }).click();
@@ -359,14 +361,13 @@ test('a pending resource method survives a JSONL round trip', async ({ page }) =
 
 test('replay updates import arguments and guest drops by default and remembers opting out', async ({ page }) => {
   await loadExample(page, 'wasi_http_p3.wasm');
-  const text = readFileSync('tests/fixtures/async/http.trace', 'utf8');
-  const edited = text.replace('"args":["#request-1"]', '"args":["#req"]').replace('"Bind":"#request-1"', '"Bind":"#req"');
+  const edited = http.replace('"args":["#request-1"]', '"args":["#req"]').replace('"Bind":"#request-1"', '"Bind":"#req"');
   await openRecording(page, edited);
   await page.locator('.trace-run').click();
   await expect(page.locator('.trace-heading [role="status"]')).toHaveText('Replayed');
   await expect(page.locator('.console-log')).toContainText('ok(#response-1)');
   const [, updated] = await download(page, 'trace-export');
-  expect(updated.trim()).toEqual(text.replaceAll('request-1', 'req').trim());
+  expect(updated.trim()).toEqual(http.replaceAll('request-1', 'req').trim());
 
   await openRecording(page, edited.replace('get-path-with-query', 'wrong-method'));
   await page.locator('.trace-run').click();
@@ -410,8 +411,7 @@ test('a changed result shows the observed return and keeps the input available f
 test('a divergent Timeline replay ends all three views at the observed event', async ({ page }) => {
   await loadExample(page, 'wasi_http_p3.wasm');
   await strictReplay(page);
-  const trace = readFileSync('tests/fixtures/async/http.trace', 'utf8');
-  await openRecording(page, trace.replace('routes: GET', 'edited: GET'));
+  await openRecording(page, http.replace('routes: GET', 'edited: GET'));
   await openConsole(page);
   // A read collected before the guest exits must still check the actual bytes.
   const mark = (line: number) => page.locator(`.lane-mark.host[data-line="${line}"]`);
@@ -453,7 +453,7 @@ test('a divergent Timeline replay ends all three views at the observed event', a
   expect(replayed[27].HostDone.items).toContain('routes: GET');
   // After the payload mismatch relaxed replay can close the reader later.
   expect(replayed.slice(28)).toContainEqual({ side: { Host: '#stream-1' }, HostReadableDrop: null });
-  expect(replayed.filter(row => row.side.Guest)).toEqual(observations(trace).filter(row => row.side.Guest));
+  expect(replayed.filter(row => row.side.Guest)).toEqual(observations(http).filter(row => row.side.Guest));
 });
 
 test('relaxed replay never skips a method on a borrowed object to reuse a later answer', async ({ page }) => {

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 
+export function jsonl(rows: readonly unknown[]) {
+  return rows.map(row => JSON.stringify(row)).join('\n');
+}
+
 // Validate a live recording's clock, including gaps shared by overlapping
 // calls. Compare replayed timing directly against the original input.
 export function observations(text: string, timed = true) {

@@ -81,7 +81,23 @@ test('typed effects retain repeated borrows and distinguish candidates from exac
   assert.deepEqual(call.effects, [{ tag: 'borrow', val: '#x' }, { tag: 'borrow', val: '#x' }]);
   assert.deepEqual([...call.causal], [1]);
   assert.deepEqual(raw.pairs, ['#candidate']);
+  assert.equal(raw.pair, undefined);
+  assert.deepEqual(raw.handoffs, []);
   assert.deepEqual(exact.pairs, ['#s']);
+  assert.equal(exact.pair, '#s');
+  assert.deepEqual(exact.handoffs, []);
+});
+
+test('inspection distinguishes the active pair from pairs transferred in its payload', () => {
+  const side = { Host: '#stream' };
+  const rows = [
+    { side, HostWrite: { items: '[#accepted, #remaining]' } },
+    { side, effects: [{ Writable: '#accepted' }], HostDone: { count: 1, items: null, result: 'Completed' } },
+    { side: { Guest: '#task' }, Callback: { source: '#stream', event: { StreamRead: { count: 1, result: 'Completed' } } } },
+  ];
+  const { observations } = inspect(rows.map(row => JSON.stringify(row)).join('\n'));
+  assert.deepEqual(observations.map(row => row.pair), ['#stream', '#stream', '#stream']);
+  assert.deepEqual(observations.map(row => row.handoffs), [[], ['#accepted'], []]);
 });
 
 test('inspection preserves u64 timing, explicit nulls and omitted fields', () => {
@@ -147,17 +163,33 @@ test('prepare returns rewritten bytes and indexed hook metadata', async () => {
   assert.throws(() => prepare(new Uint8Array([0])));
 });
 
+test('inspection reads the delivered value from each form of return', () => {
+  const side = { Guest: '#t' };
+  const subtask = '#s';
+  const lines = [
+    { Ret: { subtask, ret: '1' } },
+    ...['WaitableSetWaitRet', 'WaitableSetPoll', 'Callback'].map((tag, i) => ({
+      [tag]: { source: subtask, event: { Subtask: { ret: String(i + 2) } } },
+    })),
+    { SubtaskCancel: { subtask, result: { Returned: { ret: '5' } } } },
+    { SubtaskCancel: { subtask, result: 'Blocked' } },
+    { Ret: { subtask, ret: null } },
+    { side: { Host: '#t' }, ExportRet: { ret: '6' } },
+  ];
+  const { observations, skipped } = inspect(lines.map(line => JSON.stringify({ side, ...line })).join('\n'));
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(observations.map(p => p.returnValue), ['1', '2', '3', '4', '5', undefined, undefined, '6']);
+});
+
 function begin(session) {
   const task = session.openExport();
   session.startExport(task, 'm.run', []);
-  const [id, answer] = session.call('m.get', ['1']);
-  return { task, id, answer };
+  return { task, id: session.call('m.get', ['1']) };
 }
 
 test('interleaved sessions keep separate labels and preserve the accepted prefix on divergence', t => {
   const recording = own(t, Session.recordRun([], false));
-  const { task, id, answer } = begin(recording);
-  assert.equal(answer, undefined);
+  const { task, id } = begin(recording);
   const prefix = recording.snapshot();
   recording.ret(id, '2', undefined);
   recording.exportRet(task, '2');
@@ -166,8 +198,8 @@ test('interleaved sessions keep separate labels and preserve the accepted prefix
 
   const first = own(t, Session.replay([], false, text));
   const second = own(t, Session.replay([], false, text));
-  assert.deepEqual(begin(first), { task, id, answer: '2' });
-  assert.deepEqual(begin(second), { task, id, answer: '2' });
+  assert.deepEqual(begin(first), { task, id });
+  assert.deepEqual(begin(second), { task, id });
   assert.throws(() => first.ret(id, '3', undefined), /but the run has/);
   assert.throws(() => first.finish(), /but the run has/);
   assert.equal(first.snapshot(), prefix);
@@ -192,31 +224,67 @@ test('replay preserves optional timing fields at full u64 precision', t => {
   assert.equal(replay.finish(), text);
 });
 
-test('sessions enforce the selected order across independent chains and retain the accepted prefix', t => {
-  const first = '{"side":{"Host":"#stream-1"},"HostReadableDrop":null}\n';
-  const second = '{"side":{"Host":"#stream-2"},"HostReadableDrop":null}\n';
-  const third = '{"side":{"Host":"#stream-3"},"HostReadableDrop":null}\n';
+test('strict replay enforces the schedule and relaxed replay skips consumed chains', t => {
+  const [first, second, third] = [1, 2, 3].map(n =>
+    JSON.stringify({ side: { Host: `#stream-${n}` }, HostReadableDrop: null }) + '\n');
+  const input = first + '\n' + second + third;
   for (const start of ['replay', 'replayPrefix']) {
-    const session = own(t, Session[start]([], false, first + '\n' + second + third));
-    session.hostEndDrop('#stream-1', 'readable');
+    const strict = own(t, Session[start]([], false, input));
+    assert.equal(strict.nextScheduled(), 1);
+    strict.hostEndDrop('#stream-1', 'readable');
+    assert.equal(strict.nextScheduled(), 2);
     const mismatch = /L3: schedule mismatch, expected host #stream-2: drop reader, observed host #stream-3: drop reader/;
-    assert.throws(() => session.hostEndDrop('#stream-3', 'readable'), mismatch);
-    assert.equal(session.snapshot(), first);
-    assert.equal(session.divergentEvent(), third.trim());
-    assert.throws(() => session.finish(), mismatch);
+    assert.throws(() => strict.hostEndDrop('#stream-3', 'readable'), mismatch);
+    assert.equal(strict.nextScheduled(), undefined);
+    assert.equal(strict.snapshot(), first);
+    assert.equal(strict.divergentEvent(), third.trim());
+    assert.throws(() => strict.finish(), mismatch);
+
+    // Relaxing permits an independent chain to run first. Skip it when
+    // the recorded position catches up.
+    const relaxed = own(t, Session[start]([], false, input));
+    relaxed.relaxReplay();
+    relaxed.hostEndDrop('#stream-2', 'readable');
+    assert.equal(relaxed.nextScheduled(), 1);
+    relaxed.hostEndDrop('#stream-1', 'readable');
+    assert.equal(relaxed.nextScheduled(), 3);
+    assert.equal(relaxed.replayState(), 'checking');
+    relaxed.hostEndDrop('#stream-3', 'readable');
+    assert.equal(relaxed.nextScheduled(), undefined);
+    assert.equal(relaxed.replayState(), start === 'replayPrefix' ? 'live' : 'checking');
+    assert.equal(relaxed.finish(), second + first + third);
   }
 });
 
-test('relaxed sessions accept independent host events in either order', t => {
-  const first = '{"side":{"Host":"#stream-1"},"HostReadableDrop":null}\n';
-  const second = '{"side":{"Host":"#stream-2"},"HostReadableDrop":null}\n';
-  const session = own(t, Session.replay([], false, first + second));
-  session.relaxReplay();
-  session.hostEndDrop('#stream-2', 'readable');
-  assert.equal(session.remaining(), 2);
-  session.hostEndDrop('#stream-1', 'readable');
-  assert.equal(session.remaining(), 0);
-  assert.equal(session.finish(), second + first);
+test('relaxed replay retains only outstanding operations when it releases the cursor', t => {
+  const rows = [
+    { side: { Host: '#a' }, HostReadableDrop: null },
+    { side: { Host: '#b' }, HostReadableDrop: null },
+    { side: { Host: '#c' }, HostReadableDrop: null },
+    { side: { Host: '#c' }, HostWritableDrop: null },
+  ];
+  const text = rows.map(row => JSON.stringify(row)).join('\n');
+  for (const diverge of [false, true]) {
+    const session = own(t, Session.replayPrefix([], false, text));
+    session.relaxReplay();
+    session.hostEndDrop('#b', 'readable');
+    assert.equal(session.nextOnObject('#a'), undefined);
+    if (diverge) session.hostEndDrop('#c', 'writable');
+    else session.releaseSchedule();
+    assert.equal(session.replayState(), 'released');
+    assert.equal(session.nextScheduled(), undefined);
+    assert.equal(session.nextOnObject('#a'), 1);
+    assert.equal(session.nextOnObject('#b'), undefined);
+    // A different first operation invalidates the whole chain on #c.
+    assert.equal(session.nextOnObject('#c'), diverge ? undefined : 3);
+    session.hostEndDrop('#a', 'readable');
+    session.releaseSchedule();
+    assert.equal(session.nextOnObject('#a'), undefined);
+    if (!diverge) {
+      session.hostEndDrop('#c', 'readable');
+      assert.equal(session.nextOnObject('#c'), 4);
+    }
+  }
 });
 
 test('timing follows the selected host order and stays intact when a mock takes over', t => {
@@ -231,15 +299,15 @@ test('timing follows the selected host order and stays intact when a mock takes 
   assert.equal(session.finish(), second + first + '{"side":{"Host":"#stream-3"},"HostReadableDrop":null}\n');
 });
 
-test('a session cannot finish with an open task or an unconsumed trace', t => {
-  const recording = own(t, Session.recordRun([], false));
-  recording.openExport();
-  assert.throws(() => recording.finish(), /unfinished export/);
+test('a session requires a collected export result and a fully consumed trace', t => {
   const replay = own(t, Session.replay([], false, yieldLine));
   assert.throws(() => replay.finish(), /ended before/);
-});
 
-test('an async lift exiting does not count as its caller reporting the export result', t => {
+  const pending = own(t, Session.recordRun([], false));
+  pending.openExport();
+  assert.throws(() => pending.finish(), /unfinished export/);
+
+  // An async lift exiting still leaves its result uncollected.
   const entry = { kind: 'entry', op: 'lift', offset: 0n, functions: ['m.run'], instance: 0, definition: 0 };
   const recording = own(t, Session.recordRun([entry], false));
   recording.startExport(recording.openExport(), 'm.run', []);

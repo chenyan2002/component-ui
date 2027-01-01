@@ -299,6 +299,10 @@ export class TraceActivity extends LitElement {
     if (span.kind === 'export') return 'Running';
     if (span.kind === 'host') return 'Copy pending';
     if (span.kind === 'wait') return 'Waiting on ' + span.start.set;
+    if (span.kind === 'yield') return 'Yielded';
+    if (span.kind === 'cancel') return 'Cancelling';
+    if (span.start.tag === 'ReadStart') return 'Reading';
+    if (span.start.tag === 'WriteStart') return 'Writing';
     const pair = span.start.pair ? this.pairs.get(span.start.pair) : undefined;
     const end = span.kind === 'read' ? pair?.readable : pair?.writable;
     if (end?.holder === 'guest' && end.status === 'ready') return 'Ready';

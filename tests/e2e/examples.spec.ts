@@ -121,7 +121,7 @@ test('a stale instantiation failure leaves the newer instance ready', async ({ p
   await expect(page.getByText('Instantiation failed', { exact: true })).toHaveCount(0);
 });
 
-test('kv-store: instantiates with its Fastly imports answered in the console', async ({ page }) => {
+test('kv-store: renders Fastly resources and prompts once for a mocked host call', async ({ page }) => {
   await uploadFixture(page, 'kv-store.wasm');
   await expect(page.locator('#editImportsButton')).toHaveAttribute('title', /^Implement the 21 imported interfaces /);
   // The exports start in view, with the host resources they use.
@@ -133,6 +133,19 @@ test('kv-store: instantiates with its Fastly imports answered in the console', a
   // Every card renders its signature; a type that failed to resolve leaves one blank.
   const cards = page.locator('func-card');
   await expect(cards.locator('.sig-name')).toHaveCount(await cards.count());
+
+  await setDefaults(page, 'none');
+  await openHostResources(page);
+  const pollable = resource(page, 'fastly:compute/async-io/pollable@0.1.0');
+  await pollable.locator('.section-summary').click();
+  // Without a stub for `Pollable`, `new-ready` is mocked.
+  await call(funcCard(pollable, 'new-ready'));
+  const entry = callEntry(page, 'fastly:compute/async-io/pollable@0.1.0.new-ready()');
+  await expect(entry.locator('.import-prompt')).toBeVisible();
+  await expect(entry.locator('.log-call')).toHaveCount(1);
+  await entry.locator('.import-prompt wa-button', { hasText: 'Return' }).click();
+  await expectCall(page, 'fastly:compute/async-io/pollable@0.1.0.new-ready()', 'ok', '#pollable-1');
+  await expect(entry.locator('.log-import')).toHaveCount(0);
 });
 
 test('record-imports: instantiates with the Fastly interfaces it wraps', async ({ page }) => {
@@ -205,22 +218,6 @@ test('kv-store: host resources created in the UI are passed to handle', async ({
   await expect(importPrompt(page)).toBeVisible();
   await importPrompt(page).locator('wa-button', { hasText: 'Trap' }).click();
   await expectCall(page, 'fastly:compute/http-incoming@0.1.0.handle(#request-1, #pollable-1)', 'error', /^Trapped at /);
-});
-
-test('kv-store: a host resource function the UI calls prompts in the call entry, not again under it', async ({ page }) => {
-  await uploadFixture(page, 'kv-store.wasm');
-  await setDefaults(page, 'none');
-  await openHostResources(page);
-  const pollable = resource(page, 'fastly:compute/async-io/pollable@0.1.0');
-  await pollable.locator('.section-summary').click();
-  // Without a stub for `Pollable`, `new-ready` is mocked.
-  await call(funcCard(pollable, 'new-ready'));
-  const entry = callEntry(page, 'fastly:compute/async-io/pollable@0.1.0.new-ready()');
-  await expect(entry.locator('.import-prompt')).toBeVisible();
-  await expect(entry.locator('.log-call')).toHaveCount(1);
-  await entry.locator('.import-prompt wa-button', { hasText: 'Return' }).click();
-  await expectCall(page, 'fastly:compute/async-io/pollable@0.1.0.new-ready()', 'ok', '#pollable-1');
-  await expect(entry.locator('.log-import')).toHaveCount(0);
 });
 
 test('calculator: rejects invalid numbers without calling', async ({ page }) => {

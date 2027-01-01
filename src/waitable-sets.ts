@@ -111,7 +111,7 @@ export class WaitableSets extends EventTarget {
     const ready = Array.from(members).filter(([member]) => member.hasPendingEvent());
     const sources = ready.map(([, info]) => info.label);
     this.snapshots.set(this.session.guestProgress(), sources);
-    if (!this.guide || !this.session.replaying()) return take();
+    if (!this.guide || this.session.replayState() !== 'checking') return take();
     const expected = this.session.nextDelivery();
     if (expected?.set !== set) {
       if (this.guide === 'prefer') return take();

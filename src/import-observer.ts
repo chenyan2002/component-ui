@@ -77,7 +77,7 @@ export class ImportObserver {
   private direct = 0;
   // The log entry is created synchronously inside the observed import,
   // whether it prompts, runs JS or returns a promise.
-  currentSubtask?: { label: string; answer?: string };
+  currentSubtask?: string;
   // Set while the host's own code runs for component-ui, e.g. reading the HTTP response a
   // handler set to show it, which isn't a call at all.
   private internal = 0;
@@ -249,7 +249,6 @@ export class ImportObserver {
     // can return from the lowering, including calls with a pending reply.
     let record: CallRecord;
     let id: string | undefined;
-    let answer: string | undefined;
     let calledAt: bigint;
     session.beginWork();
     try {
@@ -257,7 +256,7 @@ export class ImportObserver {
       const handles = argHandles(func, args);
       if (callee.callKind === 'method') handles.unshift([callee.resource, callee.self as object, true]);
       registry.moved(handles, `moved into ${record.label}`);
-      if (abi.active) [id, answer] = session.call(record.callee, record.args);
+      if (abi.active) id = session.call(record.callee, record.args);
     } finally {
       calledAt = session.endWork();
     }
@@ -288,7 +287,7 @@ export class ImportObserver {
     };
     let result;
     const previous = this.currentSubtask;
-    this.currentSubtask = id ? { label: '#' + id, answer } : undefined;
+    this.currentSubtask = id && '#' + id;
     try {
       result = invoke();
     } catch (err) {

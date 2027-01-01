@@ -9,7 +9,13 @@ interface trace {
         raw: string,
         display: string,
         side: side,
+        /// WAVE value delivered by an import or export result, if any.
+        return-value: option<string>,
         effects: list<effect>,
+        /// Exact pair used by this operation, if known.
+        pair: option<string>,
+        /// Pairs transferred in a value on this line.
+        handoffs: list<string>,
         /// Additional pair chains used by the upstream cursor.
         pairs: list<string>,
         /// Required by replay.

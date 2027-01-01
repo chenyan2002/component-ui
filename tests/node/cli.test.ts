@@ -87,18 +87,17 @@ test('answers are used in order, and show where they came from', () => {
 });
 
 test('an answer for another import, other arguments, or no call at all stops the run', () => {
-  const other = cli('call', CALC, EVAL, '--answer', 'docs:adder/add@0.1.0.sub(1, 2) = 3');
-  assert.equal(other.code, 1);
-  assert.match(other.out, /stopped: --answer 1: the answer is for docs:adder\/add@0\.1\.0\.sub, but the guest called docs:adder\/add@0\.1\.0\.add\(1, 2\)/);
-  const args = cli('call', CALC, EVAL, '--answer', 'docs:adder/add@0.1.0.add(2, 1) = 3');
-  assert.equal(args.code, 1);
-  assert.match(args.out, /the answer is for docs:adder\/add@0\.1\.0\.add\(2, 1\), but the guest called docs:adder\/add@0\.1\.0\.add\(1, 2\)/);
-  const invalid = cli('call', CALC, EVAL, '--answer', 'docs:adder/add@0.1.0.add(1, 2) = "3"');
-  assert.equal(invalid.code, 1);
-  assert.match(invalid.out, /--answer 1: "3" is no u32/);
-  const method = cli('call', CALC, EVAL, '--answer', '#borrow-y-1.get-a() = 3');
-  assert.equal(method.code, 1);
-  assert.match(method.err, /Write a method as resource\.method\(#borrow-x-1, …\)/);
+  const cases = [
+    ['docs:adder/add@0.1.0.sub(1, 2) = 3', 'out', /stopped: --answer 1: the answer is for docs:adder\/add@0\.1\.0\.sub, but the guest called docs:adder\/add@0\.1\.0\.add\(1, 2\)/],
+    ['docs:adder/add@0.1.0.add(2, 1) = 3', 'out', /the answer is for docs:adder\/add@0\.1\.0\.add\(2, 1\), but the guest called docs:adder\/add@0\.1\.0\.add\(1, 2\)/],
+    ['docs:adder/add@0.1.0.add(1, 2) = "3"', 'out', /--answer 1: "3" is no u32/],
+    ['#borrow-y-1.get-a() = 3', 'err', /Write a method as resource\.method\(#borrow-x-1, …\)/],
+  ] as const;
+  for (const [answer, stream, message] of cases) {
+    const result = cli('call', CALC, EVAL, '--answer', answer);
+    assert.equal(result.code, 1, answer);
+    assert.match(result[stream], message, answer);
+  }
   const none = cli('call', CALC, EVAL, '--answer', 'docs:adder/add@0.1.0.add(1, 2) = 3', '--answer', 'docs:adder/add@0.1.0.add(1, 2) = 4');
   assert.equal(none.code, 1);
   assert.match(none.out, /stopped: --answer 2: the guest made no call for this answer/);

@@ -9,9 +9,8 @@ its own memory and live jco pair lookup.
 
 ## Shared definitions
 
-[Cargo.toml](Cargo.toml) uses the rewriter, runtime, label rules and trace
-reader from the sibling `../proxy-component` checkout. The local build
-requires its Γ reader transfer API and support for writes converted at completion.
+[Cargo.toml](Cargo.toml) pins the rewriter, runtime, label rules and trace
+reader to the same revision of [proxy-component](https://github.com/chenyan2002/proxy-component/tree/p3-v2).
 Run `npm run build:bindgen` at the repository root to sync [wit/deps](wit/deps)
 from Cargo's checkout, then build and transpile the component into [src/obj](../../src/obj).
 The tests check that both WIT files match the checkout.
@@ -50,8 +49,14 @@ optional `bigint` values in nanoseconds.
 `trace::analyze` supplies two disjoint predecessor lists. The cursor uses
 `causal`. The union of `causal` and `stability` gives the conservative order
 for preserving guest observations. `effects` preserves the typed resource and
-pair effects in source order. `pairs` contains the additional replay chains
-from `Line::pairs()`. An exact guest end supersedes raw-handle candidates.
+pair effects in source order. The inspector exposes three facts derived from
+the line.
+
+| Field | Meaning |
+| --- | --- |
+| `pair` | The exact pair used by this operation. A raw handle leaves this undefined even with one candidate. |
+| `handoffs` | Pairs transferred in a value. A host write transfers only the accepted items at completion. |
+| `pairs` | Additional pair chains for replay ordering, including candidates for unresolved operations. |
 
 `Cursor.parse(text)` and `Session.replay` reject malformed nonblank lines.
 The cursor's `next()`, `nextOf(side)` and `pending()` return JSON strings or
@@ -93,10 +98,17 @@ relate only the accepted prefix immediately before `hostDone`. `openPair` and
 
 For replay, use `Session.replay(sites, true, text)` and a fresh
 guest. Each session owns its labels, calls, pair bindings and cursor.
+`session.call(method, args)` returns the subtask ID. The scheduler follows
+the call to its delivery and reads the inspected observation’s `returnValue`.
+This covers immediate returns, waitable deliveries and a cancellation
+that arrives after the subtask returned. A void return has no value.
+
 By default, `replay` and `replayPrefix` enforce JSONL order across independent chains.
-The session checks the next scheduled side before the cursor validates the
-event and its dependencies. The scheduler uses `remaining()` to start due
-host reads, writes and drops synchronously between guest observations.
+The session checks the side of the first unconsumed event before the cursor
+validates the event and its dependencies. `nextScheduled()` returns that
+event’s one-based observation number, or `undefined` when the cursor has
+no work left, has been released or the session has failed. Use the
+observation’s `sourceLine` for diagnostics in files containing blank lines.
 The first failed hook stops the session. `snapshot()` retains the accepted JSONL
 prefix. `divergentEvent()` returns the actual event rejected by replay, if
 any. The UI appends it to the displayed trace. `finish()` also checks for
@@ -107,15 +119,17 @@ to advance in a different order and record changed import arguments, guest
 drop labels and export results. If an event no longer matches the cursor,
 the session switches to live recording with its existing bindings.
 `releaseSchedule()` lets the scheduler make the same switch when it cannot
-make progress. In relaxed mode `nextOnObject(label)` continues tracking the
-one-based observation number on each host object's chain, including guest
-operations on that pair. A changed operation ends reuse on that chain. The host supplies any
-remaining answers and missing inputs.
+make progress. `replayState()` distinguishes three states.
+
+| State | Scheduling |
+| --- | --- |
+| `checking` | The cursor checks the recording, including any independent operations that run ahead. |
+| `live` | Recording a new run or continuing after a successfully checked prefix or completed replay. |
+| `released` | Relaxed replay builds per-object queues from the outstanding observations. `nextOnObject(label)` gives the next number on that chain. A changed operation ends reuse on that chain. |
 
 - Wrap a guest resource destructor in `startResourceDrop(handle)` and
   `endResourceDrop()` so the runtime can attribute its imports to the drop.
-- Forward imports through `call` and `ret`. The former returns a subtask ID
-  and an optional recorded result. The host decides when to deliver it.
+- Forward imports through `call` and `ret`. The host decides when to deliver each result.
   The runtime checks the guest's actual observations. The [replay tests](../../tests/node/replay.test.ts)
   exercise both immediate and suspended waits.
 - With pair tracking enabled, `pairId(instance, handle)` must look up the

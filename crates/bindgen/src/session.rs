@@ -100,17 +100,20 @@ fn objects(line: &Line) -> impl Iterator<Item = &str> {
     line.host_object().into_iter().chain(line.pairs())
 }
 
+enum Replay {
+    Live,
+    Checking { cursor: Cursor, sources: Vec<usize> },
+    Released(HashMap<String, VecDeque<(u32, Discriminant<Event>)>>),
+}
+
 struct Observations {
     clock: Clock,
     pairs: Option<Pairs>,
-    expected: Option<Cursor>,
+    replay: Replay,
     relaxed: bool,
     guest_progress: u32,
     set_change: Option<SetChange>,
-    schedule: VecDeque<(usize, Option<Side>)>,
-    objects: HashMap<String, VecDeque<(u32, Discriminant<Event>)>>,
     prefix: bool,
-    answers: HashMap<String, VecDeque<Option<String>>>,
     jsonl: String,
     live_start: usize,
     mismatch: Option<String>,
@@ -121,13 +124,26 @@ impl Observations {
     // The recorded order can no longer drive this run. Keep Γ and all
     // outstanding operations, and record new observations without a clock.
     fn release_schedule(&mut self) {
+        let Replay::Checking { cursor, .. } = &self.replay else {
+            return;
+        };
+        let mut chains = HashMap::new();
+        for (i, line) in cursor.unconsumed() {
+            for label in objects(line) {
+                chains
+                    .entry(label.to_owned())
+                    .or_insert_with(VecDeque::new)
+                    .push_back((i as u32 + 1, discriminant(&line.event)));
+            }
+        }
         self.clock.offset = None;
         self.resume();
-        self.prefix = false;
+        self.replay = Replay::Released(chains);
     }
 
     fn resume(&mut self) {
-        if self.expected.take().is_some() {
+        if matches!(self.replay, Replay::Checking { .. }) {
+            self.replay = Replay::Live;
             self.live_start = self.jsonl.len();
             self.clock.origin = self.clock.offset.map(|_| Instant::now());
         }
@@ -145,25 +161,26 @@ impl Writer for Observations {
             self.mismatch.get_or_insert(error);
             return;
         }
-        let mut accepted = None;
-        if let Some(cursor) = &mut self.expected {
-            // The cursor orders each chain. Checking the scheduled side
-            // also fixes the order between independent chains.
-            if !self.relaxed
-                && let Some((n, Some(side))) = self.schedule.front()
-                && *side != line.side
-            {
-                let expected = cursor.next_of(side).expect("unconsumed scheduled side");
-                self.divergent_event = Some(trace::json(&line));
-                self.mismatch = Some(format!(
-                    "L{n}: schedule mismatch, expected {expected}, observed {line}"
-                ));
-                return;
-            }
+        if let Replay::Checking { cursor, sources } = &mut self.replay {
+            // Strict replay fixes the order between independent chains too.
+            let input = if self.relaxed {
+                cursor.next_of(&line.side)
+            } else if let Some((i, expected)) = cursor.first_unconsumed() {
+                if expected.side != line.side {
+                    self.divergent_event = Some(trace::json(&line));
+                    self.mismatch = Some(format!(
+                        "L{}: schedule mismatch, expected {expected}, observed {line}",
+                        sources[i]
+                    ));
+                    return;
+                }
+                Some(expected)
+            } else {
+                None
+            };
             let mut check = None;
-            if let Some(input) = cursor.next_of(&line.side) {
-                // The cursor and relaxed object queues follow the input DAG.
-                // The snapshot keeps the live pair and its precise membership.
+            if let Some(input) = input {
+                // Check the recorded labels but keep the live pair in the snapshot.
                 if let Some(pairs) = &mut self.pairs
                     && input.set == line.set
                     && pairs.matches_proxy_event(&input.event, &line.event)
@@ -192,34 +209,22 @@ impl Writer for Observations {
             if let Err(error) = cursor.push(check.as_ref().unwrap_or(&line)) {
                 if !self.relaxed {
                     self.divergent_event = Some(trace::json(&line));
-                    self.mismatch = Some(match self.schedule.front() {
-                        Some((n, _)) => format!("L{n}: {error}"),
+                    self.mismatch = Some(match cursor.first_unconsumed() {
+                        Some((i, _)) => format!("L{}: {error}", sources[i]),
                         None => error,
                     });
                     return;
                 }
                 self.release_schedule();
                 self.clock.stamp(&mut line);
-            } else {
-                accepted = check;
-                // Independent chains can advance ahead of the scheduler.
-                // Leave a hole so remaining() still locates the first due action.
-                let (_, side) = self
-                    .schedule
-                    .iter_mut()
-                    .find(|(_, side)| side.as_ref() == Some(&line.side))
-                    .expect("cursor consumed an unscheduled side");
-                *side = None;
-                while matches!(self.schedule.front(), Some((_, None))) {
-                    self.schedule.pop_front();
-                }
             }
         } else {
             self.clock.stamp(&mut line);
         }
-        if self.relaxed {
-            for label in objects(accepted.as_ref().unwrap_or(&line)) {
-                if let Some(chain) = self.objects.get_mut(label)
+        // Include the observation that caused the cursor to be released.
+        if let Replay::Released(chains) = &mut self.replay {
+            for label in objects(&line) {
+                if let Some(chain) = chains.get_mut(label)
                     && let Some((_, expected)) = chain.pop_front()
                     && expected != discriminant(&line.event)
                 {
@@ -233,6 +238,14 @@ impl Writer for Observations {
         }
         self.jsonl.push_str(&trace::json(&line));
         self.jsonl.push('\n');
+        // Include the last matched line in the timed prefix. The next guest
+        // hook may run before JS gets control again.
+        if self.prefix
+            && let Replay::Checking { cursor, .. } = &self.replay
+            && cursor.first_unconsumed().is_none()
+        {
+            self.resume();
+        }
         // Pass the accepted labels to the same after hook that observed the
         // guest handles. A joined subtask can outlive its binding in Γ.
         if let Some(set) = line.set {
@@ -242,12 +255,6 @@ impl Writer for Observations {
                 Event::WaitableSetDrop => Some(SetChange::Dropped(set)),
                 _ => None,
             };
-        }
-        // A synchronous guest can run past the last input before JS gets
-        // control again. Release the cursor in the accepting hook itself.
-        if self.prefix && self.schedule.is_empty() {
-            self.resume();
-            self.prefix = false;
         }
     }
 }
@@ -287,47 +294,26 @@ impl Session {
             })
             .collect::<Result<Vec<_>, String>>()?;
 
-        // A reply can be immediately returned or delivered later. Only peek
-        // at values here. The caller decides when to supply each one.
-        let mut answers: HashMap<_, VecDeque<_>> = HashMap::new();
-        let mut schedule = VecDeque::new();
+        let mut sources = Vec::new();
         let lines = text
-            .map(|text| {
-                document::strict_with_sources(text, |n, line| {
-                    schedule.push_back((n, Some(line.side.clone())));
-                })
-            })
+            .map(|text| document::strict_with_sources(text, |n| sources.push(n)))
             .transpose()?;
         let clock = Clock::new(lines.as_deref());
-        let mut chains = HashMap::new();
-        let expected = lines.map(|lines| {
-            for (i, line) in lines.iter().enumerate() {
-                for label in objects(line) {
-                    chains
-                        .entry(label.to_owned())
-                        .or_insert_with(VecDeque::new)
-                        .push_back((i as u32 + 1, discriminant(&line.event)));
-                }
-                if let Some((subtask, ret)) = line.event.subtask_result() {
-                    answers
-                        .entry(subtask.to_owned())
-                        .or_default()
-                        .push_back(ret.map(str::to_owned));
-                }
-            }
-            Cursor::new(lines)
-        });
+        let replay = match lines {
+            Some(lines) => Replay::Checking {
+                cursor: Cursor::new(lines),
+                sources,
+            },
+            None => Replay::Live,
+        };
         let writer = Observations {
             clock,
             guest_progress: 0,
             set_change: None,
-            schedule,
-            objects: chains,
+            replay,
             prefix,
             pairs: use_pairs.then(Pairs::default),
-            expected,
             relaxed: false,
-            answers,
             jsonl: String::new(),
             live_start: 0,
             mismatch: None,
@@ -402,19 +388,17 @@ impl GuestSession for Session {
             .release_schedule();
     }
 
-    fn replaying(&self) -> bool {
-        self.0
-            .borrow_mut()
-            .rt
-            .mode_mut()
-            .trace_mut()
-            .expected
-            .is_some()
+    fn replay_state(&self) -> abi::ReplayMode {
+        match self.0.borrow_mut().rt.mode_mut().trace_mut().replay {
+            Replay::Checking { .. } => abi::ReplayMode::Checking,
+            Replay::Released(_) => abi::ReplayMode::Released,
+            Replay::Live => abi::ReplayMode::Live,
+        }
     }
 
     fn resume(&self) -> Result<(), String> {
         self.hook(|rt| {
-            if let Some(cursor) = &rt.mode_mut().trace_mut().expected {
+            if let Replay::Checking { cursor, .. } = &rt.mode_mut().trace_mut().replay {
                 cursor.finish().map_err(Error)?;
             }
             rt.finish()?;
@@ -574,17 +558,8 @@ impl GuestSession for Session {
         })
     }
 
-    fn call(&self, method: String, args: Vec<String>) -> Result<(String, Option<String>), String> {
-        self.hook(|rt| {
-            let id = rt.call(method, args)?;
-            let writer = rt.mode_mut().trace_mut();
-            let answer = writer
-                .answers
-                .get_mut(&format!("#{id}"))
-                .and_then(VecDeque::pop_front)
-                .flatten();
-            Ok((id, answer))
-        })
+    fn call(&self, method: String, args: Vec<String>) -> Result<String, String> {
+        self.hook(|rt| rt.call(method, args))
     }
 
     fn ret(
@@ -622,7 +597,10 @@ impl GuestSession for Session {
     fn next_on_object(&self, label: String) -> Option<u32> {
         let mut state = self.0.borrow_mut();
         let writer = state.rt.mode_mut().trace_mut();
-        writer.objects.get(&label)?.front().map(|(n, _)| *n)
+        let Replay::Released(chains) = &writer.replay else {
+            return None;
+        };
+        chains.get(&label)?.front().map(|(n, _)| *n)
     }
 
     fn host_read(&self, label: String, capacity: u32) -> Result<(), String> {
@@ -759,22 +737,21 @@ impl GuestSession for Session {
     fn next_delivery(&self) -> Result<Option<abi::Delivery>, String> {
         self.hook(|rt| {
             let writer = rt.mode_mut().trace_mut();
-            Ok(writer
-                .expected
-                .as_ref()
-                .and_then(Cursor::next)
-                .and_then(|line| {
-                    let ready = line.event.ready()?;
-                    let source = writer
-                        .pairs
-                        .as_ref()
-                        .and_then(|pairs| pairs.pending_label(&ready.source))
-                        .unwrap_or(&ready.source);
-                    Some(abi::Delivery {
-                        set: line.set.clone()?,
-                        source: source.to_owned(),
-                    })
-                }))
+            let Replay::Checking { cursor, .. } = &writer.replay else {
+                return Ok(None);
+            };
+            Ok(cursor.next().and_then(|line| {
+                let ready = line.event.ready()?;
+                let source = writer
+                    .pairs
+                    .as_ref()
+                    .and_then(|pairs| pairs.pending_label(&ready.source))
+                    .unwrap_or(&ready.source);
+                Some(abi::Delivery {
+                    set: line.set.clone()?,
+                    source: source.to_owned(),
+                })
+            }))
         })
     }
 
@@ -787,7 +764,9 @@ impl GuestSession for Session {
             return;
         }
         writer.clock.origin = None;
-        if writer.expected.is_none() && writer.live_start < writer.jsonl.len() {
+        if !matches!(writer.replay, Replay::Checking { .. })
+            && writer.live_start < writer.jsonl.len()
+        {
             let mut lines = document::strict(&writer.jsonl[writer.live_start..])
                 .expect("recorder produced invalid JSONL");
             for line in &mut lines {
@@ -812,12 +791,15 @@ impl GuestSession for Session {
             .clone()
     }
 
-    fn remaining(&self) -> u32 {
+    fn next_scheduled(&self) -> Option<u32> {
         let mut state = self.0.borrow_mut();
         if state.failure.is_some() {
-            return 0;
+            return None;
         }
-        state.rt.mode_mut().trace_mut().schedule.len() as u32
+        let Replay::Checking { cursor, .. } = &state.rt.mode_mut().trace_mut().replay else {
+            return None;
+        };
+        cursor.first_unconsumed().map(|(i, _)| i as u32 + 1)
     }
 
     fn guest_progress(&self) -> Result<u32, String> {

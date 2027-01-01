@@ -10,6 +10,8 @@ crate-type = ["cdylib"]
 [[bin]]
 name = "bindgen-test"
 path = "src/main.rs"
+# This example compiles the same source module tested by the library.
+test = false
 
 [profile.release]
 debug = false
@@ -34,10 +36,10 @@ cpp_demangle = "0.5.1"
 # WAVE. Without the default `wit` feature, which would pull in an older wit-parser.
 wasm-wave = { git = "https://github.com/chenyan2002/wasm-tools.git", branch = "extend-wave-2", version = "0.263.0", default-features = false }
 
-# Use the local proxy-component checkout until the reader API is published.
-abi-instrument = { path = "../../../proxy-component/crates/abi-instrument" }
-abi-proxy = { path = "../../../proxy-component/crates/abi-proxy" }
-gamma = { path = "../../../proxy-component/crates/gamma" }
-trace = { path = "../../../proxy-component/crates/trace" }
+# Pin the rewriter, runtime, label rules and trace types together.
+abi-instrument = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "9bcb4461b6eb39941a2f5148cb10b9f0d139aa64" }
+abi-proxy = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "9bcb4461b6eb39941a2f5148cb10b9f0d139aa64" }
+gamma = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "9bcb4461b6eb39941a2f5148cb10b9f0d139aa64" }
+trace = { git = "https://github.com/chenyan2002/proxy-component.git", rev = "9bcb4461b6eb39941a2f5148cb10b9f0d139aa64" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

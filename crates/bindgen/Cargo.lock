@@ -5,6 +5,7 @@ version = 4
 [[package]]
 name = "abi-instrument"
 version = "0.1.0"
+source = "git+https://github.com/chenyan2002/proxy-component.git?rev=9bcb4461b6eb39941a2f5148cb10b9f0d139aa64#9bcb4461b6eb39941a2f5148cb10b9f0d139aa64"
 dependencies = [
  "anyhow",
  "wasm-encoder",
@@ -16,6 +17,7 @@ dependencies = [
 [[package]]
 name = "abi-proxy"
 version = "0.1.0"
+source = "git+https://github.com/chenyan2002/proxy-component.git?rev=9bcb4461b6eb39941a2f5148cb10b9f0d139aa64#9bcb4461b6eb39941a2f5148cb10b9f0d139aa64"
 dependencies = [
  "futures-channel",
  "gamma",
@@ -121,6 +123,7 @@ checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
 [[package]]
 name = "gamma"
 version = "0.1.0"
+source = "git+https://github.com/chenyan2002/proxy-component.git?rev=9bcb4461b6eb39941a2f5148cb10b9f0d139aa64#9bcb4461b6eb39941a2f5148cb10b9f0d139aa64"
 dependencies = [
  "trace",
  "wit-bindgen",
@@ -373,6 +376,7 @@ dependencies = [
 [[package]]
 name = "trace"
 version = "0.1.0"
+source = "git+https://github.com/chenyan2002/proxy-component.git?rev=9bcb4461b6eb39941a2f5148cb10b9f0d139aa64#9bcb4461b6eb39941a2f5148cb10b9f0d139aa64"
 dependencies = [
  "serde",
  "serde_json",

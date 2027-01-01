@@ -44,15 +44,7 @@ fn check_envelope<'de, D: Deserializer<'de>>(de: D) -> Result<(), D::Error> {
 
 fn decode(raw: &str) -> Result<Line, String> {
     let Row { line, .. } = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-    let host = matches!(
-        line.event,
-        Event::ExportRet(_)
-            | Event::HostReadableDrop
-            | Event::HostWritableDrop
-            | Event::HostWrite(_)
-            | Event::HostRead(_)
-            | Event::HostDone(_)
-    );
+    let host = matches!(line.event, Event::ExportRet(_)) || line.event.host_end().is_some();
     if host != matches!(line.side, Side::Host(_)) {
         return Err("event does not belong to this side".into());
     }
@@ -60,20 +52,17 @@ fn decode(raw: &str) -> Result<Line, String> {
 }
 
 pub fn strict(text: &str) -> Result<Vec<Line>, String> {
-    strict_with_sources(text, |_, _| {})
+    strict_with_sources(text, |_| {})
 }
 
-pub fn strict_with_sources(
-    text: &str,
-    mut visit: impl FnMut(usize, &Line),
-) -> Result<Vec<Line>, String> {
+pub fn strict_with_sources(text: &str, mut visit: impl FnMut(usize)) -> Result<Vec<Line>, String> {
     let lines: Vec<_> = text
         .lines()
         .enumerate()
         .filter(|(_, raw)| !raw.trim().is_empty())
         .map(|(i, raw)| {
             decode(raw)
-                .inspect(|line| visit(i + 1, line))
+                .inspect(|_| visit(i + 1))
                 .map_err(|message| format!("line {}: {message}", i + 1))
         })
         .collect::<Result<_, _>>()?;
@@ -117,6 +106,14 @@ pub fn inspect(text: &str) -> Result<Document, String> {
         .zip(deps)
         .enumerate()
         .map(|(i, ((line, (source_line, raw)), deps))| Observation {
+            return_value: match &line.event {
+                Event::ExportRet(result) => result.ret.clone(),
+                event => event
+                    .subtask_result()
+                    .and_then(|(_, ret)| ret.map(str::to_owned)),
+            },
+            pair: line.pair_end().map(|(name, _)| name.to_owned()),
+            handoffs: line.handoffs().map(|(name, _)| name.to_owned()).collect(),
             pairs: line.pairs().map(str::to_owned).collect(),
             number: i as u32 + 1,
             source_line,
