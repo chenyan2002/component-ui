@@ -1,173 +1,43 @@
-import { isEndDrop, type Point } from './trace-model';
-import { labelsOf } from './wave';
+import type { Point } from './trace-model';
 
 // The driver observes export returns. Only host operations on ends can move.
 export function movable(point: Point) {
   return point.side.tag === 'host' && point.tag !== 'ExportRet';
 }
 
-interface Bounds {
-  after: number[];
-  before: number[];
-}
-
-// A closed peer can't observe a new copy or the host's final drop. Only
-// accept an explicit pair label, never a raw handle with a candidate in Γ.
-function afterClose(points: readonly Point[], close: Point): Point[] {
-  const writer = close.tag === 'GuestReadableDrop';
-  if (!writer && close.tag !== 'GuestWritableDrop') return [];
-  const name = close.pair;
-  if (!name) return [];
-  const next = (p: Point) => p.successors.map(n => points[n - 1])
-    .find(q => movable(q) && q.side.val === name);
-  const start = next(close);
-  const drop = writer ? 'HostWritableDrop' : 'HostReadableDrop';
-  if (!start) return [];
-  if (start.tag === drop) return [start];
-  if (start.tag !== (writer ? 'HostWrite' : 'HostRead')) return [];
-  // Offering handles can change resource ownership even before collection.
-  if (writer && labelsOf(JSON.parse(start.raw).HostWrite.items).length) return [];
-  const done = start.spans[0]?.end;
-  if (!done || next(start) !== done) return [];
-  const outcome = JSON.parse(done.raw).HostDone;
-  if (outcome.count !== 0 || outcome.result !== 'Dropped') return [];
-  const last = next(done);
-  return last?.tag === drop ? [start, done, last] : [start, done];
-}
-
-// A point may take any rank in its interval. Equal ranks allow a permutation.
-function stableRanks(points: readonly Point[]) {
-  const intervals: { low: number; high: number; reason?: string | Point }[] =
-    points.map(({ number }) => ({ low: number, high: number }));
-  // Replay starts leading reads inside the import, before returning to
-  // the guest. A fresh reader with its first write still to come cannot
-  // complete or wake the guest while the other reads are being started.
-  for (const call of points) {
-    if (call.tag === 'Write' && !call.pair) break;
-    if (call.tag !== 'Call') continue;
-    for (let i = call.number; i < points.length; i++) {
-      const read = points[i];
-      if (read.tag !== 'HostRead' || !call.shared.includes(read.side.val) ||
-          read.causal.some(n => n !== call.number) || read.successors.length !== 1) break;
-      const next = points[read.successors[0] - 1];
-      if (next.tag !== 'Write' || next.pair !== read.side.val) break;
-      intervals[i] = { low: call.number + 1, high: call.number + 1, reason: 'Independent initial reads' };
-    }
-  }
-
-  // Once all work has finished, independent final closes can commute.
-  // Require evidence for each end, even the ones the dragged drop passes.
-  let tail = points.length;
-  while (tail && isEndDrop(points[tail - 1])) tail--;
-  if (tail < points.length - 1 && !points.some(p => p.spans.some(span => !span.end))) {
-    const last = new Map<string, Point>();
-    let group = tail + 1;
-    for (const p of points) {
-      if (!movable(p)) continue;
-      const prior = last.get(p.side.val);
-      last.set(p.side.val, p);
-      if (p.number <= tail) continue;
-      const result = prior?.tag === 'HostDone' && prior.spans.length ? JSON.parse(prior.raw).HostDone.result : undefined;
-      // Only a resolved label proves which future reader the guest closed.
-      const closed = p.tag === 'HostWritableDrop' && p.causal.some(n => {
-        const drop = points[n - 1];
-        return drop.tag === 'GuestReadableDrop' && drop.pair === p.side.val;
-      });
-      if (result === 'Completed' || result === 'Dropped' || closed) {
-        intervals[p.number - 1] = { low: group, high: group, reason: 'Independent final drops' };
-      } else group = p.number + 1;
-    }
-  }
-  // An intervening host line can turn an adjacent Call/Ret into a deferred
-  // answer. Keep these moves inside one invocation and away from imports.
-  // Entering a stackful wait changes when jco can start a host copy.
-  const boundaries = new Set(['Export', 'HostDrop', 'Call', 'Ret', 'WaitableSetWaitStart', 'WaitableSetWaitRet']);
-  const handoffs = new Map<string, number>();
-  let limit = points.length;
-  for (let i = points.length - 1; i >= 0; i--) {
-    const p = points[i];
-    for (const name of p.handoffs) handoffs.set(name, i);
-    if (p.side.tag !== 'guest') continue;
-    if (boundaries.has(p.tag)) limit = i;
-    for (const action of afterClose(points, p)) {
-      const high = Math.min(limit, handoffs.get(action.side.val) ?? Infinity);
-      if (action.number <= high) intervals[action.number - 1] = { low: p.number, high, reason: p };
-    }
-  }
-  return (p: Point) => intervals[p.number - 1];
-}
-
-// Index the original recording once. Each edit permutes the same points.
+// Edits permute the original points, so their dependency numbers never change.
 export class TraceSchedule {
-  private readonly bounds = new Map<Point, Bounds>();
-  private readonly rank: ReturnType<typeof stableRanks>;
-
-  constructor(private readonly recorded: readonly Point[]) {
-    const transfers = new Map<string, Point>();
-    const started = new Set<string>();
-    let pinned: Point | undefined;
-    for (const point of recorded) {
-      if (!movable(point)) {
-        pinned = point;
-      } else {
-        const name = point.side.val;
-        const after = [...point.causal];
-        const bounds: Bounds = { after, before: [...point.successors] };
-        this.bounds.set(point, bounds);
-        if (!started.has(name)) {
-          // A WAVE value can hand over an end without a cursor edge.
-          // Guard both directions when the payload can itself move.
-          const handoff = transfers.get(name);
-          const transfer = handoff ?? (after.length ? undefined : pinned);
-          if (transfer && !after.includes(transfer.number)) {
-            after.push(transfer.number);
-            this.bounds.get(transfer)?.before.push(point.number);
-          }
-          started.add(name);
-        }
-        if (isEndDrop(point)) {
-          started.delete(name);
-          transfers.delete(name);
-        }
-      }
-      // A candidate effect alone is not a transfer.
-      for (const label of point.handoffs) {
-        if (!transfers.has(label)) transfers.set(label, point);
-      }
-    }
-
-    this.rank = stableRanks(recorded);
-  }
+  constructor(private readonly recorded: readonly Point[]) {}
 
   // A slot is the selected event's new zero-based column.
   range(selected: Point, { order = this.recorded } = {}) {
-    const bounds = this.bounds.get(selected);
-    if (!bounds) return;
+    if (!movable(selected)) return;
     const start = order.indexOf(selected);
     if (start < 0) return;
     const rest = [...order.slice(0, start), ...order.slice(start + 1)];
     const positions = new Map(rest.map((p, i) => [p.number, i]));
-    let min = 0, max = rest.length;
-    for (const n of bounds.after) min = Math.max(min, positions.get(n)! + 1);
-    for (const n of bounds.before) max = Math.min(max, positions.get(n)!);
 
-    // The remaining order must admit nondecreasing ranks. The selected
-    // event must also fit after the prefix and before the suffix.
-    const { rank } = this;
-    const { low, high, reason } = rank(selected);
-    let conflict = false;
-    let stableMin = min, stableMax = max, floor = 0;
-    for (let i = 0; i < rest.length; i++) {
-      const other = rank(rest[i]);
-      floor = Math.max(floor, other.low);
-      if (floor > other.high) {
-        conflict = true;
-        stableMin = max + 1;
-        break;
+    // Only edges touching the selected event can be repaired by inserting it.
+    function bounds(edges: 'causal' | 'stability', min = 0, max = rest.length) {
+      for (const pred of selected[edges]) min = Math.max(min, positions.get(pred)! + 1);
+      for (const [i, point] of rest.entries()) {
+        for (const pred of point[edges]) {
+          if (pred === selected.number) {
+            max = Math.min(max, i);
+          } else {
+            const j = positions.get(pred)!;
+            if (j > i) return { min: rest.length + 1, max: -1, conflict: { pred: rest[j], point } };
+          }
+        }
       }
-      if (other.high < low) stableMin = Math.max(stableMin, i + 1);
-      if (other.low > high) stableMax = Math.min(stableMax, i);
+      return { min, max };
     }
+
+    const causal = bounds('causal');
+    const { min, max } = causal;
+    // The inspector reports only the additional edges in G − C.
+    const stable = bounds('stability', min, max);
+    const { min: stableMin, max: stableMax } = stable;
 
     function placement(slot: number) {
       if (!Number.isInteger(slot) || slot < min || slot > max) return 'blocked';
@@ -182,39 +52,35 @@ export class TraceSchedule {
         const i = positions.get(p.number)!;
         return 'L' + (committed ? i + (i >= slot ? 2 : 1) : view[i >= start ? i + 1 : i].sourceLine);
       };
-      const closed = (p: Point) => `Guest ${p.tag === 'GuestReadableDrop' ? 'reader' : 'writer'} closed at ${line(p)}`;
+      const conflict = status === 'blocked' ? causal.conflict : stable.conflict;
+      if (conflict) {
+        const prefix = status === 'blocked' ? 'Blocked' : 'Replay may diverge';
+        return `${prefix} · Another edit places ${line(conflict.point)} before its predecessor ${line(conflict.pred)}`;
+      }
+      const label = selected.side.val;
+      const lower = rest[min - 1];
+      const closed = lower?.pair === label && (lower.tag === 'GuestReadableDrop' || lower.tag === 'GuestWritableDrop')
+        ? `Guest ${lower.tag === 'GuestReadableDrop' ? 'reader' : 'writer'} closed at ${line(lower)}` : undefined;
       if (status === 'blocked') {
         const earlier = slot < min;
         const bound = rest[earlier ? min - 1 : max];
         if (!bound) return 'Blocked · Outside trace';
-        const label = selected.side.val;
         if (earlier && bound.handoffs.includes(label)) {
           return `Blocked · ${label} handed over at ${line(bound)}`;
         }
-        if (earlier && bound.pair === label && (bound.tag === 'GuestReadableDrop' || bound.tag === 'GuestWritableDrop')) {
-          return 'Blocked · ' + closed(bound);
-        }
+        if (earlier && closed) return 'Blocked · ' + closed;
         return `Blocked · Must ${earlier ? 'follow' : 'precede'} ${bound.caption} at ${line(bound)}`;
       }
       if (status === 'stable') {
-        if (typeof reason === 'object') return 'Stable · ' + closed(reason);
-        if (slot === start) return 'Stable';
-        if (slot === selected.number - 1) return 'Stable · Recorded position';
-        return reason ? 'Stable · ' + reason : 'Stable';
+        if (closed) return 'Stable · ' + closed;
+        return slot !== start && slot === selected.number - 1 ? 'Stable · Recorded position' : 'Stable';
       }
-      if (conflict) return 'Replay may diverge · Another edit is outside the stable range';
-      // A move can cross waits *inside* its stable interval. Only cite
-      // observations whose ranks actually conflict with this placement.
       const early = slot < stableMin;
-      const violations = early
-        ? rest.slice(slot, stableMin).reverse().filter(p => rank(p).high < low)
-        : rest.slice(stableMax, slot).filter(p => rank(p).low > high);
-      const event = violations.find(p => p.set && (p.caption === 'Wait' || p.tag === 'WaitableSetPoll'))
-        ?? violations.find(p => p.side.tag === 'guest') ?? violations[0];
-      if (!event) return 'Replay may diverge';
-      const i = positions.get(event.number)!;
+      const i = early ? stableMin - 1 : stableMax;
+      const event = rest[i];
       const relation = (i < start) !== (i < slot) ? 'Crosses' : early ? 'Before' : 'After';
-      const what = event.caption + (event.set ? ' on ' + event.set : '');
+      const target = event.set ?? (event.side.tag === 'host' ? event.side.val : undefined);
+      const what = event.caption + (target ? ' on ' + target : '');
       return `Replay may diverge · ${relation} ${what} at ${line(event)}`;
     }
     function move(slot: number) {

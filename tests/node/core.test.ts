@@ -11,7 +11,7 @@ import { formatValue } from '../../src/wave';
 import { AnswerSource } from '../../src/answering';
 import { abi, trace as inspector } from '../../src/bindgen';
 import { membersAt, timeline } from '../../src/trace-model';
-import { TraceSchedule } from '../../src/trace-schedule';
+import { ScheduleEdits, TraceSchedule } from '../../src/trace-schedule';
 import { replayTrace, TraceReplay } from '../../src/trace-replay';
 import { CallLog } from '../../src/call-log';
 import { CallRecord } from '../../src/call-record';
@@ -768,8 +768,9 @@ test('host ranges respect handoffs and flag crossing guest events even with a kn
   // stream callback runs at L36 and the future callback runs at L42.
   assert.equal(range.placement(10), 'blocked');
   assert.match(range.explain(10), /#future-1 handed over at L11/);
-  assert.match(range.explain(19), /Crosses Poll on #set-1 at L20/);
-  assert.match(range.explain(19, points, true), /at L21$/);
+  // The nearest violated edge comes from the stream completion, after the poll.
+  assert.match(range.explain(19), /Crosses Done on #stream-1 at L26/);
+  assert.match(range.explain(19, points, true), /at L27$/);
   for (const slot of [11, 19, 20]) assert.equal(range.placement(slot), 'conditional');
   assert.equal(range.placement(27), 'blocked');
   assert.equal(drop.placement(40), 'conditional');
@@ -784,7 +785,7 @@ test('host ranges respect handoffs and flag crossing guest events even with a kn
   const early = range.move(11)!;
   const again = schedule.range(points[26], { order: early })!;
   assert.equal(again.placement(again.start), 'conditional');
-  assert.match(again.explain(again.start), /Before Poll on #set-1/);
+  assert.match(again.explain(again.start), /Before Done on #stream-1/);
   assert.deepEqual(again.move(range.start)?.map(p => p.number), points.map(p => p.number));
 });
 
@@ -817,11 +818,14 @@ test('host ranges flag the HTTP scheduling gaps and account for previous edits',
   assert.equal(read.placement(20), 'blocked');
   // Collection after the guest writer drop and before the callback.
   assert.equal(schedule.range(points[29])!.placement(22), 'conditional');
-  assert.match(schedule.range(points[29])!.explain(22), /Crosses Wait on #set-1 at L23/);
+  assert.match(schedule.range(points[29])!.explain(22), /Crosses Return on #task-1 at L29/);
   const order = read.move(18)!;
   const drop = schedule.range(points[32], { order })!;
   assert.ok(drop.stableMin > drop.stableMax);
   assert.equal(drop.placement(31), 'conditional');
+  assert.match(drop.explain(31, points, true), /Another edit places L12 before its predecessor L19/);
+  assert.equal(drop.min, 17); // Moving the read shifted the reader drop one column earlier.
+  assert.match(drop.explain(drop.min - 1), /^Blocked/);
   assert.equal(schedule.range(points[11], { order })!.placement(read.start), 'stable');
 
   const component = await loadComponent(nodePlatform, await readFile('public/wasi_http_p3.wasm'));
@@ -829,7 +833,7 @@ test('host ranges flag the HTTP scheduling gaps and account for previous edits',
     const moved = read.move(slot)!.map(p => p.raw).join('\n');
     assert.equal((await replayTrace(nodePlatform, component, moved)).trim(), moved);
   }
-  // Check every green move against actual execution.
+  // Check every stable move against actual execution.
   const seen = new Set<string>();
   for (const p of points) {
     const range = schedule.range(p);
@@ -869,7 +873,7 @@ test('host ranges allow swapping fresh reads started together inside one import'
   }
 });
 
-test('only an identified peer drop and a handle-free copy can cross a poll in green', () => {
+test('only an identified peer drop and a handle-free copy can safely cross a poll', () => {
   const guest = { Guest: '#task-1' };
   const host = { Host: '#stream-1' };
   const placement = (reader: string, items: string, intervening: object[] = []) => {
@@ -950,33 +954,57 @@ test('host handoffs constrain both the moving payload and its first consumer', (
   assert.deepEqual([...points[4].causal], [3]);
 });
 
-test('every accepted host move preserves the original edges and pinned order', async () => {
+test('a host writer can run before its reader is delivered by an import', () => {
+  const text = [
+    '{"side":{"Guest":"#task-1"},"Call":{"subtask":"#subtask-1","method":"m.get","args":[]}}',
+    '{"side":{"Guest":"#task-1"},"effects":[{"Writable":"#stream-1"}],"Ret":{"subtask":"#subtask-1","ret":"#stream-1"}}',
+    '{"side":{"Host":"#stream-1"},"HostWrite":{"items":"[1]"}}',
+  ].join('\n');
+  const { points } = timeline(inspector.inspect(text).observations);
+  const range = new TraceSchedule(points).range(points[2])!;
+  assert.equal(range.placement(1), 'conditional');
+  assert.match(range.explain(1), /Crosses Result at L2/);
+});
+
+test('undo and reset keep the original dependencies across edits', async () => {
+  const points = await proxyTrace('http');
+  const edits = new ScheduleEdits(points);
+  const read = edits.range(26)!;
+  assert.equal(read.placement(19), 'conditional');
+  assert.ok(edits.move(read, 19));
+  const drop = edits.range(28)!;
+  assert.ok(drop.stableMin > drop.stableMax);
+  assert.ok(edits.move(drop, 35));
+  assert.equal(edits.undo(35, false), 28);
+  assert.equal(edits.range(19)!.placement(19), 'conditional');
+  assert.equal(edits.range(19)!.placement(26), 'stable');
+  assert.equal(edits.undo(19, true), 26);
+  assert.equal(edits.edited, false);
+  assert.equal(edits.range(28)!.placement(28), 'stable');
+});
+
+test('every slot agrees with checking all original edges in the proposed order', async () => {
   for (const name of ['streams', 'http', 'resources', 'shapes', 'skipped']) {
     const points = await proxyTrace(name);
     const schedule = new TraceSchedule(points);
-    const pinned = points.filter(p => p.side.tag === 'guest' || p.tag === 'ExportRet');
     for (const point of points) {
-      if (pinned.includes(point)) {
+      if (point.side.tag === 'guest' || point.tag === 'ExportRet') {
         assert.equal(schedule.range(point), undefined);
         continue;
       }
       const range = schedule.range(point)!;
       assert.equal(range.placement(range.start), 'stable');
-      assert.equal(range.move(range.min - 1), undefined);
-      assert.equal(range.move(range.max + 1), undefined);
-      for (let slot = range.min; slot <= range.max; slot++) {
-        const order = range.move(slot)!;
-        assert.equal(order[slot], point);
-        assert.deepEqual(order.filter(p => p !== point), points.filter(p => p !== point));
-        const seen = new Set<number>();
-        let next = 0;
-        for (const p of order) {
-          assert.equal(p, points[p.number - 1]);
-          assert.ok(!seen.has(p.number) && p.causal.every(n => seen.has(n)));
-          seen.add(p.number);
-          if (p === pinned[next]) next++;
-        }
-        assert.equal(next, pinned.length);
+      assert.equal(range.move(-1), undefined);
+      assert.equal(range.move(points.length), undefined);
+      for (let slot = 0; slot < points.length; slot++) {
+        const order = points.filter(p => p !== point);
+        order.splice(slot, 0, point);
+        const positions = new Map(order.map((p, i) => [p.number, i]));
+        const respects = (edges: 'causal' | 'stability') =>
+          order.every((p, i) => p[edges].every(n => positions.get(n)! < i));
+        const expected = !respects('causal') ? 'blocked' : respects('stability') ? 'stable' : 'conditional';
+        assert.equal(range.placement(slot), expected, `${name} L${point.number} to slot ${slot}`);
+        assert.deepEqual(range.move(slot), expected === 'blocked' ? undefined : order);
       }
     }
   }
