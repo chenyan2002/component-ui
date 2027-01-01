@@ -1,7 +1,7 @@
 import { observations } from '../recording';
 import { expect, Page, test } from '@playwright/test';
 import {
-  applyImports, arg, call, callEntries, choices, choose, expectCall, fate, funcCard, loadExample, picker, resource, row, rows, download, Y,
+  applyImports, arg, call, callEntries, choices, choose, expectCall, fate, funcCard, loadExample, openSection, picker, resource, row, rows, download, Y,
 } from './helpers';
 
 test.beforeEach(async ({ page }) => {
@@ -9,8 +9,7 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('.resource-pane')).toBeHidden();
   // Resource sections start collapsed.
   for (const section of await page.locator('wa-details.resource').all()) {
-    await expect(section).not.toHaveAttribute('open');
-    await section.locator('.section-summary').click();
+    await openSection(section);
   }
 });
 

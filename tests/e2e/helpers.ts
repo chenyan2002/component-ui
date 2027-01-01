@@ -115,12 +115,19 @@ export function row(page: Page, id: string): Locator {
   return page.locator(`resource-table tr.resource-row[data-id="${id}"]`);
 }
 
+export async function openSection(section: Locator) {
+  await expect(section).not.toHaveAttribute('open');
+  await section.locator(':scope > .section-summary').click();
+  // The cards can be visible while wa-details still clips them during expansion.
+  await expect(section).toHaveAttribute('open');
+  await expect(section).toHaveJSProperty('isAnimating', false);
+}
+
 // Opens the section of the host resources the exports use, which starts collapsed.
 export async function openHostResources(page: Page): Promise<Locator> {
   const section = page.locator('wa-details.interface').first();
   await expect(section.locator(':scope > .section-summary code')).toHaveText('host resources');
-  await expect(section).not.toHaveAttribute('open');
-  await section.locator(':scope > .section-summary').click();
+  await openSection(section);
   return section;
 }
 

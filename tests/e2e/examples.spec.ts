@@ -5,7 +5,7 @@ import { expect, test, type Locator } from '@playwright/test';
 import type { ConsolePanel } from '../../src/console';
 import {
   answerImport, applyImports, arg, call, callEntries, callEntry, choices, choose, download, expectCall, funcCard, importPrompt, loadExample,
-  openHostResources, openImports, picker, resource, row, setDefaults, streamEntries, strictReplay, uploadFixture,
+  openHostResources, openImports, openSection, picker, resource, row, setDefaults, streamEntries, strictReplay, uploadFixture,
 } from './helpers';
 
 const PUBLIC_DIR = path.join(import.meta.dirname, '..', '..', 'public');
@@ -137,7 +137,7 @@ test('kv-store: renders Fastly resources and prompts once for a mocked host call
   await setDefaults(page, 'none');
   await openHostResources(page);
   const pollable = resource(page, 'fastly:compute/async-io/pollable@0.1.0');
-  await pollable.locator('.section-summary').click();
+  await openSection(pollable);
   // Without a stub for `Pollable`, `new-ready` is mocked.
   await call(funcCard(pollable, 'new-ready'));
   const entry = callEntry(page, 'fastly:compute/async-io/pollable@0.1.0.new-ready()');
@@ -183,13 +183,13 @@ test('kv-store: host resources created in the UI are passed to handle', async ({
   const request = resource(page, 'fastly:compute/http-req/request@0.1.0');
   // The card says they are the host's, so each is tagged just as a resource.
   await expect(request.locator('.section-summary wa-tag')).toHaveText('resource');
-  await request.locator('.section-summary').click();
+  await openSection(request);
   await call(funcCard(request, 'new'));
   // The stub's JavaScript answers the call, which the console marks.
   await expectCall(page, 'fastly:compute/http-req/request@0.1.0.new()', 'ok', 'ok(#request-1)// javascript');
   await expect(row(page, 'request-1').locator('.instance-holders')).toHaveText('held by you');
   const pollable = resource(page, 'fastly:compute/async-io/pollable@0.1.0');
-  await pollable.locator('.section-summary').click();
+  await openSection(pollable);
   await call(funcCard(pollable, 'new-ready'));
   await expectCall(page, 'fastly:compute/async-io/pollable@0.1.0.new-ready()', 'ok', '#pollable-1// javascript');
 
